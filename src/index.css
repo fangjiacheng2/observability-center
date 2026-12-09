@@ -515,15 +515,15 @@ html.dark .obs-select, html.dark .obs-select option { background: #18181b; color
     min-width: 860px;
 }
 
-/* 列表容器是唯一的 grid：列轨道在这里统一定义并跨所有行取最大内容宽。
-   每一行通过 subgrid 继承同一套轨道——表头和数据行因此天然对齐，
-   max-content 会同时考虑表头文字与各数据行内容。 */
+/* 列表容器是唯一的 grid：各列按百分比分配宽度（列宽由 task-list.jsx 生成，列间距在这里定义）。
+   每一行通过 subgrid 继承同一套轨道——表头和数据行因此天然对齐。
+   百分比列宽需要足够的表格宽度才能放下各列的内容，宽度不足时横向滚动。 */
 .obs-task-list {
     display: grid;
     grid-template-columns: minmax(150px, 1fr) max-content minmax(130px, 1fr) max-content max-content max-content max-content minmax(20px, max-content);
     column-gap: 8px;
     row-gap: 2px;
-    min-width: 720px;
+    min-width: 1100px;
 }
 
 /* 跳转箭头列：subgrid 下固定 px 轨道会被内容压扁，这里保证最小可视宽度 */
@@ -564,15 +564,22 @@ html.dark .obs-select, html.dark .obs-select option { background: #18181b; color
 
 .obs-task-title { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 
-.obs-task-title .obs-task-name, .obs-task-title .obs-task-run { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 工作流名称在列宽内换行；下方的运行编号保持单行省略 */
+.obs-task-title .obs-task-name { white-space: normal; overflow-wrap: anywhere; }
+
+.obs-task-title .obs-task-run { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .obs-task-row > .obs-type-tag, .obs-task-row > .obs-task-agents, .obs-task-row > .obs-task-time, .obs-task-row > .obs-task-dur, .obs-task-row > .obs-task-spans { min-width: 0; }
 
 /* 窄视口：列表最小宽不足时横向滚动，不挤压列 */
 .obs-task-scroll { overflow-x: auto; }
 
-/* 类型胶囊：限制在自身列内，文字绝不溢出到相邻列 */
-.obs-task-row > .obs-type-tag { overflow: hidden; text-overflow: ellipsis; justify-self: start; max-width: 100%; }
+/* 状态、类型两列与自动化列一致：胶囊按文字宽度显示，不随列宽拉伸或折行；放不下时单行省略，完整内容见悬停提示。
+   box-sizing 让最大宽度把内边距和边框也算进去，胶囊不会越出自己的列。 */
+.obs-task-row > .obs-pill, .obs-task-row > .obs-type-tag { justify-self: start; box-sizing: border-box; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* 操作列吸收列表的剩余宽度，按钮和表头文字靠右对齐 */
+.obs-task-row > .obs-task-actions, .obs-task-head > .obs-task-head-cell:last-child { justify-self: end; }
 
 /* ── 可拖拽列宽 ─────────────────────────────────────────────
    表头单元格保持为普通 grid 项（不要改成 flex）：
@@ -586,6 +593,13 @@ html.dark .obs-select, html.dark .obs-select option { background: #18181b; color
 }
 
 .obs-task-head-label { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 可排序的表头文字：点击排序，右侧箭头指示方向；列宽拖动手柄是同级元素，互不影响 */
+.obs-task-sortable { cursor: pointer; user-select: none; }
+
+.obs-task-sortable:hover, .obs-task-sortable.active { color: #2563eb; }
+
+.obs-task-sortable.active .sort-hint { opacity: 1; }
 
 .obs-col-resizer {
     position: absolute;
@@ -650,7 +664,7 @@ html.dark .obs-col-resizer:active { background: rgba(59, 130, 246, 0.22); }
 
 /* 强制溢出保护：任何列的文字都不得越出自己的单元格 */
 .obs-task-row > *:not(.obs-task-go) { min-width: 0 !important; max-width: 100%; }
-.obs-task-row > .obs-task-agents, .obs-task-row > .obs-task-time, .obs-task-row > .obs-task-dur, .obs-task-row > .obs-task-spans, .obs-task-row > .obs-type-tag {
+.obs-task-row > .obs-task-agents, .obs-task-row > .obs-task-time, .obs-task-row > .obs-task-dur, .obs-task-row > .obs-task-spans {
     overflow: hidden !important; text-overflow: ellipsis; white-space: nowrap;
 }
 .obs-task-row > .obs-task-time em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -818,8 +832,8 @@ html.dark .obs-task-action-biz:hover { background: rgba(59, 130, 246, 0.18); }
     margin-bottom: 12px;
 }
 
-.obs-dimblock-name { font-size: 14px; font-weight: 800; }
-.obs-dimblock-note { font-size: 12px; opacity: 0.6; }
+.obs-dimblock-name { font-size: 16px; font-weight: 800; }
+.obs-dimblock-note { font-size: 14px; opacity: 0.6; }
 html.dark .obs-dimblock-head { background: rgba(99, 102, 241, 0.18); }
 
 .obs-biz-kpi-sub {
@@ -848,7 +862,7 @@ html.dark .obs-dimblock-head { background: rgba(99, 102, 241, 0.18); }
 
 .obs-panel-title h3 {
     margin: 0;
-    font-size: 13px;
+    font-size: 15px;
     font-weight: 800;
 }
 
@@ -861,33 +875,40 @@ html.dark .obs-dimblock-head { background: rgba(99, 102, 241, 0.18); }
 .obs-biz-grid .obs-panel { margin-top: 0; }
 
 /* ── 总览：按工作流类型（左）与期内趋势（右） ──
-   左卡片高度随表格数据自适应，只有超过右卡片高度时才在表格区域滚动。
-   实现要点：双列时左列高度记为 0，行高只由右卡片决定，左列再以 min-height 跟齐该行高。
-   双列的最小宽度取 520px：再窄时涨跌标签会折行、行高变大，少量数据也会超出右卡片高度而出现滚动条，
-   因此宽度不足时改为上下堆叠（此时左卡片不限高）。 */
-.obs-type-trend { container-type: inline-size; grid-template-columns: repeat(auto-fit, minmax(min(520px, 100%), 1fr)); }
+    宽度足够时左右两列按 2 : 1 分配，两张卡片等高：行高只由右侧的趋势卡片决定，
+    左卡片撑满这一行，表格内容放不下时在表格区域内部滚动。
+    实现要点：双列时左列高度记为 0，行高只由右卡片决定，左列再以 min-height 跟齐该行高。
+    外层容器只用来判断宽度（网格不能查询自己的宽度），宽度不足时改为上下堆叠，此时左卡片不限高。 */
+.obs-type-trend-wrap { container-type: inline-size; }
+.obs-type-trend { grid-template-columns: 1fr; }
 
 .obs-type-panel { display: flex; flex-direction: column; }
 .obs-type-panel > .obs-panel-title,
 .obs-type-panel > .obs-panel-note { flex: 0 0 auto; }
 .obs-type-scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
 
-/* 类型表：固定列宽（工作流类型 16%，其余均分），内容随列宽换行，任何宽度下都不出现横向滚动条 */
+/* 类型表：各列按百分比分配宽度（工作流类型 30%，其余五列各 14%），内容随列宽换行，任何宽度下都不出现横向滚动条 */
 .obs-biz-table.obs-type-table { table-layout: fixed; }
 .obs-biz-table.obs-type-table th,
-.obs-biz-table.obs-type-table td { padding: 6px 4px; white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
-.obs-biz-table.obs-type-table th:first-child { width: 16%; }
-.obs-biz-table.obs-type-table th:first-child,
-.obs-biz-table.obs-type-table td:first-child { padding-left: 0; }
-.obs-biz-table.obs-type-table th:last-child,
-.obs-biz-table.obs-type-table td:last-child { padding-right: 0; }
+.obs-biz-table.obs-type-table td { padding: 6px 10px; white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
+.obs-biz-table.obs-type-table th:nth-child(1) { width: 30%; }
+.obs-biz-table.obs-type-table th:nth-child(2),
+.obs-biz-table.obs-type-table th:nth-child(3),
+.obs-biz-table.obs-type-table th:nth-child(4),
+.obs-biz-table.obs-type-table th:nth-child(5),
+.obs-biz-table.obs-type-table th:nth-child(6) { width: 14%; }
 .obs-type-table td:not(:first-child) .obs-cell-main { white-space: nowrap; }
 .obs-biz-table.obs-type-table .obs-pill { padding: 2px 5px; font-size: 11px; white-space: normal; text-align: center; max-width: 100%; }
 
-/* 与上面 minmax(min(520px, 100%), 1fr) 对应：容器宽度 ≥ 520px × 2 + 12px 间距时才是双列 */
-@container (min-width: 1052px) {
+/* 容器宽度 ≥ 1320px 时才是双列：按 2 : 1 分配后，趋势卡片至少有约 430px，
+   才能并排放下四个趋势图及其横轴刻度。
+   双列时行高只由右侧趋势卡片决定；左卡片撑满这一行，与趋势卡片等高，
+   内容放不下时在表格区域内部滚动，底部说明始终贴在卡片下沿。 */
+@container (min-width: 1320px) {
+    .obs-type-trend { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
     .obs-type-col { height: 0; min-height: 100%; display: flex; flex-direction: column; }
-    .obs-type-col > .obs-type-panel { flex: 0 1 auto; min-height: 0; }
+    .obs-type-col > .obs-type-panel { flex: 1 1 auto; min-height: 0; }
+    .obs-type-col > .obs-type-panel > .obs-type-scroll { flex: 1 1 auto; }
 }
 
 /* ── Agent 执行指标：各 Agent 明细 ─── */
@@ -2056,7 +2077,7 @@ html.dark .obs-topo-node-sub { fill: rgba(180, 180, 180, 0.95); }
 
 .obs-dim-tab {
     padding: 7px 14px;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 700;
     border-radius: 10px;
     border: 1px solid rgba(127, 127, 127, 0.3);
@@ -2091,7 +2112,7 @@ html.dark .obs-topo-node-sub { fill: rgba(180, 180, 180, 0.95); }
     margin-bottom: 14px;
 }
 
-.obs-dimblock-name { font-size: 14px; font-weight: 800; }
+.obs-dimblock-name { font-size: 16px; font-weight: 800; }
 
 html.dark .obs-dimblock-head { background: rgba(99, 102, 241, 0.18); }
 
@@ -2542,3 +2563,39 @@ html.dark .obs-pill-token {
     background: rgba(99, 102, 241, 0.15);
     border-color: rgba(99, 102, 241, 0.25);
 }
+
+/* ---------------- 三分类指标视图（ui/metric-views.jsx，docs/指标展示设计.md §4） ---------------- */
+
+.obs-mv-tabs { display: flex; gap: 4px; margin: 0 0 8px; border-bottom: 1px solid rgba(127, 127, 127, 0.35); }
+.obs-mv-tab { border: none; background: none; padding: 4px 10px; font-size: 12px; color: rgba(127, 127, 127, 0.95); cursor: pointer; border-bottom: 2px solid transparent; }
+.obs-mv-tab-on { border-bottom-color: #2563eb; font-weight: 600; }
+.obs-mv-tabbody { height: 240px; overflow: auto; }
+.obs-mv-panel { margin-top: 8px; }
+.obs-mv-note { font-size: 11px; color: rgba(127, 127, 127, 0.8); margin-bottom: 6px; }
+.obs-mv-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.obs-mv-table th, .obs-mv-table td { border: 1px solid rgba(127, 127, 127, 0.35); padding: 3px 6px; text-align: center; }
+.obs-mv-table th { background: rgba(127, 127, 127, 0.12); font-weight: 500; color: rgba(127, 127, 127, 0.95); border-bottom: 1px solid rgba(127, 127, 127, 0.45); }
+.obs-mv-rowhead { text-align: left !important; }
+.obs-mv-cell { font-variant-numeric: tabular-nums; }
+.obs-mv-zero { color: rgba(127, 127, 127, 0.6); }
+.obs-mv-bars { display: flex; align-items: flex-end; gap: 2px; padding: 8px 4px 0; overflow-x: auto; }
+.obs-mv-barcol { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.obs-mv-bargroup { display: flex; align-items: flex-end; gap: 1px; height: 72px; }
+.obs-mv-bar { width: 12px; border-radius: 2px 2px 0 0; min-height: 2px; }
+.obs-mv-barlabel { font-size: 10px; color: rgba(127, 127, 127, 0.9); max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.obs-mv-legend { display: flex; gap: 10px; margin-top: 6px; font-size: 11px; color: rgba(127, 127, 127, 0.95); flex-wrap: wrap; }
+.obs-mv-legend-item { display: inline-flex; align-items: center; gap: 4px; }
+.obs-mv-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.obs-mv-filters { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
+.obs-mv-filter { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.obs-mv-filter-label { color: rgba(127, 127, 127, 0.95); }
+.obs-mv-filter select { font-size: 12px; border: 1px solid rgba(127, 127, 127, 0.45); border-radius: 4px; padding: 1px 4px; max-width: 180px; background: transparent; color: inherit; }
+.obs-mv-root-head { display: flex; align-items: baseline; gap: 8px; }
+.obs-mv-root-value { font-size: 20px; font-weight: 600; }
+.obs-mv-root-src { font-size: 11px; color: rgba(127, 127, 127, 0.8); margin-left: 4px; }
+.obs-mv-attrs { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.obs-mv-attr { display: flex; gap: 8px; font-size: 12px; }
+.obs-mv-attr-k { color: rgba(127, 127, 127, 0.95); font-family: monospace; }
+.obs-mv-scroll { overflow-x: auto; }
+.obs-mv-barwrap { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px; }
+.obs-mv-bar-num { font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; }

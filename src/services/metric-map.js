@@ -1,9 +1,8 @@
 /**
- * 指标目录（metric-catalog.js）与查询服务 signals 的对应关系。
+ * 指标目录（metric-catalog.generated.js）与查询服务 signals 的对应关系。
  *
- * 目录里的 *.duration 项用的是 `_avg` 后缀（录制时导出的聚合值），查询服务不直接返回它，
- * 而是返回 OTLP histogram 三件套 `<base>_count / <base>_sum / <base>_bucket`。
- * 对 histogram：avg = sum / count，可在前端算出；直方图用 _bucket。
+ * 目录的 prom 即线上序列基名；duration 类为 OTLP histogram，服务端返回
+ * 三件套 `<base>_count / <base>_sum / <base>_bucket`：avg = sum / count（前端计算），直方图用 _bucket。
  *
  * 这里只做「名称 → 名称」的纯映射，不含任何环境信息。
  */

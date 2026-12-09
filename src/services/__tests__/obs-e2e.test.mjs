@@ -5,7 +5,7 @@ import { getObsConfig, isObsApiConfigured } from '../../lib/config.js';
 import { createObsClient } from '../obs-api.js';
 import { buildTask, buildListTask, buildListMeta, buildCharts } from '../obs-adapter.js';
 import { resolveMetricCharts, toLineChart, toHistogram, metricAvailability } from '../metric-map.js';
-import { METRIC_GROUPS } from '../../metric-catalog.js';
+import { METRIC_GROUPS } from '../../metric-catalog.generated.js';
 
 // --- IP is injected from OUTSIDE the code, exactly like a deployment would ---
 const BASE = process.env.OBS_API_BASE;

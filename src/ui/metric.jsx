@@ -1,55 +1,13 @@
 import React from 'react';
 import { DIM_TAB_ORDER } from '../lib/constants';
-import { METRIC_GROUPS } from '../metric-catalog';
+import { METRIC_GROUPS } from '../metric-catalog.generated';
 import { agentStats, fmtMs, fmtValue, shortAttrKey } from '../lib/format';
-import { MetricColumns, PromHistogram } from '../ui/charts';
+import { PromHistogram } from './charts';
 import { AttrChip, DimensionBlock } from './common';
-import { SignalValueList } from '../ui/dict';
-import { agentLabel, dimLabel, dimNote, metricDesc, metricGroupName, t } from '../i18n';
-import { resolveMetricCharts, toHistogram } from '../services/metric-map';
-import { breakdownFromShards, breakdownLabelOf, metricStatFromShards } from '../services/obs-adapter';
-import {
-    AuthorizationExecuteCountCard,
-    AuthorizationPreauthorizeCountCard,
-    AuthorizationPreauthorizeDurationCard,
-    ClientOperationDurationCard,
-    InputTokensCard,
-    NegotiationCountCard,
-    NegotiationRoundsCard,
-    NotificationCountCard,
-    OutputTokensCard,
-    StepCountCard,
-    StepDurationCard,
-    StreamingDurationCard,
-    SubstepCountCard,
-    SubstepDurationCard,
-    TaskCountCard,
-    TaskDurationCard,
-    WorkflowCountCard,
-    WorkflowDurationCard,
-} from './finalized-metric-cards';
-
-/** 已定稿指标（docs/指标展示定稿.md）：API 模式下走 run 时间窗直查 Prometheus 的专属卡片。 */
-const FINALIZED_METRIC_CARDS = {
-    'gen_ai.agent.a2at.workflow.duration': WorkflowDurationCard,
-    'gen_ai.agent.a2at.workflow.count': WorkflowCountCard,
-    'gen_ai.agent.a2at.step.duration': StepDurationCard,
-    'gen_ai.agent.a2at.step.count': StepCountCard,
-    'gen_ai.client.operation.duration': ClientOperationDurationCard,
-    'gen_ai.agent.a2at.task.duration': TaskDurationCard,
-    'gen_ai.agent.a2at.task.count': TaskCountCard,
-    'gen_ai.agent.a2a.streaming.duration': StreamingDurationCard,
-    'gen_ai.agent.a2at.negotiation.rounds': NegotiationRoundsCard,
-    'gen_ai.agent.a2at.negotiation.count': NegotiationCountCard,
-    'gen_ai.agent.a2at.notification.count': NotificationCountCard,
-    'gen_ai.agent.a2at.authorization.preauthorize.count': AuthorizationPreauthorizeCountCard,
-    'gen_ai.agent.a2at.authorization.execute.count': AuthorizationExecuteCountCard,
-    'gen_ai.agent.a2at.authorization.preauthorize.duration': AuthorizationPreauthorizeDurationCard,
-    'gen_ai.agent.a2at.substep.duration': SubstepDurationCard,
-    'gen_ai.agent.a2at.substep.count': SubstepCountCard,
-    'gen_ai.client.inference.usage.input_tokens': InputTokensCard,
-    'gen_ai.client.inference.usage.output_tokens': OutputTokensCard,
-};
+import { SignalValueList } from './dict';
+import { SpecMetricCard } from './finalized-metric-cards';
+import { MetricViewsCard } from './metric-views';
+import { agentLabel, dimLabel, dimNote, metricDesc, t } from '../i18n';
 
 export function MetricContent({ dim, task, charts }) {
     const band = Number.isNaN(Date.parse(task.startedAt))
@@ -177,84 +135,36 @@ export function MetricContent({ dim, task, charts }) {
     );
 }
 
-const BREAKDOWN_LABEL_KEYS = {
-    'gen_ai.agent.a2a.operation.name': 'rs.m.breakdown.operation',
-    'gen_ai.agent.name': 'rs.m.breakdown.agent',
-};
-
-/** 单指标卡片：名称 + 含义 + 指标类型（Histogram/Counter，悬停说明）+ 头部值 + 图表（有分解时用竖向柱状图，横轴为分解维度值）。 */
-function MetricCard({ metric, task, charts, usingApi, dataset }) {
-    const Finalized = usingApi ? FINALIZED_METRIC_CARDS[metric.name] : null;
-    if (Finalized) return <Finalized metric={metric} task={task} />;
-    const resolved = usingApi ? resolveMetricCharts(metric.name, charts) : null;
-    const missing = usingApi && resolved && resolved.status !== 'ok';
-    const missingText = {
-        unsupported: t('rs.m.missing.unsupported'),
-        unavailable: t('rs.m.missing.unavailable'),
-        empty: t('rs.m.missing.empty'),
-    }[resolved?.status] || t('rs.m.missing.default');
-    const hist = usingApi
-        ? (resolved?.hist ? toHistogram(resolved.base, resolved.hist, metric.unit) : null)
-        : dataset?.charts?.histograms?.[metric.name] || null;
-    const breakdownLabel = usingApi ? breakdownLabelOf(metric.name) : null;
-    const breakdown = usingApi && resolved?.status === 'ok' && breakdownLabel
-        ? breakdownFromShards(resolved.base, breakdownLabel, task.signals || []) : [];
-    const stat = usingApi && resolved?.status === 'ok'
-        ? metricStatFromShards(resolved.base, task.signals || []) : null;
-
-    // 头部值：有分解取最高项；histogram 取 avg；counter 取累计末值
-    let headline = null;
-    let headlineNote = '';
-    if (breakdown.length > 0) {
-        headline = fmtValue(metric.unit, breakdown[0].avg, t);
-        headlineNote = t('rs.m.headlineBreakdown', {
-            label: t(BREAKDOWN_LABEL_KEYS[breakdownLabel] || 'rs.m.breakdown.dimension'),
-            value: breakdown[0].label,
-            count: breakdown[0].count,
-        });
-    } else if (stat?.avg != null) {
-        headline = fmtValue(metric.unit, stat.avg, t);
-        headlineNote = t('rs.m.headlineAvg', { count: stat.count ?? '—' });
-    } else if (stat?.value != null) {
-        headline = fmtValue(metric.unit, stat.value, t);
-        headlineNote = t('rs.m.headlineCumulative');
-    } else if (!usingApi) {
-        const vals = (task.signals || []).filter((s) => s.metric === metric.name).flatMap((s) => s.samples || []);
-        if (vals.length) {
-            headline = fmtValue(metric.unit, vals[vals.length - 1].value, t);
-            headlineNote = t('rs.m.headlineSample');
-        }
+/**
+ * 单指标卡片：API 模式走通用 SpecMetricCard（指标目录 card spec 驱动，Phase 2 起 18 个
+ * 定稿卡片组件退役）；模拟数据模式直取 dataset 图表与本任务采样值。
+ */
+function MetricCard({ metric, task, usingApi, dataset }) {
+    // API 模式：三分类视图（views spec 驱动，docs/指标展示设计.md §4）；无 views 的旧指标兜底原卡片
+    if (usingApi) {
+        return metric.views ? <MetricViewsCard metric={metric} task={task} /> : <SpecMetricCard metric={metric} task={task} />;
     }
-
-    // 图表取舍：有分解 → 竖向柱状图；直方图 → le 桶分布；计数器 → 不画图，只显示累计值
+    const hist = dataset?.charts?.histograms?.[metric.name] || null;
+    const vals = (task.signals || []).filter((s) => s.metric === metric.name).flatMap((s) => s.samples || []);
+    const headline = vals.length ? fmtValue(metric.unit, vals[vals.length - 1].value, t) : null;
     const showHist = metric.type === 'histogram' && hist && hist.buckets.length > 0;
-
     return (
-        <div className={`obs-mcard ${missing ? 'obs-mcard-missing' : ''}`}>
+        <div className="obs-mcard">
             <div className="obs-mcard-head">
                 <span className="obs-mcard-name" title={metric.name}>{metric.name}</span>
                 <span className="obs-mcard-type" title={t('rs.m.typeTitle')}>{metric.type === 'histogram' ? 'Histogram' : 'Counter'}</span>
             </div>
             {metric.desc && <div className="obs-mcard-desc" title={metricDesc(metric.name) || metric.desc}>{metricDesc(metric.name) || metric.desc}</div>}
             <div className="obs-mcard-body">
-                {missing ? (
-                    <div className="obs-sig-none obs-prom-missing">
-                        {t('rs.m.missingDetail')}
+                {headline != null && (
+                    <div className="obs-mcard-value">
+                        <span className="obs-chip-value">{headline}</span>
+                        <span className="obs-chip-label">{t('rs.m.headlineSample')}</span>
                     </div>
-                ) : (
-                    <>
-                        {headline != null && (
-                            <div className="obs-mcard-value">
-                                <span className="obs-chip-value">{headline}</span>
-                                <span className="obs-chip-label">{headlineNote}</span>
-                            </div>
-                        )}
-                        {breakdown.length > 0 && <MetricColumns rows={breakdown} unit={metric.unit} />}
-                        {breakdown.length === 0 && showHist && <PromHistogram hist={hist} />}
-                        {headline == null && !breakdown.length && !showHist && (
-                            <div className="obs-sig-none obs-prom-missing">{t('rs.m.noSamples')}</div>
-                        )}
-                    </>
+                )}
+                {showHist && <PromHistogram hist={hist} />}
+                {headline == null && !showHist && (
+                    <div className="obs-sig-none obs-prom-missing">{t('rs.m.noSamples')}</div>
                 )}
             </div>
         </div>
@@ -288,7 +198,7 @@ export function MetricPromTab({ task, dataset, charts = null }) {
                     <DimensionBlock key={key} label={dimLabel(key)} note={t('rs.m.dimNoteCount', { note: dimNote(key), count: metrics.length })}>
                         <div className="obs-mcards">
                             {metrics.map((m) => (
-                                <MetricCard key={m.name} metric={m} task={task} charts={charts} usingApi={usingApi} dataset={dataset} />
+                                <MetricCard key={m.name} metric={m} task={task} usingApi={usingApi} dataset={dataset} />
                             ))}
                         </div>
                     </DimensionBlock>

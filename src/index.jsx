@@ -20,6 +20,9 @@ export default function ObservationCenterPlugin() {
     // view: null = 列表；'raw' = 原始观测信号（Metric/Trace/Log）；'business' = 业务观测
     const [selected, setSelected] = useState(null);
     const [view, setView] = useState(null);
+    // 概览页选中的周期类型和周期。保存在最外层，进入详情页再返回时选择仍然保留
+    const [periodType, setPeriodType] = useState('day');
+    const [periodKey, setPeriodKey] = useState('');
     const backToList = () => { setSelected(null); setView(null); };
 
     // 选中一个任务：API 模式下按需拉取详情（trace/logs/metrics）。
@@ -87,6 +90,10 @@ export default function ObservationCenterPlugin() {
                     onOpenBusiness={(task) => openTask(task, 'business')}
                     onReload={tasks.reload}
                     onRangeChange={tasks.setRange}
+                    periodType={periodType}
+                    periodKey={periodKey}
+                    onPeriodTypeChange={(type, key) => { setPeriodType(type); setPeriodKey(key); }}
+                    onPeriodKeyChange={setPeriodKey}
                 />
             )}
         </div>

@@ -24,33 +24,19 @@ class StorageQueryTests(unittest.TestCase):
         }), encoding="utf-8")
         self.repo = WorkflowRepository(self.root, "http://prom", "http://jaeger", "http://search", "logs", 1000)
 
-    def test_native_histogram_fallback_preserves_range_and_scalars(self):
+    def test_native_histogram_series_and_duration_average(self):
         task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
                 "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000, "metricServiceNames": ["complaint-waimo"]}
-        calls = []
         def query(expression, start, end, step):
-            calls.append(expression)
-            if expression.startswith("histogram_count("):
-                return [{"metric": {}, "values": [[1, "2"]]}]
-            if expression.startswith("histogram_sum("):
-                return [{"metric": {}, "values": [[1, "300"]]}]
-            if "_milliseconds{" in expression:
+            if expression.startswith("gen_ai_agent_a2at_workflow_duration_milliseconds{"):
                 return [{"metric": {}, "histograms": [[1, {"count": "2", "sum": "300", "buckets": [[0, "1", "2", "2"]]}]]}]
             return []
         with patch.object(self.repo, "_prom_query_range", side_effect=query):
             out = self.repo.metrics(task, {})
         signals = {signal["name"]: signal for signal in out["signals"]}
-        self.assertEqual(signals["taskDurationBuckets"]["histogramFormat"], "exponential")
-        self.assertEqual(signals["taskDurationBuckets"]["series"][0]["histograms"][0][1]["count"], "2")
-        self.assertEqual(signals["taskDurationCount"]["series"][0]["values"][0][1], "2")
-        self.assertTrue(any(query.startswith("histogram_sum(") for query in calls))
-
-    def test_mixed_histogram_formats_do_not_silently_drop_data(self):
-        task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
-                "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000, "metricServiceNames": ["complaint-waimo"]}
-        with patch.object(self.repo, "_prom_query_range", return_value=[{"values": [[1, "1"]]}]):
-            with self.assertRaisesRegex(SourceUnavailable, "overlap"):
-                self.repo.metrics(task, {"metric": "taskDurationCount"})
+        self.assertEqual(signals["workflowDuration"]["series"][0]["histograms"][0][1]["count"], "2")
+        self.assertEqual(out["summary"]["workflowDuration"]["avg"], 150.0)
+        self.assertEqual(out["summary"]["workflowDuration"]["unit"], "ms")
 
     def test_trace_id_requires_exact_log_match_and_no_nearest_trace_guess(self):
         requests = []
@@ -137,7 +123,7 @@ class StorageQueryTests(unittest.TestCase):
         task = {"runId": "run-1", "workflowId": "w", "spanCount": 0,
                 "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000, "metricServiceNames": ["complaint-waimo"]}
         with patch.object(self.repo, "_prom_query_range", return_value=[]) as query:
-            for key in ("taskCount", "stepCount", "substepCount", "authorizationExecuteCount", "inputTokens", "outputTokens", "streamingDurationCount"):
+            for key in ("taskCount", "stepCount", "substepCount", "authorizationExecuteCount", "inputTokens", "outputTokens", "streamingDuration"):
                 result = self.repo.metrics(task, {"metric": key})
                 self.assertEqual(len(result["signals"]), 1, key)
                 self.assertTrue(any(self.repo.METRICS[key] in call.args[0] for call in query.call_args_list))

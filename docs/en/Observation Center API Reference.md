@@ -252,10 +252,13 @@ The "query-service base name" column is the stem of the series name actually
 returned by the interface: **histogram types return the three-piece set
 `<base>_count` / `<base>_sum` / `<base>_bucket`** (average = `Σsum / Σcount`,
 computed frontend-side after aligning by labels); **counter base names are the
-series names themselves** (mostly ending in `_total`). The `prom` field in the
-source catalog (`src/metric-catalog.js`) is a display-layer naming (histograms
-use `_avg`); its mapping to the live series base names is maintained in the
-`NAME_TO_BASE` table of `src/services/metric-map.js`.
+series names themselves** (mostly ending in `_total`). Base names are derived
+from the OTel name (`.`→`_`; units ms add `_milliseconds` and s adds
+`_seconds`, annotation units and empty units get no suffix; counters add
+`_total`). The derivation rules live in `scripts/gen-catalog.mjs`; the `prom`
+field of its output `src/metric-catalog.generated.js` is the base name. The
+`NAME_TO_BASE` table in `src/services/metric-map.js` holds the same mapping
+(used by tests and availability checks).
 
 ### A.1 A2A-T Messages (10)
 

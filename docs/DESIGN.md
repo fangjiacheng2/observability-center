@@ -68,9 +68,10 @@ flowchart TB
 
 **维度归属**是贯穿三个信号视图的组织轴：`message`（A2A-T 消息，10 信号）/
 `workflow`（协作工作流，4 信号）/ `agent`（Agent，4 信号）；Log 页另加
-`native`（非信号目录事件）。18 个信号的定义（OTel 名、线上基名、属性、含义）
-集中在 `src/metric-catalog.js`，是字典页与 [API 参考](zh/观测中心API参考.md)
-附录 A 的事实源。
+`native`（非信号目录事件）。18 个信号的定义（OTel 名、线上基名、属性、双语
+含义、card 展示 spec）集中在 `src/metric-catalog.generated.js`
+（`scripts/gen-catalog.mjs` 从 SDK 信号目录 yaml 生成，见决策 9），是字典页与
+[API 参考](zh/观测中心API参考.md) 附录 A 的事实源。
 
 **三个视图共享同一份 task 视图模型**：原始信号详情（Metric/Trace/Log/字典
 四页签）、业务观测（Workflow/A2A-T/Agent 执行三页签）是同一数据的不同投影。
@@ -102,7 +103,9 @@ Metric 页签的 18 张指标卡不使用详情加载那次 `getMetrics`，另�
 （`src/services/prom-query.js` 的 `loadRunSnapshot`）：
 
 - 一次 `getMetrics({ windowMin: 0 })` 拉回全量序列，按序列名索引，18 卡共享
-  （每卡一请求的 ~23 个并发收敛为整页 1 个）；
+  （每卡一请求的 ~23 个并发收敛为整页 1 个）；取数统一走
+  `fetchMetricRows`，按目录 card spec 把序列转成四种形态的行结构
+  （duration / count / sum / value）；
 - 快照带 60s TTL 缓存（run 数据不可变，仅防进行中 run 追加样本）；页签切换 /
   重选同一 run 命中缓存零请求；失败不缓存，重新挂载即重试；
 - `windowMin: 0` 触发服务端按 **run 时间窗**取数（startedAt-15s ~
@@ -204,18 +207,20 @@ API 的环境闪现 mock 数据。
 | 1 | **地址解耦** | 所有环境信息走运行时配置，代码与构建产物零硬编码；部署期配置文件不打进 bundle、不提交仓库，换环境只替换该文件。这是"换环境零重建"的唯一机制 |
 | 2 | **路由键唯一用 traceId** | 每次执行的 trace 唯一；workflowId 是工作流定义标识不做路由，runId 仅作展示/兼容字段。无 traceId 的运行详情呈空态、**不做兜底**——避免把"查不到"伪装成"正常但没数据" |
 | 3 | **OTLP 适配实测优先** | 查询服务响应的 5 条实测特征（API 参考附录 B）以代码实测为准，适配层据此转换；快照 `obs-api-sample.json` 是事实源，响应形态变化先更新快照再改适配层 |
-| 4 | **指标定稿**（run 窗口取数） | 18 张指标卡走 run 级快照：`windowMin: 0` 触发服务端按 run 时间窗取数；**禁用 `rate` / `increase` / `histogram_quantile`**（采集端每 run 新 JVM，累计值首样本即终值，rate 类结果恒 0 或空，已实测）；快照 60s TTL；指标保留 48h，超期显示降级提示（Trace/Log 持久保留）。取数形态：histogram 三件套均值 = `Σsum / Σcount`（前端计算，按标签对齐） |
+| 4 | **指标定稿**（run 窗口取数） | 18 张指标卡走 run 级快照：`windowMin: 0` 触发服务端按 run 时间窗取数；**禁用 `rate` / `increase` / `histogram_quantile`**（采集端每 run 新 JVM，累计值首样本即终值，rate 类结果恒 0 或空，已实测）；快照 60s TTL；指标保留 48h，超期显示降级提示（Trace/Log 持久保留）。取数统一走 `fetchMetricRows` 四种形态（duration = 三件套均值 `Σsum / Σcount`、count = counter 分组、sum / value 直读末值） |
 | 5 | **先标记数据源再请求** | API 模式先置 `source='api'` 再发请求；失败如实显示「连接失败」而非回退误导成 mock。错误提示给出可操作排查建议（`lib/net-error.js`） |
 | 6 | **i18n 抢注** | 见 6.3；不动门户主包 |
 | 7 | **字体 ≥ 12px** | 可观测界面全部文字（含 SVG）≥ 12px，拓扑 SVG 按渲染缩放补偿渲染字号 |
 | 8 | **看板客户端聚合** | 列表页 KPI / 环比 / 类型聚合 / 趋势图全部由前端从列表数据计算，无需服务端聚合接口；统计口径随 `limit` 截断（只覆盖已拉取的执行） |
+| 9 | **指标目录生成** | 指标清单 / 类型 / 单位 / 属性 / 双语含义读自 `complaint-observability-demo/.vendor` 的 SDK yaml（`bootstrap.ps1` 按 `sdk-lock.json` 锁定）；`metric-catalog.overlay.js` 只存 desc 与 card 差异项；`npm run gen:catalog` 生成 `metric-catalog.generated.js`（提交 git，diff 即 review）；生成器对 vendor 缺失 / zh-en 不一致 / overlay 非法引用 / 序列名冲突 fail-loud（exit 1） |
 
-**当前已知实现形态**（指标卡片链路）：18 张卡的取数函数（`prom-query.js`
-18 个 `fetchXxx`）、卡片组件（`finalized-metric-cards.jsx` 18 个）、名称映射
-（`metric-map.js` 的 `NAME_TO_BASE` 18 条）与目录（`metric-catalog.js`）分别
-维护，新增指标需同步四处；通用卡兜底路径（`resolveMetricCharts`）因 18/18
-全注册而当前不执行。功能演进时同步更新本表与[开发指南](zh/开发指南.md)
-FAQ 5.2。
+**指标卡片链路现状**：目录 `src/metric-catalog.generated.js` 由 SDK yaml +
+overlay 生成（决策 9）；API 模式 18 张卡全部由 `SpecMetricCard`（card spec
+驱动）渲染，取数统一走 `prom-query.js` 的 `fetchMetricRows`；18 个专卡组件、
+18 个 `fetchXxx` 函数与 `FINALIZED_METRIC_CARDS` 注册表已删除
+（`finalized-metric-cards.jsx` 与 `prom-query.js` 合计净删约 1260 行）。
+`metric-map.js` 的 `resolveMetricCharts` / `NAME_TO_BASE` 无 UI 消费方，由测试
+与可用性检查使用。新增指标流程见[开发指南](zh/开发指南.md) 4.4 与 FAQ 5.2。
 
 ## 文档索引
 

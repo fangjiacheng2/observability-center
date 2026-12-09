@@ -42,21 +42,18 @@ def _metric_names(repository, key, requested_type=None):
         if requested_type not in (None, "counter"):
             raise ValueError("requested type does not match the catalog")
         return "counter", [name]
-    # Histogram names use the existing catalog's *Count, *Sum and *Buckets keys.
-    names = [repository.METRICS.get(key + suffix) for suffix in ("Count", "Sum", "Buckets")]
-    if all(names) and names[0][:-6] == names[1][:-4] == names[2][:-7]:
+    # Histogram 目录条目为 native 直方图基名（无 _sum/_count/_bucket 后缀）。
+    if name:
         if requested_type not in (None, "histogram"):
             raise ValueError("requested type does not match the catalog")
-        return "histogram", names
+        return "histogram", [name]
     if requested_type not in {"counter", "histogram", "gauge"} or not re.fullmatch(r"[a-zA-Z_:][a-zA-Z0-9_:]{0,199}", key):
         raise ValueError("metric must name a catalog entry or a Prometheus metric with type counter, histogram, or gauge")
     if requested_type == "counter" and key.endswith("_total"):
         return requested_type, [key]
-    if requested_type == "histogram" and not key.endswith(("_sum", "_count", "_bucket")):
-        return requested_type, [key + "_count", key + "_sum", key + "_bucket"]
-    if requested_type == "gauge":
+    if requested_type in ("histogram", "gauge"):
         return requested_type, [key]
-    raise ValueError("counter names must end in _total; histogram names must omit component suffixes")
+    raise ValueError("counter names must end in _total; histogram and gauge names are used as-is")
 
 
 def _samples(repository, name, service, start, end):
@@ -124,7 +121,7 @@ def _overlapping(rows):
         if not isinstance(origin, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", origin):
             continue
         try:
-            last = max(Decimal(str(point[0])) for point in row.get("values", []))
+            last = max(Decimal(str(point[0])) for point in (row.get("values") or row.get("histograms") or []))
             if not last.is_finite():
                 continue
         except (ValueError, TypeError, InvalidOperation):
@@ -151,7 +148,7 @@ def query_window(repository, query):
     kind, names = _metric_names(repository, query.get("metric"), query.get("type"))
     expected_kind = kind if query.get("metric") not in repository.METRICS and query.get("type") else None
     rows = [_samples(repository, name, service, start, end) for name in names]
-    if sum(map(len, rows)) > MAX_SERIES or sum(len(r.get("values", [])) for group in rows for r in group) > MAX_SAMPLES:
+    if sum(map(len, rows)) > MAX_SERIES or sum(len(r.get("values") or r.get("histograms") or []) for group in rows for r in group) > MAX_SAMPLES:
         raise ValueError("query exceeds the series or sample limit")
     result = {"scope": "service", "window": {"from": query["from"], "to": query["to"], "bounds": "(from,to]"},
               "metric": query["metric"], "type": kind, "groups": [], "partial": True,
@@ -226,77 +223,57 @@ def _gauges(rows, start, end):
     return output
 
 
-def _histograms(rows, start, end, require_metadata=False):
-    streams = {}
-    overlaps = set().union(*(_overlapping(component) for component in rows))
-    for index, component_rows in enumerate(rows):
-        for row in component_rows:
-            labels = row.get("metric", {})
-            identity = tuple(sorted((k, v) for k, v in labels.items() if k not in {"__name__", "le"}))
-            component = ("count", "sum", "bucket")[index]
-            key = labels.get("le") if component == "bucket" else component
-            stream = streams.setdefault(identity, {})
-            if key is None or key in stream:
-                stream["invalid"] = True
-            else:
-                stream[key] = row
-    groups = {}
-    for identity, stream in streams.items():
-        dimensions = tuple((k, v) for k, v in identity if k not in INTERNAL_LABELS)
-        group = groups.setdefault(dimensions, {"count": 0, "sum": 0, "buckets": {}, "bounds": None,
-                                                "valid": True, "reasons": set(), "units": set()})
-        identity_labels = dict(identity)
-        if "otel_metric_unit" in identity_labels:
-            group["units"].add(identity_labels["otel_metric_unit"])
-        bounds = set(stream) - {"count", "sum", "invalid"}
-        if stream.get("invalid") or "count" not in stream or "sum" not in stream or "+Inf" not in bounds:
-            group["valid"] = False
-            group["reasons"].add("incompatible_histogram")
-            continue
-        try:
-            ordered = sorted(bounds, key=lambda x: float(x))
-            if any(not math.isfinite(float(b)) for b in ordered[:-1]) or ordered[-1] != "+Inf":
+def _histogram_samples(row):
+    """native 直方图序列：[ts, {count, sum}] 样本（实例内累计单调）。非法返回 None。"""
+    try:
+        samples = []
+        for point in row.get("histograms", []):
+            timestamp = Decimal(str(point[0]))
+            histogram = point[1] or {}
+            count, total = float(histogram["count"]), float(histogram["sum"])
+            if not timestamp.is_finite() or not math.isfinite(count) or not math.isfinite(total):
                 raise ValueError()
-        except (TypeError, ValueError):
+            samples.append((timestamp, count, total))
+        if not samples or any(samples[i][0] >= samples[i + 1][0] for i in range(len(samples) - 1)):
+            raise ValueError()
+        return samples
+    except (TypeError, ValueError, KeyError, IndexError, InvalidOperation):
+        return None
+
+
+def _histograms(rows, start, end, require_metadata=False):
+    # native 直方图：单序列（基名），count/sum 从 histogram 样本取，边界口径复用 _delta。
+    groups = {}
+    overlaps = _overlapping(rows[0])
+    for row in rows[0]:
+        labels = row.get("metric", {})
+        dimensions = tuple(sorted((k, v) for k, v in labels.items() if k not in INTERNAL_LABELS))
+        group = groups.setdefault(dimensions, {"count": 0.0, "sum": 0.0, "valid": True, "reasons": set(), "units": set()})
+        if "otel_metric_unit" in labels:
+            group["units"].add(labels["otel_metric_unit"])
+        identity = tuple(sorted((k, v) for k, v in labels.items() if k != "otel_start_ns"))
+        if identity in overlaps:
             group["valid"] = False
-            group["reasons"].add("incompatible_histogram")
-            continue
-        if group["bounds"] is not None and group["bounds"] != ordered:
+            group["reasons"].add("overlapping_lifecycles")
+        samples = _histogram_samples(row)
+        if samples is None:
             group["valid"] = False
-            group["reasons"].add("incompatible_histogram")
+            group["reasons"].add("invalid_samples")
             continue
-        group["bounds"] = ordered
-        component_values = {}
-        sample_times = None
-        for key in ["count", "sum"] + ordered:
-            row = stream[key]
-            row_identity = tuple(sorted((k, v) for k, v in row.get("metric", {}).items() if k != "otel_start_ns"))
-            if row_identity in overlaps:
-                group["valid"] = False
-                group["reasons"].add("overlapping_lifecycles")
-            times = [point[0] for point in row.get("values", [])]
-            if sample_times is None:
-                sample_times = times
-            elif times != sample_times:
-                group["valid"] = False
-                group["reasons"].add("incompatible_histogram")
-            value, reasons, _ = _delta(row, start, end, monotonic=key != "sum", expected_kind="histogram", require_metadata=require_metadata)
+        values = {}
+        for component in ("count", "sum"):
+            index = 0 if component == "count" else 1
+            component_row = {"metric": labels, "values": [[timestamp, sample[index]] for timestamp, *sample in samples]}
+            value, reasons, _ = _delta(component_row, start, end, monotonic=True,
+                                       expected_kind="histogram", require_metadata=require_metadata)
             group["reasons"].update(reasons)
-            if value is None:
-                group["valid"] = False
-            component_values[key] = value
-        if any(value is None for value in component_values.values()):
-            continue
-        buckets = [component_values[b] for b in ordered]
-        if buckets[-1] != component_values["count"] or any(b < 0 for b in buckets) or buckets != sorted(buckets):
+            values[component] = value
+        if any(value is None for value in values.values()):
             group["valid"] = False
-            group["reasons"].add("incompatible_histogram")
             continue
-        group["count"] += component_values["count"]
-        group["sum"] += component_values["sum"]
-        for bound in ordered:
-            group["buckets"][bound] = group["buckets"].get(bound, 0) + component_values[bound]
-        if not all(math.isfinite(value) for value in [group["count"], group["sum"], *group["buckets"].values()]):
+        group["count"] += values["count"]
+        group["sum"] += values["sum"]
+        if not all(math.isfinite(value) for value in (group["count"], group["sum"])):
             group["valid"] = False
             group["reasons"].add("invalid_samples")
     output = []
@@ -309,7 +286,7 @@ def _histograms(rows, start, end, require_metadata=False):
                        "unit": next(iter(group["units"])) if len(group["units"]) == 1 else None,
                        "sum": group["sum"] if valid else None,
                        "average": group["sum"] / group["count"] if valid and group["count"] else None,
-                       "buckets": group["buckets"] if valid else None,
+                       "buckets": None,
                        "quality": {"status": "incomplete", "reasons": sorted(group["reasons"] | {"delivery_unknown"}),
                                    "deliveryEvidence": "unknown"}})
     return output

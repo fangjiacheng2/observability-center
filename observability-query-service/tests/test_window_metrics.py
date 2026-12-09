@@ -22,6 +22,11 @@ def series(instance, start, values, **labels):
             "values": values}
 
 
+def histogram_series(instance, start, samples, **labels):
+    return {"metric": {"job": "agent", "instance": instance, "otel_start_ns": str(start), **labels},
+            "histograms": [[timestamp, {"count": str(count), "sum": str(total)}] for timestamp, count, total in samples]}
+
+
 class WindowMetricTests(unittest.TestCase):
     def setUp(self):
         self.repo = WorkflowRepository(".", "http://prom", "", "", "", 1000)
@@ -47,20 +52,20 @@ class WindowMetricTests(unittest.TestCase):
         with patch("observability_query_service.window_metrics._samples", return_value=[row]):
             self.assertIsNone(query_window(self.repo, self.query)["groups"][0]["value"])
 
-    def test_histogram_uses_weighted_average_and_checks_buckets(self):
+    def test_histogram_uses_weighted_average_and_rejects_invalid_samples(self):
         self.query["metric"] = "workflowDuration"
-        rows = [[series("a", 110000000000, [[120, "1"]]), series("b", 110000000000, [[120, "2"]])],
-                [series("a", 110000000000, [[120, "2"]]), series("b", 110000000000, [[120, "8"]])],
-                [series("a", 110000000000, [[120, "1"]], le="+Inf"),
-                 series("b", 110000000000, [[120, "2"]], le="+Inf")]]
+        rows = [[histogram_series("a", 110000000000, [(120, 1, 3)]),
+                 histogram_series("b", 110000000000, [(120, 2, 7)])]]
         with patch("observability_query_service.window_metrics._samples", side_effect=rows):
             group = query_window(self.repo, self.query)["groups"][0]
         self.assertEqual((group["count"], group["sum"], group["average"]), (3, 10, 10 / 3))
-        rows[2][1]["values"][0][1] = "1"
+        self.assertIsNone(group["buckets"])
+        rows = [[histogram_series("a", 110000000000, [(120, 1, 3)]),
+                 histogram_series("b", 110000000000, [(120, 2, 7), (150, 1, 7)])]]
         with patch("observability_query_service.window_metrics._samples", side_effect=rows):
             group = query_window(self.repo, self.query)["groups"][0]
         self.assertIsNone(group["count"])
-        self.assertIn("incompatible_histogram", group["quality"]["reasons"])
+        self.assertIn("invalid_samples", group["quality"]["reasons"])
 
     def test_invalid_queries_and_prometheus_warnings(self):
         with self.assertRaises(ValueError):
@@ -109,9 +114,7 @@ class WindowMetricTests(unittest.TestCase):
     def test_generic_histogram_checks_kind_metadata(self):
         query = {**self.query, "metric": "custom_duration_seconds", "type": "histogram"}
         labels = {"otel_metric_kind": "histogram", "otel_metric_unit": "s"}
-        rows = [[series("a", 110000000000, [[120, "1"]], **labels)],
-                [series("a", 110000000000, [[120, "2"]], **labels)],
-                [series("a", 110000000000, [[120, "1"]], le="+Inf", **labels)]]
+        rows = [[histogram_series("a", 110000000000, [(120, 1, 2)], **labels)]]
         with patch("observability_query_service.window_metrics._samples", side_effect=rows):
             group = query_window(self.repo, query)["groups"][0]
         self.assertEqual((group["count"], group["sum"], group["unit"]), (1, 2, "s"))

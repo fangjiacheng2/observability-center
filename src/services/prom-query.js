@@ -1,8 +1,24 @@
 /**
- * 已定稿指标（docs/指标展示定稿.md §1/§2）取数层 —— 经查询服务（Observability Workflow
- * Query Service）的 metrics 接口整页共享 run 级快照（一次 getMetrics 拉全量、按序列名
- * 索引，见 loadRunSnapshot），浏览器不再直查 Prometheus。注意：任一指标查询失败会让
- * 快照整体失败，整页指标卡共享同一错误态。
+ * 指标取数层 —— 经查询服务（Observability Workflow Query Service）的 metrics 接口整页共享
+ * run 级快照（一次 getMetrics 拉全量、按序列名索引，见 loadRunSnapshot），浏览器不再直查 Prometheus。
+ * 注意：任一指标查询失败会让快照整体失败，整页指标卡共享同一错误态。
+ *
+ * 通用入口 fetchMetricRows(metric)：按指标目录（metric-catalog.generated.js）的 card spec 取数，
+ * 4 种 shape 统一输出行结构，供 SpecMetricCard（ui/finalized-metric-cards.jsx）渲染：
+ *   duration  `_sum`/`_count` 对齐相除得 avg；card.merge 时同类目合并求均、status 分计
+ *   count     counter 直读（prom 已含 _total）；按类目分组，status label 拆 splits（堆叠用）
+ *   sum       `_sum` 直读（negotiation.rounds：单次观测直读总量，不相除）
+ *   value     counter 直读；dynamicCategory 时 >1 取值的 label 动态追加进类目（inference tokens）
+ *
+ * 行结构：{ service, category: [{ label, value }], value, splits: [{ value, count }] | null,
+ *          count, sum, labels }
+ *   service  service_name 原始值（配色 / legend 用）
+ *   category x 轴类目原始值，顺序 = card.category；value 形态在尾部追加动态维度
+ *   value    柱高（duration=avg、count=分组总数、sum/value=末值）
+ *   splits   有 status label 时按其取值的分计（单序列/单状态为一项）；堆叠与 tooltip 状态行用
+ *   labels   序列全量 label 原始值（分组时同类目多值用 " · " 连接）；tooltip 非类目维度的素材
+ * 排序统一字典序（category 值逐段拼接做 code-unit 比较，跨 run、跨环境确定；
+ * 不引入任何服务顺序 / 剧情顺序清单）。
  *
  * demo 每 run 启动新 JVM：Prometheus 原始累计值 = 本 run 值（_sum = 本 run 总耗时，
  * _count = 本 run 观测数），序列首样本即终值（累计在首个 60s 导出周期内完成）→
@@ -16,11 +32,9 @@ import { t } from '../i18n/index.js';
 /** Prometheus 指标保留期；超期显示「指标已过期」降级提示，不算查询失败。 */
 export const METRIC_RETENTION_MS = 48 * 60 * 60 * 1000;
 
-const WF_DURATION_BASE = 'gen_ai_agent_a2at_workflow_duration_milliseconds';
-
 /**
  * Run 级指标快照：一次 getMetrics（不带 metric 过滤）拉回服务端全部指标序列并按
- * 序列名索引，18 张定稿卡共享 —— 每卡一请求（~23 个 HTTP 并发）收敛为整页 1 个；
+ * 序列名索引，整页指标卡共享 —— 每卡一请求收敛为整页 1 个；
  * 快照带 TTL 缓存（run 数据不可变，60s 仅防进行中 run 追加样本），页签来回切换 /
  * 重选同一 run 直接命中（0 请求）。失败不缓存，下次挂载即重试。
  * windowMin: 0 覆盖 obs-api 默认注入的 5 分钟固定窗 → 服务端 _metric_window 走
@@ -53,9 +67,8 @@ function loadRunSnapshot(client, runId) {
 
 /**
  * 单指标取数：从 run 快照按序列名取（快照整页共享，见 loadRunSnapshot）。
- * 成功返回该序列（Prom range 序列，与逐指标直查时同形，聚合层零改动；
- * 空序列 = 指标存在但无采样，返回 []）；数据源不可用 / 未返回该指标抛 Error，
- * 调用方显示错误态，不静默清零。
+ * 返回该序列（Prom range 序列；空序列 = 指标存在但无采样）；数据源不可用 /
+ * 未返回该指标抛 Error，调用方显示错误态，不静默清零。
  */
 export async function fetchSeries(client, runId, metricName) {
     const byMetric = await loadRunSnapshot(client, runId);
@@ -77,540 +90,260 @@ const lastValue = (series) => {
     return Number.isFinite(n) ? n : null;
 };
 
-/** 固定服务顺序（与四服务配色一致、跨 run 稳定，两卡类目对齐便于对照）；未知服务按名称排后。 */
-const SERVICE_ORDER = ['complaint-waimo', 'complaint-transport', 'complaint-west', 'complaint-east'];
-const byServiceOrder = (a, b) => {
-    const oa = SERVICE_ORDER.indexOf(a.service);
-    const ob = SERVICE_ORDER.indexOf(b.service);
-    return (oa < 0 ? SERVICE_ORDER.length : oa) - (ob < 0 ? SERVICE_ORDER.length : ob)
-        || a.service.localeCompare(b.service);
-};
+/* ---------------- 通用取数：card spec 驱动（4 种 shape） ---------------- */
 
-/**
- * workflow.duration 定稿数据（§2）：柱值 = _sum / _count（两条序列 label 一致，按标签对齐逐序列相除），
- * _sum/_count 同窗口各自查原始值；_bucket 不查（观测数 ≤2，分布无统计意义）。
- * @returns [{ service, workflowType, status, count, sum, avg }]，固定服务顺序；空序列跳过。
- */
-export async function fetchWorkflowDuration(client, runId) {
-    const [sums, counts] = await Promise.all([
-        fetchSeries(client, runId, `${WF_DURATION_BASE}_sum`),
-        fetchSeries(client, runId, `${WF_DURATION_BASE}_count`),
-    ]);
-    const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
-    const rows = [];
-    for (const r of counts) {
-        const count = lastValue(r);
-        const sum = sumByKey.get(labelKeyOf(r.metric));
-        if (!count || sum == null) continue;
-        rows.push({
-            service: r.metric?.service_name || '(unknown)',
-            workflowType: r.metric?.gen_ai_agent_a2at_workflow_type || '',
-            status: r.metric?.gen_ai_agent_a2at_workflow_status || '',
-            count,
-            sum,
-            avg: sum / count,
-        });
-    }
-    return rows.sort(byServiceOrder);
-}
+/** 非维度 label：Prom 序列元数据，不进类目也不进 tooltip。 */
+const NON_DIM_LABELS = ['__name__', 'job'];
 
-/**
- * workflow.count 定稿数据（§3 修正块：count 类统一堆叠口径）：counter 单值——每 run 新 JVM，
- * 窗口末值 = 本 run 执行次数；x 类目 = service（聚合），按 status 拆分计
- * （completed 段 service 色 + failed 段红色堆叠，单 status 退化整柱一色），workflow_type 随行返回供 tooltip。
- * @returns [{ service, total, workflowTypes: [type…], statuses: [{ status, count }] }]，固定服务顺序。
- */
-export async function fetchWorkflowCount(client, runId) {
-    const series = await fetchSeries(client, runId, 'gen_ai_agent_a2at_workflow_count_total');
-    const groups = new Map();
-    for (const r of series) {
-        const count = lastValue(r);
-        if (!count) continue;
-        const m = r.metric || {};
-        const service = m.service_name || '(unknown)';
-        const g = groups.get(service) || { service, total: 0, workflowTypes: [], statuses: [] };
-        g.total += count;
-        const type = m.gen_ai_agent_a2at_workflow_type || '';
-        if (type && !g.workflowTypes.includes(type)) g.workflowTypes.push(type);
-        const status = m.gen_ai_agent_a2at_workflow_status || '(unknown)';
-        g.statuses.push({ status, count });
-        groups.set(service, g);
-    }
-    return [...groups.values()].sort(byServiceOrder);
-}
+const catKeyOf = (card, m) => card.category.map((l) => String(m[l] ?? '')).join('|');
 
-const STEP_DURATION_BASE = 'gen_ai_agent_a2at_step_duration_milliseconds';
-
-/** 类目固定顺序排序器：在清单内的按序，未知类目按 key 排后（跨 run 对比稳定）。 */
-const byCategoryOrder = (order, keyOf) => (a, b) => {
-    const ka = keyOf(a);
-    const kb = keyOf(b);
-    const ia = order.indexOf(ka);
-    const ib = order.indexOf(kb);
-    return (ia < 0 ? order.length : ia) - (ib < 0 ? order.length : ib) || ka.localeCompare(kb);
-};
-
-/** step 类目固定顺序（定稿 §4：WAIMO → Transport(waimo) → Transport(transport) → Selected OMC → West-GD）。 */
-const STEP_CATEGORY_ORDER = [
-    'WAIMO Complaint Agent|complaint-waimo',
-    'Transport Complaint Agent|complaint-waimo',
-    'Transport Complaint Agent|complaint-transport',
-    'Selected OMC Agent|complaint-transport',
-    'West-GD NETSpirit|complaint-transport',
-];
-const byStepCategoryOrder = byCategoryOrder(STEP_CATEGORY_ORDER, (r) => `${r.agent}|${r.service}`);
-
-/** substep / inference 族类目固定顺序（定稿 §16-§19：WAIMO → Transport → West-GD → East-GD；agent↔service 一一对应）。 */
-const SUBSTEP_CATEGORY_ORDER = [
-    'WAIMO Complaint Agent|complaint-waimo',
-    'Transport Complaint Agent|complaint-transport',
-    'West-GD NETSpirit|complaint-west',
-    'East-GD NETSpirit|complaint-east',
-];
-const bySubstepCategoryOrder = byCategoryOrder(SUBSTEP_CATEGORY_ORDER, (r) => `${r.agent}|${r.service}`);
-
-/**
- * step.duration 定稿数据（§4）：柱值 = _sum / _count，x 类目 = (agent, service) 组合。
- * metric 无步骤名 label（SDK 缺口）；同 (agent, service) 出现多 status 序列时合并
- * （count、sum 相加后求均，statuses 保留各 status 计数供 tooltip）；run 内序列数随 case 变化，缺序列不补位。
- * @returns [{ agent, service, count, sum, avg, statuses: [{ status, count, sum }] }]，类目固定顺序。
- */
-export async function fetchStepDuration(client, runId) {
-    const [sums, counts] = await Promise.all([
-        fetchSeries(client, runId, `${STEP_DURATION_BASE}_sum`),
-        fetchSeries(client, runId, `${STEP_DURATION_BASE}_count`),
-    ]);
-    const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
-    const groups = new Map();
-    for (const r of counts) {
-        const count = lastValue(r);
-        const sum = sumByKey.get(labelKeyOf(r.metric));
-        if (!count || sum == null) continue;
-        const m = r.metric || {};
-        const agent = m.gen_ai_agent_name || '(unknown)';
-        const service = m.service_name || '(unknown)';
-        const status = m.gen_ai_agent_a2at_workflow_step_status || '(unknown)';
-        const g = groups.get(`${agent}|${service}`) || { agent, service, count: 0, sum: 0, statuses: [] };
-        g.count += count;
-        g.sum += sum;
-        g.statuses.push({ status, count, sum });
-        groups.set(`${agent}|${service}`, g);
-    }
-    return [...groups.values()]
-        .map((g) => ({ ...g, avg: g.count > 0 ? g.sum / g.count : 0 }))
-        .sort(byStepCategoryOrder);
-}
-
-/**
- * step.count 定稿数据（§5）：counter 单值——每 run 新 JVM，窗口末值 = 本 run 步骤执行次数。
- * x 类目与固定顺序、多 status 合并规则与 §4 step.duration 完全一致（两卡类目对齐）。
- * @returns [{ agent, service, count, statuses: [{ status, count }] }]，类目固定顺序。
- */
-export async function fetchStepCount(client, runId) {
-    const series = await fetchSeries(client, runId, 'gen_ai_agent_a2at_step_count_total');
-    const groups = new Map();
-    for (const r of series) {
-        const count = lastValue(r);
-        if (!count) continue;
-        const m = r.metric || {};
-        const agent = m.gen_ai_agent_name || '(unknown)';
-        const service = m.service_name || '(unknown)';
-        const status = m.gen_ai_agent_a2at_workflow_step_status || '(unknown)';
-        const g = groups.get(`${agent}|${service}`) || { agent, service, count: 0, statuses: [] };
-        g.count += count;
-        g.statuses.push({ status, count });
-        groups.set(`${agent}|${service}`, g);
-    }
-    return [...groups.values()].sort(byStepCategoryOrder);
-}
-
-const CLIENT_OP_BASE = 'gen_ai_client_operation_duration_seconds';
-const STREAMING_BASE = 'gen_ai_agent_a2a_streaming_duration_seconds';
-
-/** A2A 操作类目固定顺序（定稿 §6/§9：client.operation 与 a2a.streaming 两卡共用，类目一致便于交叉对账）。 */
-const CLIENT_OP_CATEGORY_ORDER = [
-    'SendMessage|complaint-transport',
-    'SendMessage|complaint-waimo',
-    'SendMessage|complaint-west',
-    'SendStreamingMessage|complaint-waimo',
-];
-const byClientOpCategoryOrder = byCategoryOrder(CLIENT_OP_CATEGORY_ORDER, (r) => `${r.operation}|${r.service}`);
-
-/**
- * client.operation.duration 定稿数据（§6）：柱值 = _sum / _count（秒，metric 原单位不换算）。
- * label 维度 = service_name × operation_name（gen_ai_system 恒为 a2a），无 status 维度、无合并问题；
- * 本指标族无独立 count counter，count 仅随行返回供 tooltip。
- * @returns [{ operation, service, count, sum, avg }]，类目固定顺序；空序列跳过。
- */
-export async function fetchClientOperationDuration(client, runId) {
-    const [sums, counts] = await Promise.all([
-        fetchSeries(client, runId, `${CLIENT_OP_BASE}_sum`),
-        fetchSeries(client, runId, `${CLIENT_OP_BASE}_count`),
-    ]);
-    const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
-    const rows = [];
-    for (const r of counts) {
-        const count = lastValue(r);
-        const sum = sumByKey.get(labelKeyOf(r.metric));
-        if (!count || sum == null) continue;
-        rows.push({
-            operation: r.metric?.gen_ai_agent_a2a_operation_name || '(unknown)',
-            service: r.metric?.service_name || '(unknown)',
-            count,
-            sum,
-            avg: sum / count,
-        });
-    }
-    return rows.sort(byClientOpCategoryOrder);
-}
-
-/**
- * a2a.streaming.duration 定稿数据（§9）：柱值 = _sum / _count（秒，metric 原单位不换算）。
- * label 维度 = service_name × operation_name（gen_ai_system 恒为 a2a），无 status 维度、无合并问题；
- * success run 恒 1 条序列（count=1，柱值即本次流式调用时长），denied / diagnosis-failed run 无序列不渲染。
- * 与 §6 client.operation.duration 的 SendStreamingMessage 柱同源同值（同一调用的两个视角，交叉对账）。
- * @returns [{ operation, service, count, sum, avg }]，A2A 操作类目固定顺序；空序列跳过。
- */
-export async function fetchStreamingDuration(client, runId) {
-    const [sums, counts] = await Promise.all([
-        fetchSeries(client, runId, `${STREAMING_BASE}_sum`),
-        fetchSeries(client, runId, `${STREAMING_BASE}_count`),
-    ]);
-    const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
-    const rows = [];
-    for (const r of counts) {
-        const count = lastValue(r);
-        const sum = sumByKey.get(labelKeyOf(r.metric));
-        if (!count || sum == null) continue;
-        rows.push({
-            operation: r.metric?.gen_ai_agent_a2a_operation_name || '(unknown)',
-            service: r.metric?.service_name || '(unknown)',
-            count,
-            sum,
-            avg: sum / count,
-        });
-    }
-    return rows.sort(byClientOpCategoryOrder);
-}
-
-const TASK_DURATION_BASE = 'gen_ai_agent_a2at_task_duration_milliseconds';
-
-/**
- * task 类目排序：(service 固定顺序 → task_type → task_object)。
- * task_object 每 run 变化，无法预置固定清单，取确定性字典序保证跨 run 稳定、两卡对齐。
- */
-const byTaskCategoryOrder = (a, b) => {
-    const oa = SERVICE_ORDER.indexOf(a.service);
-    const ob = SERVICE_ORDER.indexOf(b.service);
-    return (oa < 0 ? SERVICE_ORDER.length : oa) - (ob < 0 ? SERVICE_ORDER.length : ob)
-        || a.type.localeCompare(b.type)
-        || a.object.localeCompare(b.object);
-};
-
-/**
- * task.duration 定稿数据（§7）：柱值 = _sum / _count，**无聚合**逐序列相除
- * （每序列 count=1，柱值即单任务耗时；denied run 抢通任务无序列，不渲染）。
- * x 类目 = (task_type, service_name, task_object) 三元原始值；
- * (type, service, object) 唯一标识任务，无多 status 合并问题，status 仅随行返回供 tooltip。
- * @returns [{ type, service, object, status, count, sum, avg }]
- */
-export async function fetchTaskDuration(client, runId) {
-    const [sums, counts] = await Promise.all([
-        fetchSeries(client, runId, `${TASK_DURATION_BASE}_sum`),
-        fetchSeries(client, runId, `${TASK_DURATION_BASE}_count`),
-    ]);
-    const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
-    const rows = [];
-    for (const r of counts) {
-        const count = lastValue(r);
-        const sum = sumByKey.get(labelKeyOf(r.metric));
-        if (!count || sum == null) continue;
-        rows.push({
-            type: r.metric?.gen_ai_agent_a2at_task_type || '(unknown)',
-            service: r.metric?.service_name || '(unknown)',
-            object: r.metric?.gen_ai_agent_a2at_task_object || '(unknown)',
-            status: r.metric?.gen_ai_agent_a2at_task_status || '',
-            count,
-            sum,
-            avg: sum / count,
-        });
-    }
-    return rows.sort(byTaskCategoryOrder);
-}
-
-/**
- * task.count 定稿数据（§8）：counter 单值——每 run 新 JVM，窗口末值 = 本 run 任务执行次数。
- * 与 §7 task.duration 序列同构（同 label 维度、同排序），两卡类目对齐；status 仅随行返回供 tooltip。
- * @returns [{ type, service, object, status, count }]
- */
-export async function fetchTaskCount(client, runId) {
-    const series = await fetchSeries(client, runId, 'gen_ai_agent_a2at_task_count_total');
-    const rows = [];
-    for (const r of series) {
-        const count = lastValue(r);
-        if (!count) continue;
-        rows.push({
-            type: r.metric?.gen_ai_agent_a2at_task_type || '(unknown)',
-            service: r.metric?.service_name || '(unknown)',
-            object: r.metric?.gen_ai_agent_a2at_task_object || '(unknown)',
-            status: r.metric?.gen_ai_agent_a2at_task_status || '',
-            count,
-        });
-    }
-    return rows.sort(byTaskCategoryOrder);
-}
-
-/**
- * negotiation.rounds 定稿数据（§10 修订版）：非时间指标，**柱值 = _sum 原始值**（直读总量，不做 sum/count 相除）。
- * 只查 _sum 一条 PromQL；x 类目 = (negotiation_id, service_name) 原始值，**每次协商一根柱**
- * （指标语义为"单次协商的轮数分布"，id 是该观测的归属标识，合并求和会破坏指标定义；
- * 同 run 多次协商（同 result）时自然出现多柱）；
- * negotiation_result → tooltip（同 status 待遇）。
- * @returns [{ service, result, negotiationId, rounds }]，service 固定顺序 → negotiation_id。
- */
-export async function fetchNegotiationRounds(client, runId) {
-    const series = await fetchSeries(client, runId, 'gen_ai_agent_a2at_negotiation_rounds_sum');
-    const rows = [];
-    for (const r of series) {
-        const rounds = lastValue(r);
-        if (rounds == null) continue;
-        rows.push({
-            service: r.metric?.service_name || '(unknown)',
-            result: r.metric?.gen_ai_agent_a2at_negotiation_result || '(unknown)',
-            negotiationId: r.metric?.gen_ai_agent_a2at_negotiation_id || '',
-            rounds,
-        });
-    }
-    return rows.sort((a, b) => byServiceOrder(a, b) || a.negotiationId.localeCompare(b.negotiationId));
-}
-
-/**
- * negotiation.count 定稿数据（§11 修正块）：x 类目 = (service) 聚合（count 类统一堆叠口径）。
- * counter 无 negotiation_id label（仅 rounds 直方图携带），同 result 多次协商在同一条序列上累计；
- * 按 service 聚合出总次数与各 result 计数，供"accepted 段 + rejected 红色段"堆叠与 tooltip。
- * @returns [{ service, total, results: [{ result, count }] }]，service 固定顺序。
- */
-export async function fetchNegotiationCount(client, runId) {
-    const series = await fetchSeries(client, runId, 'gen_ai_agent_a2at_negotiation_count_total');
-    const groups = new Map();
-    for (const r of series) {
-        const count = lastValue(r);
-        if (!count) continue;
-        const m = r.metric || {};
-        const service = m.service_name || '(unknown)';
-        const result = m.gen_ai_agent_a2at_negotiation_result || '(unknown)';
-        const g = groups.get(service) || { service, total: 0, results: [] };
-        g.total += count;
-        g.results.push({ result, count });
-        groups.set(service, g);
-    }
-    return [...groups.values()].sort(byServiceOrder);
-}
-
-/**
- * notification.count 定稿数据（§12）：x 类目 = (notification_topic, service_name) 聚合。
- * counter 无高基数 label，同 (topic, service, result) 的多次发送在同一条序列上累计；
- * result 二值 sent/failed，按 (topic, service) 聚合出总次数与 sent/failed 分计，
- * 供"failed 段红色柱底 + sent 段 service 色"堆叠与 tooltip（demo 固定故事线通知恒成功，failed 为前向兼容路径）。
- * @returns [{ topic, service, total, sent, failed }]，service 固定顺序 → topic。
- */
-export async function fetchNotificationCount(client, runId) {
-    const series = await fetchSeries(client, runId, 'gen_ai_agent_a2at_notification_count_total');
-    const groups = new Map();
-    for (const r of series) {
-        const count = lastValue(r);
-        if (!count) continue;
-        const m = r.metric || {};
-        const topic = m.gen_ai_agent_a2at_notification_topic || '(unknown)';
-        const service = m.service_name || '(unknown)';
-        const result = m.gen_ai_agent_a2at_notification_result || '';
-        const g = groups.get(`${topic}|${service}`) || { topic, service, total: 0, sent: 0, failed: 0 };
-        g.total += count;
-        if (result === 'failed') g.failed += count;
-        else g.sent += count;
-        groups.set(`${topic}|${service}`, g);
-    }
-    return [...groups.values()].sort((a, b) => byServiceOrder(a, b) || a.topic.localeCompare(b.topic));
-}
-
-const AUTH_PREAUTH_COUNT = 'gen_ai_agent_a2at_authorization_preauthorize_count_total';
-const AUTH_EXECUTE_COUNT = 'gen_ai_agent_a2at_authorization_execute_count_total';
-const AUTH_PREAUTH_DURATION_BASE = 'gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds';
-
-/** authorization 类目排序：(service 固定顺序 → policy.operation.type)，§13/§14/§15 三卡类目对齐。 */
-const byAuthorizationCategoryOrder = (a, b) =>
-    byServiceOrder(a, b) || a.operationType.localeCompare(b.operationType);
-
-/**
- * authorization count 定稿数据（§13/§14）：x 类目 = (policy.operation.type, service) 聚合
- * （除 result 外全部维度），result 三值 allowed/denied/error 拆分计供堆叠（denied/error 失败段红色）
- * 与 tooltip。授权指标由 complaint-west 记录（OMC Agent 执行授权技能）。
- * @returns [{ operationType, service, total, results: [{ result, count }] }]
- */
-async function fetchAuthorizationCountBy(client, runId, counter) {
-    const series = await fetchSeries(client, runId, counter);
-    const groups = new Map();
-    for (const r of series) {
-        const count = lastValue(r);
-        if (!count) continue;
-        const m = r.metric || {};
-        const operationType = m.gen_ai_agent_a2at_authorization_policy_operation_type || '(unknown)';
-        const service = m.service_name || '(unknown)';
-        const result = m.gen_ai_agent_a2at_authorization_result || '(unknown)';
-        const g = groups.get(`${operationType}|${service}`) || { operationType, service, total: 0, results: [] };
-        g.total += count;
-        g.results.push({ result, count });
-        groups.set(`${operationType}|${service}`, g);
-    }
-    return [...groups.values()].sort(byAuthorizationCategoryOrder);
-}
-
-/**
- * authorization.preauthorize.count 定稿数据（§13）：柱高 = 总预授权次数，红/总即预授权通过率。
- * denied run = 同柱整柱红（1 次 denied）；diagnosis-failed run 授权未发生 → 无序列，走降级。
- */
-export const fetchAuthorizationPreauthorizeCount = (client, runId) =>
-    fetchAuthorizationCountBy(client, runId, AUTH_PREAUTH_COUNT);
-
-/**
- * authorization.execute.count 定稿数据（§14）：与 §13 同 label 维度。
- * denied run 授权拒绝后不执行 → 本卡无序列（与 §13 红柱对照即"预授权被拒、执行未发生"）；
- * diagnosis-failed run 同样无序列。本指标族无 duration 配对。
- */
-export const fetchAuthorizationExecuteCount = (client, runId) =>
-    fetchAuthorizationCountBy(client, runId, AUTH_EXECUTE_COUNT);
-
-/**
- * authorization.preauthorize.duration 定稿数据（§15）：柱值 = _sum / _count 逐序列相除
- * （count=1，柱值即该次授权耗时）；x 类目与 §13 count 卡对齐（同族 duration/count 配对）。
- * result → tooltip（不堆叠不着色：授权拒绝也记录耗时）；同类目多 result 不处理
- * （demo 每 run 恰好 1 次授权、无重试）。
- * @returns [{ operationType, service, result, count, sum, avg }]，与 §13 类目对齐排序。
- */
-export async function fetchAuthorizationPreauthorizeDuration(client, runId) {
-    const [sums, counts] = await Promise.all([
-        fetchSeries(client, runId, `${AUTH_PREAUTH_DURATION_BASE}_sum`),
-        fetchSeries(client, runId, `${AUTH_PREAUTH_DURATION_BASE}_count`),
-    ]);
-    const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
-    const rows = [];
-    for (const r of counts) {
-        const count = lastValue(r);
-        const sum = sumByKey.get(labelKeyOf(r.metric));
-        if (!count || sum == null) continue;
-        rows.push({
-            operationType: r.metric?.gen_ai_agent_a2at_authorization_policy_operation_type || '(unknown)',
-            service: r.metric?.service_name || '(unknown)',
-            result: r.metric?.gen_ai_agent_a2at_authorization_result || '',
-            count,
-            sum,
-            avg: sum / count,
-        });
-    }
-    return rows.sort(byAuthorizationCategoryOrder);
-}
-
-const SUBSTEP_DURATION_BASE = 'gen_ai_agent_a2at_substep_duration_milliseconds';
-
-/**
- * substep.duration 定稿数据（§16）：柱值 = _sum / _count，x 类目 = (agent, service)。
- * substep 由执行方记录，agent 与 service 一一对应 → success run 每 (agent, service) 恰一条序列；
- * 同 (agent, service) 多 status 序列时合并（同 §4 规则：count、sum 相加求均，statuses 保留分计）。
- * metric 无子步骤名 label（SDK 缺口同 §4），明细看 trace 的 substep.<name> span。
- * @returns [{ agent, service, count, sum, avg, statuses: [{ status, count, sum }] }]
- */
-export async function fetchSubstepDuration(client, runId) {
-    const [sums, counts] = await Promise.all([
-        fetchSeries(client, runId, `${SUBSTEP_DURATION_BASE}_sum`),
-        fetchSeries(client, runId, `${SUBSTEP_DURATION_BASE}_count`),
-    ]);
-    const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
-    const groups = new Map();
-    for (const r of counts) {
-        const count = lastValue(r);
-        const sum = sumByKey.get(labelKeyOf(r.metric));
-        if (!count || sum == null) continue;
-        const m = r.metric || {};
-        const agent = m.gen_ai_agent_name || '(unknown)';
-        const service = m.service_name || '(unknown)';
-        const status = m.gen_ai_agent_a2at_substep_status || '(unknown)';
-        const g = groups.get(`${agent}|${service}`) || { agent, service, count: 0, sum: 0, statuses: [] };
-        g.count += count;
-        g.sum += sum;
-        g.statuses.push({ status, count, sum });
-        groups.set(`${agent}|${service}`, g);
-    }
-    return [...groups.values()]
-        .map((g) => ({ ...g, avg: g.count > 0 ? g.sum / g.count : 0 }))
-        .sort(bySubstepCategoryOrder);
-}
-
-/**
- * substep.count 定稿数据（§17）：counter 单值，x 类目与 §16 对齐。
- * statuses 保留分计供"failed 段红底 + success 段 service 色"堆叠（denied run 红段真实渲染）。
- * @returns [{ agent, service, count, statuses: [{ status, count }] }]
- */
-export async function fetchSubstepCount(client, runId) {
-    const series = await fetchSeries(client, runId, 'gen_ai_agent_a2at_substep_count_total');
-    const groups = new Map();
-    for (const r of series) {
-        const count = lastValue(r);
-        if (!count) continue;
-        const m = r.metric || {};
-        const agent = m.gen_ai_agent_name || '(unknown)';
-        const service = m.service_name || '(unknown)';
-        const status = m.gen_ai_agent_a2at_substep_status || '(unknown)';
-        const g = groups.get(`${agent}|${service}`) || { agent, service, count: 0, statuses: [] };
-        g.count += count;
-        g.statuses.push({ status, count });
-        groups.set(`${agent}|${service}`, g);
-    }
-    return [...groups.values()].sort(bySubstepCategoryOrder);
-}
-
-/** inference usage 的候选区分维度 label（除 agent/service 恒定类目与 job/__name__ 冗余外）。 */
-const INFERENCE_DIM_CANDIDATES_EXCLUDED = ['__name__', 'job', 'service_name', 'gen_ai_agent_name'];
-
-/**
- * inference usage tokens 定稿数据（§18/§19）：counter 原始值直读（JVM 私有 = 本 run 消耗）。
- * **动态区分维度规则**：逐 label 检查全部返回序列的取值集合，>1 个值的 label 才进类目
- * （categoryDims，供卡上追加标签行）；恒定 label 只进 tooltip（dims 放全部维度完整原始值）。
- * demo 四维度全恒定（chat / demo.mock / demo-static-model / text）→ 类目退化为 (agent, service)，
- * 与 §16/§17 substep 卡对齐；生产数据下自动展开，零 demo 定制。
- * @param direction 'input' | 'output'
- * @returns [{ agent, service, tokens, categoryDims: [{ label, value }], dims: {...五维度+service 完整值} }]
- */
-export async function fetchInferenceTokens(client, runId, direction) {
-    const series = await fetchSeries(client, runId, `gen_ai_client_inference_usage_${direction}_tokens_total`);
+/** 动态类目 label：全部序列里 >1 个取值、且不在固定类目内的 label，字典序稳定（inference tokens 口径）。 */
+function dynamicDimLabels(card, entries) {
     const valuesByLabel = new Map();
-    for (const r of series) {
-        for (const [k, v] of Object.entries(r.metric || {})) {
-            if (INFERENCE_DIM_CANDIDATES_EXCLUDED.includes(k)) continue;
+    for (const e of entries) {
+        for (const [k, v] of Object.entries(e.m || {})) {
+            if (card.category.includes(k) || NON_DIM_LABELS.includes(k)) continue;
             if (!valuesByLabel.has(k)) valuesByLabel.set(k, new Set());
             valuesByLabel.get(k).add(String(v));
         }
     }
-    const dimLabels = [...valuesByLabel.entries()].filter(([, vs]) => vs.size > 1).map(([k]) => k).sort();
-    const rows = [];
-    for (const r of series) {
-        const tokens = lastValue(r);
-        if (!tokens) continue;
-        const m = r.metric || {};
-        rows.push({
-            agent: m.gen_ai_agent_name || '(unknown)',
-            service: m.service_name || '(unknown)',
-            tokens,
-            categoryDims: dimLabels.map((l) => ({ label: l, value: String(m[l] ?? '') })),
-            dims: {
-                agent: m.gen_ai_agent_name || '',
-                operation: m.gen_ai_operation_name || '',
-                provider: m.gen_ai_provider_name || '',
-                requestModel: m.gen_ai_request_model || '',
-                tokenModality: m.gen_ai_token_modality || '',
-                service: m.service_name || '',
-            },
-        });
+    return [...valuesByLabel.entries()].filter(([, vs]) => vs.size > 1).map(([k]) => k).sort();
+}
+
+/**
+ * 行组装：category 按 spec 顺序取原始值（dims 动态维度追加在尾部）；
+ * labels = 非类目、非状态 label 的取值（分组多值用 " · " 连接，供 tooltip）。
+ */
+function makeRow(card, m, { value, count = null, sum = null, splits = null, dims = [] }, groupLabels = null) {
+    const category = card.category.map((l) => ({ label: l, value: String(m[l] ?? '') }));
+    for (const l of dims) category.push({ label: l, value: String(m[l] ?? '') });
+    const labels = {};
+    const src = groupLabels
+        || Object.fromEntries(Object.entries(m || {}).filter(([, v]) => v !== '' && v != null).map(([k, v]) => [k, new Set([String(v)])]));
+    for (const [k, values] of Object.entries(src)) {
+        if (card.category.includes(k) || k === card.status || NON_DIM_LABELS.includes(k)) continue;
+        labels[k] = [...values].join(' · ');
     }
-    return rows.sort((a, b) => bySubstepCategoryOrder(a, b)
-        || a.categoryDims.map((d) => d.value).join('|').localeCompare(b.categoryDims.map((d) => d.value).join('|')));
+    return { service: m.service_name || '(unknown)', category, value, count, sum, splits, labels };
+}
+
+/** 同组序列的 label 取值收集（tooltip 合并用）：label → Set(取值)。 */
+function collectLabelValues(groupEntries) {
+    const out = {};
+    for (const e of groupEntries) {
+        for (const [k, v] of Object.entries(e.m || {})) {
+            if (v === '' || v == null) continue;
+            (out[k] ||= new Set()).add(String(v));
+        }
+    }
+    return out;
+}
+
+/** 状态分计：按 status label 取值聚合 count（堆叠与 tooltip 状态行的统一素材）。 */
+function statusSplits(card, entries) {
+    if (!card.status) return null;
+    const byStatus = new Map();
+    for (const e of entries) {
+        const sv = String(e.m[card.status] ?? '(unknown)');
+        byStatus.set(sv, (byStatus.get(sv) || 0) + (e.count ?? e.value));
+    }
+    return [...byStatus.entries()].map(([value, count]) => ({ value, count }));
+}
+
+/** 字典序（code-unit 比较，不用 localeCompare，跨环境确定）。 */
+const byCategory = (a, b) => {
+    const ka = a.category.map((c) => c.value).join('|');
+    const kb = b.category.map((c) => c.value).join('|');
+    return ka < kb ? -1 : ka > kb ? 1 : 0;
+};
+
+/**
+ * 通用指标取数：按 metric.card 的 shape 从 run 快照取数并输出统一行结构（见头注释）。
+ * 数据源不可用 / 未返回该指标抛 Error（useRunMetric 显示错误态）；空序列 → []（调用方显示
+ * 「本 run 无此指标观测」降级）。
+ */
+export async function fetchMetricRows(client, runId, metric) {
+    const { card, prom } = metric;
+
+    if (card.shape === 'duration') {
+        const [sums, counts] = await Promise.all([
+            fetchSeries(client, runId, `${prom}_sum`),
+            fetchSeries(client, runId, `${prom}_count`),
+        ]);
+        const sumByKey = new Map(sums.map((r) => [labelKeyOf(r.metric), lastValue(r)]));
+        const entries = [];
+        for (const r of counts) {
+            const count = lastValue(r);
+            const sum = sumByKey.get(labelKeyOf(r.metric));
+            if (!count || sum == null) continue;
+            entries.push({ m: r.metric || {}, count, sum, value: sum / count });
+        }
+        if (!card.merge) {
+            // 逐序列一柱（每序列 count/sum 已对齐；柱值即该序列均值）
+            return entries
+                .map((e) => makeRow(card, e.m, { value: e.value, count: e.count, sum: e.sum, splits: statusSplits(card, [e]) }))
+                .sort(byCategory);
+        }
+        // 同类目多序列合并：count/sum 相加求均；label 多值连接、status 分计供 tooltip
+        const groups = new Map();
+        for (const e of entries) {
+            const key = catKeyOf(card, e.m);
+            (groups.get(key) || groups.set(key, []).get(key)).push(e);
+        }
+        return [...groups.values()].map((groupEntries) => {
+            const count = groupEntries.reduce((a, e) => a + e.count, 0);
+            const sum = groupEntries.reduce((a, e) => a + e.sum, 0);
+            return makeRow(card, groupEntries[0].m, {
+                value: count > 0 ? sum / count : 0,
+                count,
+                sum,
+                splits: statusSplits(card, groupEntries),
+            }, collectLabelValues(groupEntries));
+        }).sort(byCategory);
+    }
+
+    if (card.shape === 'sum') {
+        // `_sum` 直读：单次观测直读总量（negotiation.rounds 口径），不相除
+        const series = await fetchSeries(client, runId, `${prom}_sum`);
+        const entries = [];
+        for (const r of series) {
+            const v = lastValue(r);
+            if (v == null) continue;
+            entries.push({ m: r.metric || {}, value: v });
+        }
+        return entries
+            .map((e) => makeRow(card, e.m, { value: e.value, splits: statusSplits(card, [e]) }))
+            .sort(byCategory);
+    }
+
+    // count / value：counter 直读（prom 已含 _total）
+    const series = await fetchSeries(client, runId, prom);
+    const entries = [];
+    for (const r of series) {
+        const v = lastValue(r);
+        if (!v) continue;
+        entries.push({ m: r.metric || {}, value: v });
+    }
+
+    if (card.shape === 'value') {
+        // 逐序列直读；dynamicCategory 时 >1 取值的 label 动态追加进类目
+        const dims = card.dynamicCategory ? dynamicDimLabels(card, entries) : [];
+        return entries
+            .map((e) => makeRow(card, e.m, { value: e.value, splits: statusSplits(card, [e]), dims }))
+            .sort(byCategory);
+    }
+
+    // count：按类目分组（类目唯一时即逐序列），柱高 = 总次数，status 拆 splits 供堆叠
+    const groups = new Map();
+    for (const e of entries) {
+        const key = catKeyOf(card, e.m);
+        (groups.get(key) || groups.set(key, []).get(key)).push(e);
+    }
+    return [...groups.values()].map((groupEntries) => makeRow(card, groupEntries[0].m, {
+        value: groupEntries.reduce((a, e) => a + e.value, 0),
+        splits: statusSplits(card, groupEntries),
+    }, collectLabelValues(groupEntries))).sort(byCategory);
+}
+
+/* ---------------- native 直方图数据层（三分类展示，docs/指标展示设计.md §3/§4） ---------------- */
+
+/**
+ * native 直方图取数：按 prom 基名从 run 快照取 series，解析最后一个 histogram 样本。
+ * 12-08 起整条直方图单序列（native），count/sum/buckets 都在 series 的 histograms 字段；
+ * classic _sum/_count/_bucket 序列已不存在（勿再拼后缀名取数）。
+ * 返回每序列 { m: labels, count, sum, buckets: [{ lower, upper, count }] }；空序列 → []。
+ */
+export async function fetchMetricHistograms(client, runId, metric) {
+    const series = await fetchSeries(client, runId, metric.prom);
+    const out = [];
+    for (const r of series) {
+        const samples = r?.histograms;
+        if (!Array.isArray(samples) || !samples.length) continue;
+        const h = samples[samples.length - 1][1] || {};
+        const buckets = (h.buckets || [])
+            .map((b) => ({ lower: Number(b[1]), upper: Number(b[2]), count: Number(b[3]) }))
+            .filter((b) => Number.isFinite(b.lower) && b.lower > 0
+                && Number.isFinite(b.upper) && Number.isFinite(b.count) && b.count > 0);
+        out.push({ m: r.metric || {}, count: Number(h.count) || 0, sum: Number(h.sum) || 0, buckets });
+    }
+    return out;
+}
+
+/** counter 序列直读（count 类角色分配用）：每序列 { m, value }，空/非有限值剔除。 */
+export async function fetchMetricSeries(client, runId, metric) {
+    const series = await fetchSeries(client, runId, metric.prom);
+    const out = [];
+    for (const r of series) {
+        const v = lastValue(r);
+        if (v == null) continue;
+        out.push({ m: r.metric || {}, value: v });
+    }
+    return out;
+}
+
+/**
+ * native 桶 → 统一显示网格（min-scale 归并，设计 §4.2）。
+ * 格宽 = 全部桶 log2 宽度的最大值（= 最粗流的单桶宽；scale 每流自适应、实测同 run 内
+ * 5 与 8 并存）。网格嵌套（2^(k/32)=2^(8k/256)）→ 细桶完整落在唯一粗格内，
+ * floor(log2(lower)/格宽) 归格为无损合并。fixedWidth 传入时用全局格宽（跨组同网格）。
+ * bucketsList: [{lower,upper,count}][]；返回 { width, cells: Map(idx→count) }（idx 升序遍历）。
+ */
+export function bucketGridCells(bucketsList, fixedWidth) {
+    const all = [];
+    for (const list of bucketsList) for (const b of list || []) all.push(b);
+    if (!all.length) return { width: fixedWidth || 0, cells: new Map() };
+    let width = fixedWidth ?? 0;
+    if (fixedWidth == null) {
+        for (const b of all) width = Math.max(width, Math.log2(b.upper / b.lower));
+    }
+    const cells = new Map();
+    if (!(width > 0)) {
+        for (const b of all) cells.set(b.lower, (cells.get(b.lower) || 0) + b.count);
+        return { width: 0, cells };
+    }
+    for (const b of all) {
+        const idx = Math.floor(Math.log2(b.lower) / width);
+        cells.set(idx, (cells.get(idx) || 0) + b.count);
+    }
+    return { width, cells };
+}
+
+/** 网格 idx → 显示下边界（width=0 时 idx 即数值本身）。 */
+export const gridLower = (idx, width) => (width > 0 ? Math.pow(2, idx * width) : idx);
+
+/* ---------------- count 视图聚合（三分类 CountBody 纯逻辑，供单测锚定） ---------------- */
+
+/** 维度取值：label 缺失 → MISSING 占位（展示层同一口径）。 */
+export const MISSING = '__missing__';
+export const dimValue = (m, label) => String((m || {})[label] ?? MISSING);
+
+/** 级联收敛：按 dims 顺序取值域并逐维过滤（userSel 失效时取联动后第一个值）。
+ *  dims 只传筛选维度——行/列维度不参与收敛，取值域完整保留（设计 §4.3，热力图形态的前提）。 */
+export function cascadePool(entries, dims, userSel = {}) {
+    const domains = [];
+    let pool = entries;
+    for (const label of dims) {
+        const values = [...new Set(pool.map((e) => dimValue(e.m, label)))].sort();
+        const chosen = values.includes(userSel[label]) ? userSel[label] : values[0];
+        domains.push({ label, values, value: chosen });
+        pool = pool.filter((e) => dimValue(e.m, label) === chosen);
+    }
+    return { domains, filtered: pool };
+}
+
+/** count 网格：级联切片上按行/列维度聚合本体值。
+ *  rowLabel 缺省 → 单行（MISSING）；colLabel 缺省 → colKeys=[null]（柱状图分支）。 */
+export function countGrid(filtered, rowLabel, colLabel) {
+    const rowKeys = [...new Set(filtered.map((e) => (rowLabel ? dimValue(e.m, rowLabel) : MISSING)))].sort();
+    const colKeys = colLabel ? [...new Set(filtered.map((e) => dimValue(e.m, colLabel)))].sort() : [null];
+    const cellMap = new Map();
+    const rowTotals = new Map();
+    for (const e of filtered) {
+        const rk = rowLabel ? dimValue(e.m, rowLabel) : MISSING;
+        const ck = colLabel ? dimValue(e.m, colLabel) : null;
+        const key = `${rk}|${ck}`;
+        cellMap.set(key, (cellMap.get(key) || 0) + e.value);
+        rowTotals.set(rk, (rowTotals.get(rk) || 0) + e.value);
+    }
+    return { rowKeys, colKeys, cellMap, rowTotals };
 }

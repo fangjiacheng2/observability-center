@@ -233,9 +233,12 @@ span 字段（实测）：`traceId` / `spanId` / `flags` / `name` / `kind` /
 表中「查询服务基名」为接口实际返回的序列名基干：**histogram 型返回
 `<基名>_count` / `<基名>_sum` / `<基名>_bucket` 三件套**（均值 =
 `Σsum / Σcount`，按标签对齐后由前端计算）；**counter 型基名本身即序列名**
-（多以 `_total` 结尾）。源码信号目录（`src/metric-catalog.js`）中的 `prom`
-字段是展示层聚合命名（histogram 用 `_avg`），与线上序列基名的对应关系维护在
-`src/services/metric-map.js` 的 `NAME_TO_BASE`。
+（多以 `_total` 结尾）。基名由 OTel 名推导（`.`→`_`；单位 ms 加
+`_milliseconds`、s 加 `_seconds`，注记单位与空单位不加后缀；counter 加
+`_total`），推导规则实现在 `scripts/gen-catalog.mjs`，产物
+`src/metric-catalog.generated.js` 的 `prom` 字段即基名；
+`src/services/metric-map.js` 的 `NAME_TO_BASE` 为同名映射（供测试与可用性
+检查使用）。
 
 ### A.1 A2A-T 消息（10 个）
 

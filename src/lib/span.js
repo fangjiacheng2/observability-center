@@ -18,5 +18,31 @@ export function buildSpanTree(spans) {
     return { roots, children };
 }
 
+/** workflow 语义 span 判定：tag 精确匹配 workflow.name / workflow.id
+ *（不能用前缀匹配——step span 携带的 workflow.step.name 会误中）。 */
+const WF_NAME_TAG = 'gen_ai.agent.a2at.workflow.name';
+const WF_ID_TAG = 'gen_ai.agent.a2at.workflow.id';
+
+/**
+ * 根 workflow 判定（docs/指标展示设计.md §4.1）：workflow 语义 span 中，
+ * 沿 parentSpanId 上溯父链、父链中无其他 workflow span 者为根。
+ * 结构不变量：PSOP 分层再深，顶层 workflow 恰好没有 workflow 祖先（换故事线无需配置）。
+ * 入参为 flattenSpans 输出形态（spanID / parentSpanId / tags）。
+ */
+export function rootWorkflowSpans(spans) {
+    if (!Array.isArray(spans)) return [];
+    const isWf = (s) => !!(s?.tags && (s.tags[WF_NAME_TAG] || s.tags[WF_ID_TAG]));
+    const wf = spans.filter(isWf);
+    const byId = new Map(spans.map((s) => [s.spanID, s]));
+    return wf.filter((s) => {
+        let cur = byId.get(s.parentSpanId);
+        while (cur) {
+            if (isWf(cur)) return false;
+            cur = byId.get(cur.parentSpanId);
+        }
+        return true;
+    });
+}
+
 /** 可复制的高亮 ID 徽章（TraceID / spanID）。点击复制 ID；冒泡不拦截——
  * 在 Trace 树行内点击时同时触发行选中（复制 + 查看属性两全）。 */

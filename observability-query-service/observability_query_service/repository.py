@@ -37,6 +37,7 @@ class WorkflowRepository:
     """Repository backed by demo run reports and the three storage services."""
 
     METRICS = {
+        # counter 直读（classic _total 命名，OTLP 接收侧不变）
         "workflowCount": "gen_ai_agent_a2at_workflow_count_total",
         "stepCount": "gen_ai_agent_a2at_step_count_total",
         "substepCount": "gen_ai_agent_a2at_substep_count_total",
@@ -44,33 +45,17 @@ class WorkflowRepository:
         "authorizationExecuteCount": "gen_ai_agent_a2at_authorization_execute_count_total",
         "inputTokens": "gen_ai_client_inference_usage_input_tokens_total",
         "outputTokens": "gen_ai_client_inference_usage_output_tokens_total",
-        "streamingDurationCount": "gen_ai_agent_a2a_streaming_duration_seconds_count",
-        "streamingDurationSum": "gen_ai_agent_a2a_streaming_duration_seconds_sum",
-        "streamingDurationBuckets": "gen_ai_agent_a2a_streaming_duration_seconds_bucket",
-        "workflowDurationCount": "gen_ai_agent_a2at_workflow_duration_milliseconds_count",
-        "workflowDurationSum": "gen_ai_agent_a2at_workflow_duration_milliseconds_sum",
-        "workflowDurationBuckets": "gen_ai_agent_a2at_workflow_duration_milliseconds_bucket",
-        "taskDurationCount": "gen_ai_agent_a2at_task_duration_milliseconds_count",
-        "taskDurationSum": "gen_ai_agent_a2at_task_duration_milliseconds_sum",
-        "taskDurationBuckets": "gen_ai_agent_a2at_task_duration_milliseconds_bucket",
-        "stepDurationCount": "gen_ai_agent_a2at_step_duration_milliseconds_count",
-        "stepDurationSum": "gen_ai_agent_a2at_step_duration_milliseconds_sum",
-        "stepDurationBuckets": "gen_ai_agent_a2at_step_duration_milliseconds_bucket",
-        "substepDurationCount": "gen_ai_agent_a2at_substep_duration_milliseconds_count",
-        "substepDurationSum": "gen_ai_agent_a2at_substep_duration_milliseconds_sum",
-        "substepDurationBuckets": "gen_ai_agent_a2at_substep_duration_milliseconds_bucket",
+        "streamingDuration": "gen_ai_agent_a2a_streaming_duration_seconds",
+        "workflowDuration": "gen_ai_agent_a2at_workflow_duration_milliseconds",
+        "taskDuration": "gen_ai_agent_a2at_task_duration_milliseconds",
+        "stepDuration": "gen_ai_agent_a2at_step_duration_milliseconds",
+        "substepDuration": "gen_ai_agent_a2at_substep_duration_milliseconds",
         "authorizationCount": "gen_ai_agent_a2at_authorization_preauthorize_count_total",
-        "authorizationDurationCount": "gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds_count",
-        "authorizationDurationSum": "gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds_sum",
-        "authorizationDurationBuckets": "gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds_bucket",
+        "authorizationDuration": "gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds",
         "notificationCount": "gen_ai_agent_a2at_notification_count_total",
         "negotiationCount": "gen_ai_agent_a2at_negotiation_count_total",
-        "negotiationRoundsCount": "gen_ai_agent_a2at_negotiation_rounds_count",
-        "negotiationRoundsSum": "gen_ai_agent_a2at_negotiation_rounds_sum",
-        "negotiationRoundsBuckets": "gen_ai_agent_a2at_negotiation_rounds_bucket",
-        "clientOperationDurationCount": "gen_ai_client_operation_duration_seconds_count",
-        "clientOperationDurationSum": "gen_ai_client_operation_duration_seconds_sum",
-        "clientOperationDurationBuckets": "gen_ai_client_operation_duration_seconds_bucket",
+        "negotiationRounds": "gen_ai_agent_a2at_negotiation_rounds",
+        "clientOperationDuration": "gen_ai_client_operation_duration_seconds",
     }
 
     def __init__(self, artifact_dir, prometheus_url, jaeger_url, opensearch_url,
@@ -294,32 +279,51 @@ class WorkflowRepository:
         for key, metric in self.METRICS.items():
             if requested and requested != key and requested != metric:
                 continue
-            selector = metric + "{" + labels + "}"
-            result = self._prom_query_range(selector, start, end, query.get("step", "15s"))
-            histogram_format = "classic"
-            if ("Duration" in key or key.startswith("negotiationRounds")) and metric.endswith(("_bucket", "_sum", "_count")):
-                base = metric.rsplit("_", 1)[0]
-                native = base + "{" + labels + "}"
-                suffix = metric.rsplit("_", 1)[1]
-                expression = native if suffix == "bucket" else "histogram_" + suffix + "(" + native + ")"
-                native_result = self._prom_query_range(expression, start, end, query.get("step", "15s"))
-                if result and native_result:
-                    raise SourceUnavailable("Classic and exponential histogram data overlap; query each format separately")
-                if native_result:
-                    result = native_result
-                    histogram_format = "exponential"
-            signals.append({"name": key, "metric": metric, "histogramFormat": histogram_format,
-                            "unit": ("{token}" if key in ("inputTokens", "outputTokens") else "s" if metric.endswith("_seconds_sum") else "ms" if "DurationSum" in key else "count"), "series": result})
+            result = self._prom_query_range(metric + "{" + labels + "}", start, end, query.get("step", "15s"))
+            signals.append({"name": key, "metric": metric, "unit": self._unit_of(metric),
+                            "series": result})
         has_metric = any(signal["series"] for signal in signals)
+        # workflowDuration：native 直方图聚合（classic _sum/_count 序列已不存在）。
+        # scope/partial 维持 service 口径：窗口按该执行轨迹的时间取（构造保证），
+        # 但"值 = 本 run 全量"依赖部署事实（每 run 新 JVM 归零，four-jvm/run.ps1 成立；
+        # HostMain 长驻连跑为跨 run 累计值）——该事实登记在 README，不进响应契约。
+        wf_count, wf_sum = self._histogram_totals(signals, "workflowDuration")
         return {"runId": task["runId"], "workflowId": task["workflowId"],
                 "collection": {"from": start.isoformat(), "to": end.isoformat(),
                                "scope": "service", "serviceNames": task["metricServiceNames"]},
                 "summary": {"workflowCount": self._last_value(signals, "workflowCount"),
-                            "workflowDuration": {"avg": self._ratio(signals, "workflowDurationSum", "workflowDurationCount"),
+                            "workflowDuration": {"avg": wf_sum / wf_count if wf_count else None,
                                                  "p95": None, "unit": "ms"},
                             "spanCount": task["spanCount"]},
                 "signals": signals, "charts": None, "partial": True,
                 "sourceStatus": {"metric": {"status": "ready" if has_metric else "empty"}}}
+
+    @staticmethod
+    def _unit_of(metric):
+        """native 基名 / _total 名 → 展示单位（替代旧 classic 后缀判断）。"""
+        if metric.endswith("_seconds"):
+            return "s"
+        if metric.endswith("_milliseconds"):
+            return "ms"
+        if "tokens" in metric:
+            return "{token}"
+        if metric.endswith("_rounds"):
+            return "{round}"
+        return "count"
+
+    @classmethod
+    def _histogram_totals(cls, signals, name):
+        """native 直方图信号聚合：全部 series 最后一个 histogram 样本的 count/sum 求和。"""
+        signal = next((item for item in signals if item["name"] == name), None)
+        count = total = 0.0
+        for series in (signal or {}).get("series", []):
+            samples = series.get("histograms") or []
+            if not samples:
+                continue
+            h = samples[-1][1] or {}
+            count += float(h.get("count") or 0)
+            total += float(h.get("sum") or 0)
+        return count, total
 
     def _task_from_report(self, report, path):
         storage = self._storage_report(path)

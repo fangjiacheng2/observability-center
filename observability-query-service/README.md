@@ -74,7 +74,7 @@ observability-query-service
 
 Trace ID 优先来自对应的 `.storage.json` 报告，否则通过 OpenSearch 中精确匹配 `run_id` 的日志查找。缺少关联数据时 Trace 返回空；不会按时间猜测。PSOP 按 workflow ID 从 Demo 的 scenario 文件查找，找不到时返回 `null` 并标记 `partial`。
 
-指标使用报告中的服务名和运行时间窗口查询 Prometheus。指标通常是服务级累计序列，可能包含同一服务的其他运行，不能视为单次运行的精确值；响应的 `collection.scope` 标为 `service`，指标响应标记为 `partial`。日志和 Trace 也依赖 Demo 已上报对应的关联字段。
+指标使用报告中的服务名和运行时间窗口查询 Prometheus。窗口按该执行轨迹的时间取（`startedAt-15s ~ startedAt+duration+30s`，这是构造保证）；但"值 = 本 run 全量"是部署事实而非查询保证：four-jvm / run.ps1 每次执行启动新 JVM、计数器随进程归零，窗口内的累计值实测即本 run 全量（两次 run 产生相同观测、本体 count 不叠加，已验证）；HostMain 长驻进程连跑多个 run 时为跨 run 累计值，并发 run 亦然。因此 `collection.scope` 维持 `service`、指标响应维持 `partial` 口径，部署事实只登记在本段，不进响应契约。日志和 Trace 也依赖 Demo 已上报对应的关联字段。
 
 列表和详情从本次 Trace 读取根工作流的 `automated`，并按父子关系统计自身 `stepCount` 与包含嵌套工作流的 `totalStepCount`。缺少 Trace 或父子关系时返回 `null` 和对应的 `summaryStatus`。列表聚合的 `automationRate` 使用筛选后的全部执行作为分母，未上报状态计入 `automationUnknownCount`；分母为零时返回 `null`。
 

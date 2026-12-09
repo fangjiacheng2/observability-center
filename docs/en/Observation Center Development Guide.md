@@ -88,10 +88,12 @@ src/
 │  ├─ obs-api.js                Pure HTTP client: baseUrl only; OTLP AnyValue decoding, ApiError
 │  ├─ obs-adapter.js            Pure functions: query-service responses → view models
 │  │                            (span hierarchy, log categorization, metric aggregation)
-│  ├─ metric-map.js             Catalog name → query-service series base name mapping
-│  │                            (NAME_TO_BASE) + chart data resolution
-│  └─ prom-query.js             Metric tab run-level metric snapshot (60 s TTL cache,
-│                               48 h expiry check)
+│  ├─ metric-map.js             Catalog name → series base name mapping
+│  │                            (NAME_TO_BASE) + chart data resolution; no longer
+│  │                            consumed by the UI — serves tests and availability checks
+│  └─ prom-query.js             Metric tab run-level metric snapshot (60 s TTL / 48 h
+│                                expiry) + the generic fetchMetricRows fetcher
+│                                (duration / count / sum / value shapes)
 ├─ lib/
 │  ├─ config.js                 Runtime configuration entry: 5-level priority,
 │  │                            async runtime-config.json loading
@@ -100,14 +102,19 @@ src/
 │  ├─ urls.js                   Third-party component address resolution (global override)
 │  ├─ net-error.js              Network error explanations (detail-page troubleshooting hints)
 │  └─ format.js / span.js / token-attrs.js   Formatting and span/attribute utilities
-├─ metric-catalog.js            18-signal dictionary: grouping / Prometheus naming /
-│                               attribute details / meanings
+├─ metric-catalog.generated.js   18-signal dictionary (@generated, committed to git):
+│                                grouping / series base names / attribute details /
+│                                bilingual meanings / card display spec
+├─ metric-catalog.overlay.js     Display overlay: zh desc text + card deltas
+│                                (category / caption / merge / order); wins over the
+│                                defaults derived from yaml
 ├─ i18n/menu-labels.js          Menu label registration in zh/en (see 5.3)
 ├─ ui/                          Presentation components (charts / trace / logs / topology /
 │                               inspector / log-tab / dict / metric / finalized-metric-cards /
 │                               third-party / …)
 └─ brand-icons.js               Simple Icons brand icons (CC0)
 scripts/gen-mock-tasks.mjs      Built-in mock data generation (runs at build time, see 4.3)
+scripts/gen-catalog.mjs         Metric catalog generation (npm run gen:catalog, see 4.4)
 vite.bundle.config.js           UMD build configuration (entry / externals / manifest output)
 ```
 
@@ -120,9 +127,8 @@ lib/config.js (configuration resolution; the only place that knows "where the ad
         → services/obs-adapter (view models: buildListTask / buildTask / buildCharts)
            → views / ui rendering
 
-Metric tab (API mode): services/prom-query (run-level snapshot)
-  → services/metric-map (catalog name → series base name / chart resolution)
-  → ui/metric.jsx + ui/finalized-metric-cards.jsx (the 18 finalized cards)
+Metric tab (API mode): services/prom-query (run snapshot + the generic fetchMetricRows)
+  → the SpecMetricCard in ui/finalized-metric-cards.jsx (card-spec-driven rendering)
 ```
 
 Layer responsibilities (keep them when changing code):
@@ -132,7 +138,7 @@ Layer responsibilities (keep them when changing code):
 | `lib/config.js` | The only entry point for environment information; `getObsConfig()` recomputes on every call (easy to test, hot-updatable) |
 | `services/obs-api.js` | Knows only baseUrl, no environment information; errors uniformly raise `ApiError` |
 | `services/obs-adapter.js` | Pure functions; shape conversion only — no requests, no config access |
-| `services/metric-map.js` | Name and chart data mapping only (`NAME_TO_BASE` is the single reconciliation point between catalog naming and live series) |
+| `services/metric-map.js` | Name and chart data mapping; `NAME_TO_BASE` serves tests and availability checks (the catalog's `prom` field is now the wire base name itself) |
 | `hooks/useCollabTasks.js` | Data-source arbitration; decides by the source the list actually loaded with (not the config's transient value), guaranteeing detail and list stay on the same source |
 
 ### 4.2 Extending Runtime Configuration
@@ -171,7 +177,33 @@ notification) are sampled only when the task triggered them — keeping all
 three views (raw signals / business observation / dictionary) consistent
 between mock and API modes.
 
-### 4.4 Testing
+### 4.4 Metric Catalog Generation (gen:catalog)
+
+`npm run gen:catalog` (`scripts/gen-catalog.mjs`) generates
+`src/metric-catalog.generated.js`. It reads two sources (both read-only):
+
+1. **SDK signal-catalog yaml**: the zh / en yaml pairs inside
+   `complaint-observability-demo/.vendor/observability-sdk-java` (synced by
+   `bootstrap.ps1` at the commit pinned in `sdk-lock.json`) — the source of
+   the metric list, types, units, attributes, and bilingual meanings;
+2. **`src/metric-catalog.overlay.js`**: the display overlay, holding only what
+   yaml does not have (zh desc text and card deltas: category / caption /
+   merge / order).
+
+Display semantics absent from yaml get derived defaults: dim follows the
+signal file (workflow.yaml → the workflow tab, etc.), series base names follow
+the OTel name plus unit suffixes, shape splits into duration / count / sum /
+value, and categories take the non-status required attributes plus
+`service_name` as the fixed second position. The generator is fail-loud
+(exit 1): `.vendor` missing or hand-modified, zh / en structural mismatch,
+overlay referencing unknown metrics or invalid field names / types, or
+conflicting prom series names.
+
+The output is committed to git; its diff is the review. SDK upgrade flow:
+`bootstrap.ps1` updates `.vendor` → rerun `npm run gen:catalog` → commit the
+diff.
+
+### 4.5 Testing
 
 No test framework — all tests are Node-runnable assertion scripts (PASS / FAIL
 output; a non-zero exit code means failure):
@@ -180,6 +212,8 @@ output; a non-zero exit code means failure):
 # Unit tests (assertions against the real response snapshot obs-api-sample.json; no network)
 node src/services/__tests__/obs-adapter.test.mjs          # adapter: hierarchy derivation / log categorization / metric aggregation
 node src/services/__tests__/metric-availability.test.mjs  # catalog ↔ query-service signal availability
+node src/services/__tests__/prom-rows.test.mjs            # fetchMetricRows: row structure and ordering for the 4 shapes
+node src/services/__tests__/count-grid.test.mjs           # count views: cascade narrowing and row/column aggregation
 node src/lib/__tests__/config.test.mjs                    # configuration priority and normalize semantics
 node src/lib/__tests__/token-attrs.test.mjs               # span attribute utilities
 
@@ -206,15 +240,14 @@ plugin would create two React instances and break hooks.
 
 ### 5.2 How do I add a metric card?
 
-1. Add the signal entry to the matching group in `src/metric-catalog.js`
-   (name / prom / type / unit / dim / desc / attributes) — the dictionary page
-   and Metric grouping pick it up automatically;
-2. Add the catalog-name → query-service base-name mapping in
-   `src/services/metric-map.js`'s `NAME_TO_BASE`;
-3. If the card needs its own fetch shape, add a finalized card component in
-   `src/ui/finalized-metric-cards.jsx` and register it in `src/ui/metric.jsx`'s
-   `FINALIZED_METRIC_CARDS` (unregistered metrics fall back to the generic
-   card + `resolveMetricCharts` path).
+1. Add the signal to the SDK signal catalog and sync `.vendor` (or wait for an
+   SDK upgrade), then rerun `npm run gen:catalog` — the dictionary page and
+   Metric grouping pick it up automatically, with no card code: a new metric
+   without an overlay entry renders the generic card (`SpecMetricCard`) on
+   derived defaults;
+2. When it needs a finalized shape (category order / same-category merge /
+   in-card caption), add that metric's `card` deltas in
+   `src/metric-catalog.overlay.js` and regenerate.
 
 ### 5.3 Why are i18n labels registered at bundle load time?
 

@@ -291,10 +291,13 @@ Messages → Agent dimension blocks vertically):
 
 1. **Metric**: a collection-info row at the top (interval / retention / data
    source), followed by the 18 signal cards (10 message / 4 workflow / 4 agent,
-   grouped by dimension block). Each card shows the metric name / type / unit
-   / meaning plus a headline value (highest breakdown item when a breakdown
-   exists, otherwise the average / cumulative value) and a chart (column chart
-   for breakdowns; cumulative le buckets for histogram-type signals).
+   grouped by dimension block). Each card shows the metric name / type /
+   meaning plus a per-category column chart: duration-shaped cards plot the
+   average, count-shaped cards plot grouped totals (failed segments stacked in
+   red at the bar base), and sum / value shapes read the final value directly;
+   hovering a bar shows the non-category label values, status splits, and
+   count / sum. With mock data, cards show sampled values plus cumulative le
+   buckets.
 2. **Trace**: the span tree (parent-child nesting + guide lines). Nodes carry
    kind badges (Client / Server / Internal…), inline time bars, duration /
    status, a highlighted spanID badge (click to copy and select the row), and
