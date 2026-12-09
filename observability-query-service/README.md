@@ -88,6 +88,23 @@ Trace ID 优先来自对应的 `.storage.json` 报告，否则通过 OpenSearch 
 
 列表、详情和 `/healthz` 会检查各数据源连通性。日志、Trace、指标接口在对应数据源不可用时返回 `partial` 和 `sourceStatus`。HTTPS 使用系统证书验证；使用私有 CA 时需要将 CA 加入运行环境的信任库。
 
+## 工作流存储（可选）
+
+配置 `OBS_PG_DSN` 后，查询服务把每次运行的摘要写入 PostgreSQL，列表接口改为按时间范围查库，trace 过期的运行因此仍能出现在列表里。不配置时行为不变。
+
+- 建表：服务启动时自动创建 `observability_workflow_run`。连接串里的账号需要在目标库中有建表权限；建议为观测数据单独建库和账号，不要使用平台库的超级用户。
+- 同步：后台线程每 `OBS_SYNC_INTERVAL_SECONDS` 秒（默认 60）同步一次，设为 `0` 关闭。只有新出现的运行、摘要未完成的运行（开始后 72 小时内）和最近 10 分钟内开始的运行会重新读取 trace，其余运行不再访问 Jaeger。主机进程和 Pod 读取同一份报告目录时，只在一个进程里开启同步。
+- 查询：列表接口的 `from` 包含起点，`to` 不包含终点，相邻周期不会重复统计同一次运行；`aggregates` 和 `facets` 覆盖筛选出的全部运行。时间参数或请求体不合法时返回 400。
+- 降级：数据库不可用时，列表回退为实时读取，并把 `sourceStatus` 中的 `storage` 标为 `unavailable`。trace 已过期的运行，详情接口使用库内保存的摘要。
+- 驱动：`psycopg2-binary` 是可选依赖，运行查询服务的每个 Python 环境都需要安装：`pip install observability-query-service[postgresql]`。
+
+本地没有 PostgreSQL 时，单元测试照常运行。设置 `OBS_TEST_PG_DSN` 指向一个测试库后，会额外运行连接真实数据库的集成测试；测试会清空该库中的 `observability_workflow_run` 表：
+
+```powershell
+$env:OBS_TEST_PG_DSN = "postgresql://user:password@localhost:5432/scratch"
+python -m unittest discover -s observability-query-service/tests
+```
+
 ## 指数直方图
 
 查询服务支持经典 Histogram 和 Prometheus native histogram。指数模式下，`_sum`、`_count`
@@ -112,6 +129,8 @@ observability_query_service/  Python 包
   server.py                   HTTP 路由和请求响应处理
   service.py                  查询编排、过滤、分页和排序
   repository.py               运行报告读取及三类存储查询
+  storage.py                  运行摘要的 PostgreSQL 存储（可选）
+  sync.py                     定时把运行摘要写入存储
   models/                     响应模型
     workflow.py               Workflow 摘要、详情、PSOP 和聚合
     trace.py                  OTLP ExportTraceServiceRequest

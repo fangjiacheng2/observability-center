@@ -20,11 +20,14 @@
 
 import json
 import os
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
 from .repository import WorkflowRepository
 from .service import WorkflowQueryService
+from .storage import InvalidQuery, StorageUnavailable, WorkflowStorage
+from .sync import WorkflowSync
 
 HOST = os.environ.get("HOST", "127.0.0.1")
 PORT = int(os.environ.get("PORT", "8787"))
@@ -49,16 +52,12 @@ def create_handler(service):
         def do_POST(self):
             segments = self.path_segments()
             if segments == ["api", "v1", "observability", "metrics", "window"]:
-                try:
-                    self.send_json(200, service.get_metric_window(self.read_json_body()))
-                except (ValueError, TypeError, json.JSONDecodeError) as error:
-                    self.send_json(400, {"error": {"code": "INVALID_ARGUMENT", "message": str(error)}})
+                self.send_page_or_invalid(service.get_metric_window)
             elif segments == ["api", "v1", "observability", "workflows"]:
-                self.send_json(200, service.list_workflows(self.read_json_body()))
+                self.send_page_or_invalid(service.list_workflows)
             elif self.is_signal_path(segments):
                 identifier, signal = segments[4], segments[5]
-                method = getattr(service, f"get_{signal}")
-                self.send_json_or_not_found(method(identifier, self.read_json_body()))
+                self.send_page_or_invalid(lambda body: getattr(service, f"get_{signal}")(identifier, body))
             else:
                 self.send_json(404, self.route_not_found())
 
@@ -77,7 +76,22 @@ def create_handler(service):
 
         def read_json_body(self):
             length = int(self.headers.get("content-length", 0))
-            return {} if length == 0 else json.loads(self.rfile.read(length))
+            if length == 0:
+                return {}
+            try:
+                body = json.loads(self.rfile.read(length))
+            except ValueError as error:
+                raise InvalidQuery("request body must be JSON") from error
+            if not isinstance(body, dict):
+                raise InvalidQuery("request body must be a JSON object")
+            return body
+
+        def send_page_or_invalid(self, handle):
+            """handle takes the request body and returns the response, or None for an unknown run."""
+            try:
+                self.send_json_or_not_found(handle(self.read_json_body()))
+            except (InvalidQuery, ValueError, TypeError, json.JSONDecodeError) as error:
+                self.send_json(400, {"error": {"code": "INVALID_ARGUMENT", "message": str(error)}})
 
         def send_json_or_not_found(self, body):
             if body is None:
@@ -111,9 +125,25 @@ def create_handler(service):
     return ObservabilityHandler
 
 
+def sync_interval_seconds():
+    try:
+        return int(os.environ.get("OBS_SYNC_INTERVAL_SECONDS", "60"))
+    except ValueError:
+        print("OBS_SYNC_INTERVAL_SECONDS is not an integer, the workflow store is not synced", file=sys.stderr)
+        return 0
+
+
 def main():
     repository = WorkflowRepository.from_environment()
-    query_service = WorkflowQueryService(repository)
+    storage = WorkflowStorage.from_environment()
+    if storage is not None:
+        try:
+            storage.ensure_schema()
+        except StorageUnavailable as error:
+            print("Workflow store is not reachable yet, the list is read live until it is: {}".format(error),
+                  file=sys.stderr)
+    query_service = WorkflowQueryService(repository, storage)
+    WorkflowSync(repository, storage, sync_interval_seconds()).start()
     server = ThreadingHTTPServer((HOST, PORT), create_handler(query_service))
     print(f"Observability query service listening on http://{HOST}:{PORT}")
     server.serve_forever()

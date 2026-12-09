@@ -86,6 +86,7 @@ export default function ObservationCenterPlugin() {
                     onOpen={(task) => openTask(task, 'raw')}
                     onOpenBusiness={(task) => openTask(task, 'business')}
                     onReload={tasks.reload}
+                    onRangeChange={tasks.setRange}
                 />
             )}
         </div>

@@ -11,6 +11,9 @@ license = { text = "Apache-2.0" }
 requires-python = ">=3.9"
 dependencies = []
 
+[project.optional-dependencies]
+postgresql = ["psycopg2-binary>=2.9"]
+
 [project.scripts]
 observability-query-service = "observability_query_service.server:main"
 

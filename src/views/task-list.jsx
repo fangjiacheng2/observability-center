@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { taskTypeLabel, t, useLocale, workflowTitle } from '../i18n';
 import { fmtAgo, fmtMs, fmtTime } from '../lib/format';
 import { explainNetworkError, summarizeNetworkError } from '../lib/net-error';
@@ -36,6 +36,8 @@ const PERIOD_TYPES = [
 ];
 /** 周期下拉框至少展示的周期数（含当前周期）。 */
 const MIN_PERIODS = 4;
+/** 列表一次加载的周期数（含当前周期）：按这个窗口向查询服务取数，更早的周期不在页面展示。 */
+const LIST_PERIODS = 12;
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -70,6 +72,19 @@ function periodEnd(type, date) {
 }
 
 function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
+
+/** 列表时间窗口的起点（ISO 时间）：当前周期往前共 LIST_PERIODS 个周期，按浏览器本地时间划分。 */
+function listRangeFrom(type) {
+    const now = new Date();
+    const back = LIST_PERIODS - 1;
+    let d;
+    if (type === 'week') d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7 * back);
+    else if (type === 'month') d = new Date(now.getFullYear(), now.getMonth() - back, 1);
+    else if (type === 'quarter') d = new Date(now.getFullYear(), now.getMonth() - 3 * back, 1);
+    else if (type === 'year') d = new Date(now.getFullYear() - back, 0, 1);
+    else d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
+    return periodStart(type, d).toISOString();
+}
 
 /** 趋势图 X 轴两端的刻度文字，随周期类型变化。 */
 function xAxisLabels(type, period, tFn) {
@@ -271,7 +286,7 @@ function DeltaPill({ cur, prev, unit, good, showPrev = true, prevFmt = (v) => fm
     );
 }
 
-export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, onReload }) {
+export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, onReload, onRangeChange }) {
     const [statusFilter, setStatusFilter] = useState('all');
     const [typeFilter, setTypeFilter] = useState('all');
     const [autoFilter, setAutoFilter] = useState('all');
@@ -284,6 +299,10 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
     const allTasks = (dataset?.tasks || []).slice();
     // 订阅语言变化：门户切换语言时整页重新渲染
     const locale = useLocale();
+
+    // 周期类型决定列表的时间窗口：切换日 / 周 / 月时按新的窗口重新取数
+    const listFrom = useMemo(() => listRangeFrom(periodType), [periodType]);
+    useEffect(() => { onRangeChange?.({ from: listFrom }); }, [listFrom, onRangeChange]);
 
     const periods = useMemo(() => buildPeriods(allTasks, periodType, t), [allTasks, periodType, locale]);
     const currentPeriod = periods.find((p) => p.key === periodKey) || periods[0] || { key: '', label: '' };

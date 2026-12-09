@@ -18,23 +18,44 @@
 """Application service for workflow observability queries."""
 
 from .repository import SourceUnavailable
+from .storage import InvalidQuery, StorageUnavailable, SUMMARY_KEYS, parse_time_range, parse_timestamp
 from .window_metrics import query_window
+
+LIVE_META = {"dataset": "demo-runtime-reports", "source": "demo-runtime", "generatedAt": None}
+STORED_META = {"dataset": "observability_workflow_run", "source": "postgresql", "generatedAt": None}
 
 
 class WorkflowQueryService:
-    def __init__(self, repository):
+    def __init__(self, repository, storage=None):
         self.repository = repository
+        self.storage = storage
+
     def health(self):
-        statuses = self.repository.health()
-        return {"status": "ready" if all(value == "ready" for value in statuses.values()) else "degraded",
-                "sources": self.source_status(statuses)}
+        sources = self.source_status(self.repository.health())
+        if self.storage is not None:
+            sources["storage"] = {"status": self.storage.health()}
+        ready = all(source["status"] == "ready" for source in sources.values())
+        return {"status": "ready" if ready else "degraded", "sources": sources}
 
     def list_workflows(self, query):
-        tasks = self.repository.tasks()
-        if query.get("from"):
-            tasks = [task for task in tasks if task["startedAt"] >= query["from"]]
-        if query.get("to"):
-            tasks = [task for task in tasks if task["startedAt"] <= query["to"]]
+        if self.storage is not None:
+            try:
+                synced_at = self.storage.last_synced_at()
+                if synced_at is not None:
+                    return self.list_stored_workflows(query, synced_at)
+                store_status = "empty"
+            except StorageUnavailable:
+                store_status = "unavailable"
+            page = self.list_live_workflows(query)
+            page["partial"] = True
+            page["sourceStatus"]["storage"] = {"status": store_status}
+            return page
+        return self.list_live_workflows(query)
+
+    def list_live_workflows(self, query):
+        """The list as it is right now: the run reports, each enriched from its own trace."""
+        start, end = parse_time_range(query)
+        tasks = [task for task in self.repository.tasks() if self.started_within(task, start, end)]
         if query.get("status") and query["status"] != "all":
             tasks = [task for task in tasks if task["status"] == query["status"]]
         if query.get("workflowType"):
@@ -46,33 +67,62 @@ class WorkflowQueryService:
                 for task in tasks
                 if keyword in str(task).lower()
             ]
-
         tasks = self.sort_workflows(tasks, query)
         for task in tasks:
             self.repository.enrich_workflow_summary(task)
-        limit = min(max(int(query.get("limit", 20)), 1), 100)
-        aggregates = self.aggregates(tasks)
-        summaries_partial = any(task.get("summaryStatus") != "ready" for task in tasks)
-        facets = self.workflow_type_facets(tasks)
-        cursor = query.get("cursor")
-        if cursor:
-            position = next((index for index, task in enumerate(tasks) if task["runId"] == cursor), None)
-            tasks = tasks[position + 1:] if position is not None else []
-        page = tasks[:limit]
+        result, summaries_partial = self.page_of(tasks, query)
         statuses = self.repository.health()
-        return {
+        result["meta"] = dict(LIVE_META)
+        result["partial"] = any(status != "ready" for status in statuses.values()) or summaries_partial
+        result["sourceStatus"] = self.source_status(statuses)
+        return result
+
+    def list_stored_workflows(self, query, synced_at):
+        """The list from the workflow store, by time window and by the other filters.
+
+        Only a store that has been synced at least once serves the list; until then the live
+        list is read, so that the list is never empty just because the sync has not run yet.
+        """
+        result, partial = self.page_of(self.storage.list_runs(query), query)
+        result["meta"] = {**STORED_META, "syncedAt": synced_at}
+        result["partial"] = partial
+        result["sourceStatus"] = {"storage": {"status": "ready"}}
+        return result
+
+    def page_of(self, tasks, query):
+        """Aggregates and facets over every matching run, then the requested page of them.
+
+        The second value says whether any matching run has no complete summary.
+        """
+        limit = self.page_limit(query)
+        remaining = self.after_cursor(tasks, query.get("cursor"))
+        page = remaining[:limit]
+        result = {
             "items": [self.summary(task) for task in page],
-            "nextCursor": None if len(tasks) <= limit else page[-1]["runId"],
-            "aggregates": aggregates,
-            "facets": {"workflowTypes": facets},
-            "meta": {
-                "dataset": "demo-runtime-reports",
-                "source": "demo-runtime",
-                "generatedAt": None,
-            },
-            "partial": any(status != "ready" for status in statuses.values()) or summaries_partial,
-            "sourceStatus": self.source_status(statuses),
+            "nextCursor": None if len(remaining) <= limit else page[-1]["runId"],
+            "aggregates": self.aggregates(tasks),
+            "facets": {"workflowTypes": self.workflow_type_facets(tasks)},
         }
+        return result, any(task.get("summaryStatus") != "ready" for task in tasks)
+
+    @staticmethod
+    def started_within(task, start, end):
+        started = parse_timestamp(task["startedAt"])
+        return (start is None or started >= start) and (end is None or started < end)
+
+    @staticmethod
+    def page_limit(query):
+        try:
+            return min(max(int(query.get("limit", 20)), 1), 100)
+        except (TypeError, ValueError) as error:
+            raise InvalidQuery("'limit' must be an integer") from error
+
+    @staticmethod
+    def after_cursor(tasks, cursor):
+        if not cursor:
+            return tasks
+        position = next((index for index, task in enumerate(tasks) if task["runId"] == cursor), None)
+        return tasks[position + 1:] if position is not None else []
 
     def sort_workflows(self, tasks, query):
         sort = query.get("sort", "startedAt")
@@ -82,13 +132,39 @@ class WorkflowQueryService:
         return sorted(tasks, key=lambda task: task["startedAt"], reverse=reverse)
 
     def get_workflow(self, identifier):
+        stored = self.stored_run(identifier)
         task = self.repository.find(identifier)
         if task is None:
-            return None
+            if stored is None:
+                return None
+            return self.detail(stored, self.repository.psop_for(stored["workflowId"]),
+                               {"storage": {"status": "ready"}}, signals_missing=True)
         self.repository.enrich_workflow_summary(task)
+        if stored and stored["runId"] == task["runId"] and stored.get("summaryStatus") == "ready" \
+                and task.get("summaryStatus") != "ready":
+            for key in SUMMARY_KEYS:
+                task[key] = stored[key]
         statuses = self.repository.health()
-        return {**self.summary(task), "psop": self.psop(task), "partial": not task.get("psop") or any(status != "ready" for status in statuses.values()),
-                "sourceStatus": self.source_status(statuses)}
+        return self.detail(task, self.psop(task), self.source_status(statuses))
+
+    def stored_run(self, identifier):
+        if self.storage is None:
+            return None
+        try:
+            return self.storage.get_run(identifier)
+        except StorageUnavailable:
+            return None
+
+    @staticmethod
+    def detail(task, psop, source_status, signals_missing=False):
+        """The detail of one run; signals_missing marks a run whose trace, logs and metrics can no longer be read."""
+        return {
+            **WorkflowQueryService.summary(task),
+            "psop": psop,
+            "partial": signals_missing or not psop
+            or any(source["status"] != "ready" for source in source_status.values()),
+            "sourceStatus": source_status,
+        }
 
     def get_trace(self, identifier, query):
         return self.signal(identifier, query, self.repository.trace, "trace")
