@@ -43,6 +43,18 @@ class TaskTCodecTest {
     }
 
     @Test
+    void contentGenerationUsesConfiguredSimulatedDelay() {
+        StaticLlmClient client = new StaticLlmClient((input, output) -> { }, 40);
+        long started = System.nanoTime();
+        var response = client.structured(List.of(Map.of("content", "demo")),
+                Map.of("slotNames", List.of("任务对象")), null, null);
+        assertTrue(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) >= 35);
+        assertTrue(response.content().contains("slots"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new StaticLlmClient((input, output) -> { }, -1));
+    }
+
+    @Test
     void deterministicLlmPassesClientGenerationAndServerValidation() {
         TaskTCodec codec = new TaskTCodec(Path.of("src/main/resources/a2at/demo.env"));
         String prompt = codec.encode("请诊断跨地市专线质差投诉").promptText();

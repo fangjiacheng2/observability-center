@@ -22,7 +22,7 @@ run_id=${2:-four-jvm-$(date +%s%3N)}
 scenario=${3:-complaint}
 [[ "$scenario" == complaint || "$scenario" == mobile-fault || "$scenario" == broadband-assurance || "$scenario" =~ ^ig[0-9]{4}[a-z]?$ ]] || { echo "unknown scenario: $scenario" >&2; exit 2; }
 [[ "$scenario" == complaint || "$case_name" == success ]] || { echo "new scenarios only support success" >&2; exit 2; }
-timeout_seconds=${TIMEOUT_SECONDS:-180}
+timeout_seconds=${TIMEOUT_SECONDS:-900}
 telemetry=${ENABLE_TELEMETRY:-false}
 otel_endpoint=${OTEL_ENDPOINT:-http://127.0.0.1:14317}
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

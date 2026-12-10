@@ -696,12 +696,6 @@ html.dark .obs-col-resizer:active { background: rgba(59, 130, 246, 0.22); }
 .obs-section-title { font-size: 12.5px; font-weight: 800; margin: 14px 0 6px; }
 .obs-section-title:first-child { margin-top: 0; }
 
-.obs-type-cards { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
-.obs-type-card-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
-.obs-type-card-title { font-size: 13px; font-weight: 800; }
-.obs-type-card-rows { display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
-.obs-type-card-rows b { font-variant-numeric: tabular-nums; }
-
 .obs-biz-table .num { text-align: right; }
 .obs-biz-table tbody tr.selectable { cursor: pointer; }
 .obs-biz-table tbody tr.selectable:hover { background: rgba(37, 99, 235, 0.06); }

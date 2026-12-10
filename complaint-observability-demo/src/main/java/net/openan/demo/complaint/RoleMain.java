@@ -65,6 +65,9 @@ public final class RoleMain {
             throw new IllegalArgumentException("New scenarios only support the success case");
         }
         validateCase(caseName);
+        if (System.getenv("DEMO_LLM_DELAY_MS") == null || System.getenv("DEMO_LLM_DELAY_MS").isBlank()) {
+            System.setProperty("demo.llm.delay.ms", Long.toString(defaultDelayMillis(loadWorkflow())));
+        }
         String runId = property("demo.run.id", "multiprocess-" + System.currentTimeMillis());
         String bindHost = property("demo.bind.host", "127.0.0.1");
         int port = integerProperty("demo.port", spec.defaultPort());
@@ -315,6 +318,11 @@ public final class RoleMain {
         }
     }
 
+    static long defaultDelayMillis(Workflow workflow) {
+        long taskSteps = workflow.getSteps().stream().filter(step -> !step.getSubtasks().isEmpty()).count();
+        return Math.min(30000, Math.max(10000, 60000 / Math.max(1, taskSteps)));
+    }
+
     private static AgentCard card(RoleSpec role, String propertyName) {
         String url = property(propertyName, "http://127.0.0.1:" + role.defaultPort());
         return HttpMockAgentServer.agentCard(role.agentName(), url);
@@ -324,7 +332,7 @@ public final class RoleMain {
         return WorkflowEngineClientConfig.builder()
                 .sslVerify(false)
                 .preferredProtocol("HTTP+JSON")
-                .sendTimeoutSeconds(30)
+                .sendTimeoutSeconds(300)
                 .taskPollIntervalMillis(200)
                 .build();
     }

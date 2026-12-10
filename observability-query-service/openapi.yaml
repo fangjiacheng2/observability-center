@@ -7,16 +7,16 @@ paths:
   /api/v1/observability/metrics/window:
     post:
       summary: Calculate a service-level cumulative metric window
-      description: Results describe observed samples and remain incomplete without delivery evidence. Window is (from,to]. Histogram queries use native samples; buckets are not aggregated.
+      description: Results describe observed samples and remain incomplete without delivery evidence. Window is (from,to]. Histogram queries use native samples; compatible bucket intervals are aggregated, otherwise buckets is null with a quality reason. Bucket boundary uses Prometheus 0/1/2/3 encoding.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [service, metric, from, to]
+              required: [metric, from, to]
               properties:
-                service: { type: string, maxLength: 200 }
+                service: { type: string, minLength: 1, maxLength: 200, description: Optional exact service_name filter; omitted queries all services and includes service_name in dimensions when present }
                 metric: { type: string, description: Catalog name or Prometheus counter name or histogram base name }
                 type: { type: string, enum: [counter, histogram, gauge], description: Required for names outside the catalog }
                 from: { type: string, format: date-time }

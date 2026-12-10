@@ -59,9 +59,9 @@ check('buildListTask: no step data -> stepCount undefined', listedWithoutSteps.s
 const listTokens = { client: { input: 30471, output: 448 }, server: { input: 39490, output: 488 }, scope: 'observed_trace_spans', partial: true };
 const listedFull = buildListTask({ runId: 'r7', workflowId: 'w7', workflowType: 'T', status: 'success', automated: true, tokens: listTokens });
 check('buildListTask: automated passed through from the list API', listedFull.automated === true);
-check('buildListTask: tokenTotal sums client and server input/output of tokens', listedFull.tokenTotal === 70897, String(listedFull.tokenTotal));
-check('sumListTokens: non-numeric members are ignored, missing side tolerated', sumListTokens({ client: { input: 10 }, server: { output: 2.5 }, partial: true }) === 12.5);
-check('sumListTokens: no numeric data -> undefined', sumListTokens({ client: {}, server: {}, scope: 'x' }) === undefined && sumListTokens(undefined) === undefined);
+check('buildListTask: tokenTotal sums the server side only (A2A spans are counted on the receiving side)', listedFull.tokenTotal === 39978, String(listedFull.tokenTotal));
+check('sumListTokens: non-numeric members are ignored, the client side is left out', sumListTokens({ client: { input: 10 }, server: { output: 2.5 }, partial: true }) === 2.5);
+check('sumListTokens: no numeric data on the server side -> undefined', sumListTokens({ client: {}, server: {}, scope: 'x' }) === undefined && sumListTokens({ client: { input: 10 }, server: {} }) === undefined && sumListTokens(undefined) === undefined);
 check('buildListTask: automated null in API -> undefined (shown as not reported)', buildListTask({ runId: 'r6', automated: null }).automated === undefined);
 
 /* ---------- trace: hierarchy derived WITHOUT parentSpanId (two-level nesting) ---------- */

@@ -13,6 +13,7 @@
  */
 import { attrsToObject } from './obs-api.js';
 import { t } from '../i18n/index.js';
+import { deriveBusinessMetrics, resolveBusinessMetrics } from './trace-metrics.js';
 
 /* ---------------------------------- 基础工具 ---------------------------------- */
 
@@ -298,19 +299,21 @@ export function buildTask(summary, trace, logs, metrics) {
         automated: stepAutomated(spans, st, mainService),
     }));
 
-    // 智能体：PSOP 子任务里的 agent（去重，保持顺序）
-    const agents = [];
+    // 单次执行的 token、子步骤和参与 Agent 以 Trace 为准，统计规则见 trace-metrics.js。
+    // 与页面共用 resolveBusinessMetrics 的回退规则，保证接口数据与页面展示一致：
+    // Trace 里没有 Agent 信息时（例如模拟数据）回退到 PSOP 子任务里的 agent（去重，保持顺序），
+    // 再回退到 Span 属性里的 agent 名称。查询服务的 Trace 之外没有按次执行的 token 和子步骤来源，
+    // 所以这两项不做回退。
+    const psopAgents = [];
     for (const st of summary.psop?.steps || []) {
         for (const sub of st.subtasks || []) {
-            if (sub.agent && !agents.includes(sub.agent)) agents.push(sub.agent);
+            if (sub.agent && !psopAgents.includes(sub.agent)) psopAgents.push(sub.agent);
         }
     }
-    if (agents.length === 0) {
-        for (const s of spans) { const a = pickAgentName(s.tags); if (a && !agents.includes(a)) agents.push(a); }
-    }
-
-    // Token：从 gen_ai token 指标（如有）取；当前数据集没有则留空
-    const tokens = extractTokens(metrics?.signals);
+    for (const s of spans) { const a = pickAgentName(s.tags); if (a && !psopAgents.includes(a)) psopAgents.push(a); }
+    const traceMetrics = resolveBusinessMetrics(deriveBusinessMetrics(spans), { agents: psopAgents });
+    const agents = traceMetrics.agents;
+    const tokens = traceMetrics.tokens;
 
     const agentsStats = {};
     for (const s of spans) {
@@ -344,7 +347,7 @@ export function buildTask(summary, trace, logs, metrics) {
         negotiation: null,
         notification: null,
         steps,
-        substeps: [],
+        substeps: traceMetrics.substeps,
         tokens,
         spanCount: summary.spanCount ?? spans.length,
         trace: {
@@ -530,39 +533,17 @@ function leNumber(le) {
 
 /* ---------------------------------- Token ---------------------------------- */
 
-function extractTokens(signals) {
-    const out = [];
-    for (const sg of signals || []) {
-        if (!/token/.test(sg.metric || '')) continue;
-        const tokenType = /input/.test(sg.metric) ? 'input' : /output/.test(sg.metric) ? 'output' : 'total';
-        for (const ser of sg.series || []) {
-            const pts = parsePoints(ser.values);
-            if (!pts.length) continue;
-            const last = pts[pts.length - 1].value;
-            const m = ser.metric || {};
-            out.push({
-                agent: m['gen_ai.agent.name'] || m.agent || m.service_name || '',
-                model: m['gen_ai.request.model'] || m.model || '',
-                tokenType,
-                tokens: Math.round(last),
-            });
-        }
-    }
-    return out;
-}
-
 /**
- * 列表接口 tokens 字段求和：{ client: { input, output }, server: { input, output }, scope, partial }
- * 里所有数字相加（client 与 server 两侧的输入、输出）；没有任何数值时返回 undefined。
+ * 列表接口 tokens 字段求和：{ client: { input, output }, server: { input, output }, scope, partial }。
+ * 按文档的计数口径，A2A 协议 Span 只取接收方（SERVER）一侧，所以这里只累加 server 的输入和输出；
+ * server 没有任何数值时返回 undefined。
  */
 export function sumListTokens(tokens) {
     if (!tokens || typeof tokens !== 'object') return undefined;
     const values = [];
-    for (const side of ['client', 'server']) {
-        for (const kind of ['input', 'output']) {
-            const v = tokens[side]?.[kind];
-            if (typeof v === 'number' && Number.isFinite(v)) values.push(v);
-        }
+    for (const kind of ['input', 'output']) {
+        const v = tokens.server?.[kind];
+        if (typeof v === 'number' && Number.isFinite(v)) values.push(v);
     }
     return values.length ? values.reduce((a, v) => a + v, 0) : undefined;
 }
@@ -585,7 +566,7 @@ export function buildListTask(it) {
         stepCount: typeof it.stepCount === 'number' ? it.stepCount : undefined,   // 本次执行实际执行的步骤数（来自运行报告）
         steps: Array.isArray(it.steps) ? it.steps : undefined,
         automated: typeof it.automated === 'boolean' ? it.automated : undefined,   // 执行级自动化标记；接口未返回时为 undefined
-        tokenTotal: sumListTokens(it.tokens),                                     // tokens 字段里所有数值之和；没有数据时为 undefined
+        tokenTotal: sumListTokens(it.tokens),                                     // tokens 字段里接收方（server）一侧的输入输出之和；没有数据时为 undefined
         _summary: true,
     };
 }

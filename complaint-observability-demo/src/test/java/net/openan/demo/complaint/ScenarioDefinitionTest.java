@@ -97,14 +97,25 @@ class ScenarioDefinitionTest {
         }
         String previous = System.getProperty("demo.scenario");
         try {
-            System.setProperty("demo.scenario", "ig1501");
             ComplaintControlPoint control = new ComplaintControlPoint(null, "run");
-            assertTrue(control.workflowAutomated(true).isEmpty());
-            assertTrue(control.stepAutomated("step1", true).isEmpty());
+            for (String scenario : scenarios) {
+                System.setProperty("demo.scenario", scenario);
+                assertEquals(true, control.workflowAutomated(true).orElseThrow(), scenario);
+                assertEquals(true, control.stepAutomated("step1", true).orElseThrow(), scenario);
+                assertTrue(control.workflowAutomated(false).isEmpty(), scenario);
+                assertTrue(control.stepAutomated("step1", false).isEmpty(), scenario);
+            }
         } finally {
             if (previous == null) System.clearProperty("demo.scenario");
             else System.setProperty("demo.scenario", previous);
         }
+    }
+
+    @Test
+    void shorterWorkflowsUseLongerSimulatedGenerationDelay() throws Exception {
+        assertEquals(30000, RoleMain.defaultDelayMillis(load("/scenario/ig1523e.json")));
+        assertEquals(20000, RoleMain.defaultDelayMillis(load("/scenario/ig1503a.json")));
+        assertEquals(10000, RoleMain.defaultDelayMillis(load("/scenario/ig1504a.json")));
     }
 
     private Workflow load(String resource) throws Exception {

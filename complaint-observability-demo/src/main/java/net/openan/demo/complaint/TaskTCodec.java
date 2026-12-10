@@ -62,12 +62,16 @@ final class TaskTCodec {
     TaskTCodec(Path envPath, Observability observe, String agentName) {
         Path resolved = envPath.toAbsolutePath().normalize();
         A2ATConfig config = A2ATConfig.resolvePromptResourceLocalRootDir(A2ATConfig.load(resolved), resolved);
-        StaticLlmClient mock = new StaticLlmClient((input, output) -> {
+        java.util.function.BiConsumer<Long, Long> recordUsage = (input, output) -> {
             long[] usage = scopedUsage.get();
             if (usage != null) { usage[0] += input; usage[1] += output; usage[2]++; }
-        });
+        };
+        StaticLlmClient mock = new StaticLlmClient(recordUsage);
+        StaticLlmClient validationMock = new StaticLlmClient(recordUsage, 0);
         LLMClient llm = observe == null ? mock : new ObservedLlmClient(
                 mock, observe, "demo.mock", "chat", "text", agentName, "demo-static-model");
+        LLMClient validationLlm = observe == null ? validationMock : new ObservedLlmClient(
+                validationMock, observe, "demo.mock", "chat", "text", agentName, "demo-static-model");
         client = DefaultA2ATClientBuilder.builder()
                 .envPath(resolved)
                 .config(config)
@@ -76,7 +80,7 @@ final class TaskTCodec {
         server = DefaultA2ATServerBuilder.builder()
                 .envPath(resolved)
                 .config(config)
-                .llmClient(llm)
+                .llmClient(validationLlm)
                 .buildPromptComplianceOrchestrator();
         negotiation = DefaultA2ATClientBuilder.builder()
                 .envPath(resolved)

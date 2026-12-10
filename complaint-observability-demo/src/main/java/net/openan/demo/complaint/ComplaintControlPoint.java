@@ -51,13 +51,11 @@ final class ComplaintControlPoint implements ControlPoint {
 
     @Override
     public java.util.Optional<Boolean> workflowAutomated(boolean success) {
-        if (System.getProperty("demo.scenario", "complaint").startsWith("ig")) return java.util.Optional.empty();
         return success ? java.util.Optional.of(!System.getProperty("demo.scenario", "complaint").equals("mobile-fault")) : java.util.Optional.empty();
     }
 
     @Override
     public java.util.Optional<Boolean> stepAutomated(String stepName, boolean success) {
-        if (System.getProperty("demo.scenario", "complaint").startsWith("ig")) return java.util.Optional.empty();
         return success ? java.util.Optional.of(!(System.getProperty("demo.scenario", "complaint").equals("mobile-fault") && stepName.equals("step4"))) : java.util.Optional.empty();
     }
 

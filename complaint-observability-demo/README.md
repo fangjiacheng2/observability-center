@@ -85,6 +85,22 @@ $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION = 'base2_exponenti
 export OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram
 ```
 
+### 模拟耗时
+
+四进程默认根据有任务的步骤数，在发起任务的每次模拟内容生成中等待约 10～30 秒，步骤较少时等待较长；接收端的模拟匹配、内容抽取和校验仍快速返回。等待发生在实际执行过程中，工作流及步骤时长由实际运行测量，不会修改观测时间戳。不同场景的任务数、并发和分支不同，运行时间会变化；这些等待是演示假设，不能当作真实模型或网络性能数据。
+
+可通过环境变量调整每次内容生成等待的毫秒数（`0`–`30000`），设置为 `0` 可快速回归。单位测试和未通过四进程脚本启动的程序在未设置该变量时默认不等待：
+
+```powershell
+$env:DEMO_LLM_DELAY_MS = '0'       # 快速回归；移除此变量恢复按场景计算的默认等待
+```
+
+```bash
+export DEMO_LLM_DELAY_MS=0         # 快速回归；unset DEMO_LLM_DELAY_MS 恢复默认等待
+```
+
+四进程的任务通信超时为 300 秒，脚本等待报告的默认超时为 900 秒；Windows 单场景脚本可用 `-TimeoutSeconds` 覆盖，Linux 使用 `TIMEOUT_SECONDS`。批量运行会顺序执行所有场景，默认耗时较长。
+
 ## 生成数据
 
 ### 单次运行一个场景

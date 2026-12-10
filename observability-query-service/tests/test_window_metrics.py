@@ -67,6 +67,32 @@ class WindowMetricTests(unittest.TestCase):
         self.assertIsNone(group["count"])
         self.assertIn("invalid_samples", group["quality"]["reasons"])
 
+    def test_histogram_window_buckets_and_incompatible_boundaries(self):
+        self.query["metric"] = "workflowDuration"
+        def row(instance, origin, samples):
+            return {"metric": {"instance": instance, "otel_start_ns": str(origin)},
+                    "histograms": [[t, {"count": str(count), "sum": str(total), "buckets": buckets}]
+                                   for t, count, total, buckets in samples]}
+        a = row("a", 1000000000, [(90, 2, 3, [[0, "1", "2", "2"]]),
+                                    (120, 4, 7, [[0, "1", "2", "3"], [0, "2", "4", "1"]])])
+        b = row("b", 110000000000, [(120, 2, 3, [[0, "1", "2", "2"]])])
+        with patch("observability_query_service.window_metrics._samples", return_value=[a, b]):
+            group = query_window(self.repo, self.query)["groups"][0]
+        self.assertEqual(group["count"], 4)
+        self.assertEqual(group["buckets"], [{"lower": "1", "upper": "2", "boundary": 0, "count": 3},
+                                            {"lower": "2", "upper": "4", "boundary": 0, "count": 1}])
+        b["histograms"][0][1]["buckets"] = [[0, "1", "3", "2"]]
+        with patch("observability_query_service.window_metrics._samples", return_value=[a, b]):
+            group = query_window(self.repo, self.query)["groups"][0]
+        self.assertEqual(group["count"], 4)
+        self.assertIsNone(group["buckets"])
+        self.assertIn("incompatible_bucket_boundaries", group["quality"]["reasons"])
+        a["histograms"][1][1]["buckets"] = [[0, "1", "2", "1"], [0, "2", "4", "3"]]
+        with patch("observability_query_service.window_metrics._samples", return_value=[a]):
+            group = query_window(self.repo, self.query)["groups"][0]
+        self.assertIsNone(group["buckets"])
+        self.assertIn("invalid_or_missing_buckets", group["quality"]["reasons"])
+
     def test_histogram_allows_negative_observations(self):
         self.query["metric"] = "workflowDuration"
         rows = [[histogram_series("a", 1000000000, [(90, 2, 4), (120, 3, 1)])]]
@@ -137,6 +163,43 @@ class WindowMetricTests(unittest.TestCase):
         del rows[0]["metric"]["otel_metric_kind"]
         with patch("observability_query_service.window_metrics._samples", return_value=rows):
             self.assertIsNone(query_window(self.repo, query)["groups"][0]["value"])
+
+    def test_all_services_separates_counter_histogram_and_gauge(self):
+        query = {key: value for key, value in self.query.items() if key != "service"}
+        counter = [series("same", 110000000000, [[120, "2"]], service_name="a"),
+                   series("same", 110000000000, [[120, "3"]], service_name="b"),
+                   series("missing", 110000000000, [[120, "4"]])]
+        histograms = [histogram_series("same", 110000000000, [(120, 1, 2)], service_name="a"),
+                      histogram_series("same", 110000000000, [(120, 2, 6)], service_name="b")]
+        gauges = [series("same", 0, [[120, "2"]], service_name=name,
+                         otel_metric_kind="gauge", otel_metric_unit="1") for name in ("a", "b")]
+        for metric, kind, rows, field, expected in (
+                ("workflowCount", None, counter, "value", [2, 3, 4]),
+                ("workflowDuration", None, histograms, "count", [1, 2]),
+                ("queue_depth", "gauge", gauges, "value", [2, 2])):
+            with self.subTest(metric=metric), patch("observability_query_service.window_metrics._samples", return_value=rows):
+                groups = query_window(self.repo, {**query, "metric": metric, "type": kind})["groups"]
+                self.assertEqual([group[field] for group in groups], expected)
+                self.assertEqual([g["dimensions"].get("service_name") for g in groups],
+                                 ["a", "b"] + ([None] if metric == "workflowCount" else []))
+        with patch("observability_query_service.window_metrics._samples", return_value=counter[:2]):
+            groups = query_window(self.repo, self.query)["groups"]
+            self.assertEqual(groups[0]["value"], 5)
+            self.assertNotIn("service_name", groups[0]["dimensions"])
+
+    def test_service_selector_and_validation(self):
+        from urllib.parse import parse_qs, urlparse
+        payload = {"status": "success", "data": {"resultType": "matrix", "result": []}}
+        with patch.object(self.repo, "_request_json", return_value=payload) as request:
+            query_window(self.repo, {key: value for key, value in self.query.items() if key != "service"})
+            selector = parse_qs(urlparse(request.call_args.args[0]).query)["query"][0]
+            self.assertNotIn("service_name", selector)
+            query_window(self.repo, self.query)
+            selector = parse_qs(urlparse(request.call_args.args[0]).query)["query"][0]
+            self.assertIn('service_name="agent"', selector)
+        for invalid in (None, "", "  ", 3, "x" * 201):
+            with self.subTest(service=invalid), self.assertRaises(ValueError):
+                query_window(self.repo, {**self.query, "service": invalid})
 
     def test_http_route_and_validation(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), create_handler(WorkflowQueryService(self.repo)))
