@@ -83,15 +83,35 @@ const output = m.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk)
 check('tokens are the usage of the counted A2A spans', input === 212 && output === 15, `${input} / ${output}`);
 check('participating agents: agent names of substeps and A2A spans plus step owners', m.agents.join(',') === 'Agent A,Agent B,Agent C', m.agents.join(','));
 check('owned steps count every step span of the execution by owner, including delegated workflows', m.ownedSteps.length === 3 && m.ownedSteps.find((o) => o.owner === 'Agent C').owned === 1, JSON.stringify(m.ownedSteps));
+check('a step is completed by a single agent when no agent but its owner appears below it', m.steps[0].collaboration === 'single' && m.steps[0].agents.join(',') === 'Agent A', JSON.stringify(m.steps[0].agents));
+check('a step is completed by several agents when another agent owns a nested step or acts below it', m.steps[1].collaboration === 'multi' && m.steps[1].agents.join(',') === 'Agent B,Agent C', JSON.stringify(m.steps[1].agents));
+check('a step carries the number of A2A calls below it and the start and end time of its span', (() => {
+    const first = trace.find((s) => s.spanID === 'S1');
+    return m.steps[0].calls === 1 && m.steps[1].calls === 9 && m.steps[0].startMs === first.startNs / 1e6 && m.steps[0].endMs === first.endNs / 1e6
+        && m.steps[1].startMs < m.steps[1].endMs;
+})());
+check('a call from the owner itself keeps the step single, a call from another agent makes it multi, a step without any agent is unknown', (() => {
+    const call = (id, agent) => span(id, 'S1', 'SendMessage', 'SERVER', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': agent });
+    const bare = span('S0', 'W0', 'step.s0', 'INTERNAL', { [A + 'workflow.step.name']: 's0' });
+    const step = (spans, name) => deriveBusinessMetrics(spans).steps.find((s) => s.name === name);
+    const own = step([...trace, call('K1', 'Agent A'), bare], 's1');
+    const other = step([...trace, call('K1', 'Agent A'), call('K2', 'Agent Z')], 's1');
+    const unknown = step([...trace, bare], 's0');
+    return own.collaboration === 'single' && own.agents.join(',') === 'Agent A' && other.collaboration === 'multi' && other.agents.join(',') === 'Agent A,Agent Z'
+        && unknown.collaboration === 'unknown' && unknown.agents.length === 0;
+})());
 
 check('businessMetrics falls back to the task fields when the trace has no such information', (() => {
     const task = {
-        steps: [{ name: 'p1', owner: 'o1', status: 'ok' }], substeps: [{ name: 'u', agent: 'o1', status: 'ok' }],
+        startedAt: '2026-12-07T08:00:00Z',
+        steps: [{ name: 'p1', owner: 'o1', status: 'ok', startOffsetMs: 1500, durationMs: 2500 }], substeps: [{ name: 'u', agent: 'o1', status: 'ok' }],
         tokens: [{ agent: 'o1', tokenType: 'input', tokens: 8 }, { agent: 'o1', tokenType: 'output', tokens: 2 }],
         agents: ['o1'], trace: { spans: [span('X', '', 'workflow', 'INTERNAL')] },
     };
     const b = businessMetrics(task);
-    return b.steps.length === 1 && b.steps[0].tokens.input === 8 && b.substeps[0].tokens.output === 2 && b.tokens.length === 2 && b.agents[0] === 'o1';
+    return b.steps.length === 1 && b.steps[0].tokens.input === 8 && b.substeps[0].tokens.output === 2 && b.tokens.length === 2 && b.agents[0] === 'o1'
+        && b.steps[0].collaboration === 'single' && b.steps[0].agents[0] === 'o1'
+        && b.steps[0].startMs === Date.parse(task.startedAt) + 1500 && b.steps[0].endMs === Date.parse(task.startedAt) + 4000;
 })());
 check('businessMetrics prefers the trace over the task fields', (() => {
     const task = { steps: [{ name: 'legacy' }], tokens: [{ agent: 'x', tokenType: 'input', tokens: 1 }], trace: { spans: trace } };

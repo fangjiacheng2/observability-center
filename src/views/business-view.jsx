@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { agentLabel, taskTypeLabel, t, useLocale, workflowTitle } from '../i18n';
-import { fmtAgo, fmtMs, fmtTime } from '../lib/format';
+import { fmtAgo, fmtClockMs, fmtMs, fmtTime } from '../lib/format';
 import { BizKpi, StatusPill } from '../ui/common';
+import { AgentTopologyGraph } from '../ui/topology';
 import { businessMetrics, isStreamingEventSpan, spanAgentName } from '../services/trace-metrics';
 
 /* ────────────────────────── helpers ────────────────────────── */
@@ -67,6 +68,18 @@ function StepRow({ s, idx, bar, right }) {
     );
 }
 
+/** 单 Agent / 多 Agent 徽章（步骤的 collaboration，见 trace-metrics.js）。 */
+function CollabBadge({ collaboration }) {
+    const key = collaboration === 'multi' ? 'bv.collab.multi' : collaboration === 'single' ? 'bv.collab.single' : 'common.auto.unreported';
+    return <span className={`obs-pill obs-pill-sm ${collaboration === 'multi' ? 'obs-pill-info' : 'obs-pill-neutral'}`}>{t(key)}</span>;
+}
+
+/** 自动化徽章（workflow.step.automated / substep.automated 属性），样式与执行列表的自动化列一致：标记为转人工时显示转人工，其余显示全自动。 */
+function AutoBadge({ automated }) {
+    const manual = automated === false;
+    return <span className={`obs-pill ${manual ? 'obs-pill-warn' : 'obs-pill-ok'}`}>{t(manual ? 'common.auto.stepManual' : 'common.auto.full')}</span>;
+}
+
 function fmtInt(n) { return Math.round(n).toLocaleString('zh-CN'); }
 
 /** token 按提供方 / 模型汇总，来自 A2A 协议 Span 上的 gen_ai.provider.name 与 gen_ai.response.model。 */
@@ -79,19 +92,6 @@ function tokensByProviderModel(tokens) {
         else if (tk.tokenType === 'output') by[k].out += tk.tokens;
     }
     return Object.values(by);
-}
-
-/** 自动化取值 → 文案键：true 全自动，false 含人工（步骤级显示为转人工），其余为未上报。 */
-function automationKey(automated, stepLevel = false) {
-    if (automated === true) return stepLevel ? 'common.auto.stepAuto' : 'common.auto.full';
-    if (automated === false) return stepLevel ? 'common.auto.stepManual' : 'common.auto.manual';
-    return 'common.auto.unreported';
-}
-
-/** 自动/转人工 徽章（workflow.step.automated / substep.automated 属性）。 */
-function AutoBadge({ automated }) {
-    const cls = automated === false ? 'obs-pill-warn' : 'obs-pill-neutral';
-    return <span className={`obs-pill obs-pill-sm ${cls}`}>{t(automationKey(automated, true))}</span>;
 }
 
 /* ────────────────────────── Workflow Tab ────────────────────────── */
@@ -159,6 +159,9 @@ function WorkflowTab({ biz }) {
 
     const msSorted = sortSteps(steps, (s) => s.durationMs, msSort);
     const tokSorted = sortSteps(steps, stepTokens, tokSort);
+    const singleAgent = steps.filter((s) => s.collaboration === 'single').length;
+    const unreported = steps.filter((s) => s.collaboration === 'unknown').length;
+    const multiAgent = steps.length - singleAgent - unreported;
 
     return (
         <DimBlock name={t('bv.wf.title')} note={t('bv.wf.note')}>
@@ -168,6 +171,8 @@ function WorkflowTab({ biz }) {
                 <BizKpi label={t('bv.wf.slowestStep')} value={fmtMs(maxMs)} />
                 <BizKpi label={t('bv.wf.stepTokens')} value={fmtInt(tokAll)} sub={t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) })} />
                 <BizKpi label={t('bv.wf.stepSuccessRate')} value={n ? `${Math.round(((n - failed) / n) * 100)}%` : '—'} cls={failed ? 'err' : 'ok'} sub={n ? `${n - failed}/${n}` : ''} />
+                <BizKpi label={t('bv.wf.singleAgentSteps')} value={singleAgent} sub={unreported ? t('bv.wf.collabUnreported', { n: unreported }) : ''} />
+                <BizKpi label={t('bv.wf.multiAgentSteps')} value={multiAgent} cls={multiAgent ? 'info' : ''} />
             </div>
             <div className="obs-biz-grid">
                 <Panel title={t('bv.wf.stepDuration')} note={<SortSeg mode={msSort} onChange={setMsSort} />}>
@@ -196,6 +201,32 @@ function WorkflowTab({ biz }) {
                     </div>
                 </Panel>
             </div>
+            <Panel title={t('bv.wf.collabPanel')} note={t('bv.wf.collabNote')}>
+                <SortableTable
+                    columns={[
+                        { label: t('bv.wf.collabStep'), value: (r) => r.name, render: (r) => <span className="obs-cell-main">{r.name}</span> },
+                        { label: t('bv.wf.collabMode'), value: (r) => r.collaboration, render: (r) => <CollabBadge collaboration={r.collaboration} /> },
+                        { label: t('bv.wf.collabOwner'), value: (r) => r.owner, render: (r) => <span className="obs-cell-main">{r.owner ? agentLabel(r.owner) : '—'}</span> },
+                        { label: t('bv.wf.collabParticipants'), value: (r) => r.agents.length, render: (r) => (r.agents.length > 1 ? (
+                            <div className="obs-agent-chips">
+                                {r.agents.slice(1).map((name) => <span key={name} className="obs-pill obs-pill-sm obs-pill-info">{agentLabel(name)}</span>)}
+                            </div>
+                        ) : '—') },
+                        { label: t('bv.agent.a2aCalls'), num: true, value: (r) => r.calls, render: (r) => r.calls },
+                        { label: t('ov.col.startedAt'), num: true, value: (r) => r.startMs || 0, render: (r) => fmtClockMs(r.startMs) },
+                        { label: t('bv.wf.collabEndedAt'), num: true, value: (r) => r.endMs || 0, render: (r) => fmtClockMs(r.endMs) },
+                        { label: t('ov.col.duration'), num: true, value: (r) => r.durationMs, render: (r) => fmtMs(r.durationMs) },
+                        { label: t('ov.col.token'), num: true, value: stepTokens, render: (r) => (
+                            <>
+                                <b>{fmtInt(stepTokens(r))}</b>
+                                <div className="obs-cell-sub">{t('bv.inOut', { in: fmtInt(r.tokens.input), out: fmtInt(r.tokens.output) })}</div>
+                            </>
+                        ) },
+                        { label: t('ov.col.status'), value: (r) => r.status, render: (r) => <StatusPill status={r.status} /> },
+                    ]}
+                    rows={steps}
+                />
+            </Panel>
         </DimBlock>
     );
 }
@@ -349,7 +380,7 @@ function A2ATTab({ task, biz }) {
 
 /* ────────────────────────── Agent Tab ────────────────────────── */
 
-function AgentTab({ biz }) {
+function AgentTab({ biz, task }) {
     const [selectedAgent, setSelectedAgent] = useState(null);
 
     // 参与 Agent、子步骤、负责的步骤、token 和 A2A 调用都取自 Trace（统计规则见 trace-metrics.js）。
@@ -384,7 +415,10 @@ function AgentTab({ biz }) {
             <span className="obs-dimblock-name">{t('bv.agent.allTitle')}</span>
             <span className="obs-dimblock-note">{t('bv.agent.allNote', { n: agents.length })}</span>
         </div>
-        <div className="obs-biz-kpis">
+        <Panel title={t('rs.topo.title')} note={t('bv.topo.note')}>
+            <AgentTopologyGraph biz={biz} spans={task.trace?.spans || []} />
+        </Panel>
+        <div className="obs-biz-kpis obs-biz-kpis-below-panel">
             <BizKpi label={t('bv.agent.participating')} value={agents.length} />
             <BizKpi label={t('bv.agent.substepsTotal')} value={agents.reduce((a, r) => a + r.substeps.length, 0)} />
             <BizKpi label={t('bv.agent.failedSubstepsTotal')} value={agents.reduce((a, r) => a + r.substeps.filter((s) => s.status === 'error').length, 0)} />
@@ -557,8 +591,8 @@ export function BusinessObservationView({ task, onBack, loading = false, error =
                 <div className="obs-biz-head-tags">
                     <span className="obs-btn obs-task-action obs-task-action-biz obs-biz-head-name">{workflowTitle(task)}</span>
                     <StatusPill status={task.status} />
-                    <span className={`obs-pill ${task.automated === true ? 'obs-pill-ok' : task.automated === false ? 'obs-pill-warn' : 'obs-pill-neutral'}`}>
-                        {t(automationKey(task.automated))}
+                    <span className={`obs-pill ${task.automated === false ? 'obs-pill-warn' : 'obs-pill-ok'}`}>
+                        {t(task.automated === false ? 'common.auto.manual' : 'common.auto.full')}
                     </span>
                     <span className="obs-type-tag" title={task.taskType}>{typeName}</span>
                     <span className="obs-task-meta">{task.workflowId || task.workflow?.id || '—'}</span>
@@ -595,7 +629,7 @@ export function BusinessObservationView({ task, onBack, loading = false, error =
 
             {tab === 'workflow' && <WorkflowTab biz={biz} />}
             {tab === 'a2at' && <A2ATTab task={task} biz={biz} />}
-            {tab === 'agents' && <AgentTab biz={biz} />}
+            {tab === 'agents' && <AgentTab biz={biz} task={task} />}
             </>
             )}
         </div>

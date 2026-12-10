@@ -1,6 +1,7 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { agentLabel, listSeparator, t } from '../i18n';
 import { fmtMs } from '../lib/format';
+import { deriveAgentTopology, layerGraph } from '../services/agent-topology';
 
 /**
  * 协作拓扑图：分层 DAG 布局（层级由真实 span 跨 service 父子链推导）。
@@ -64,46 +65,7 @@ function deriveTopology(spans) {
         return { from, to, ...e };
     });
 
-    // 回边：指回当前访问路径上、尚未离开的节点的调用关系（回调、通知等）。
-    // 调用关系有回路时，这类关系如果参与分层，层级会在每一轮里被继续往下推而不收敛，
-    // 节点会被挤到画布底部、上方留下大片空白，所以它们只画线，不用于分层。
-    const callees = new Map();
-    const called = new Set();
-    for (const e of edges) {
-        if (!callees.has(e.from)) callees.set(e.from, []);
-        callees.get(e.from).push(e.to);
-        called.add(e.to);
-    }
-    const backEdges = new Set();
-    const visited = new Set();
-    const visit = (svc, path) => {
-        if (visited.has(svc)) return;
-        path.add(svc);
-        for (const to of callees.get(svc) || []) {
-            if (path.has(to)) backEdges.add(`${svc}->${to}`);
-            else visit(to, path);
-        }
-        path.delete(svc);
-        visited.add(svc);
-    };
-    // 先从没有被调用过的服务出发（调用发起方），其余服务按出现顺序补齐
-    for (const svc of services) if (!called.has(svc)) visit(svc, new Set());
-    for (const svc of services) visit(svc, new Set());
-
-    // 分层：入边存在者至少比调用方低一层（最长路径），无入边的服务为第 0 层。
-    // 只使用非回边，它们构成无环图，下面的循环一定会收敛。
-    const layer = new Map(services.map((s) => [s, 0]));
-    for (let round = 0; round < services.length; round += 1) {
-        for (const e of edges) {
-            if (backEdges.has(`${e.from}->${e.to}`)) continue;
-            layer.set(e.to, Math.max(layer.get(e.to) ?? 0, (layer.get(e.from) ?? 0) + 1));
-        }
-    }
-    const maxLayer = Math.max(0, ...layer.values());
-    const layers = [];
-    for (let l = 0; l <= maxLayer; l += 1) {
-        layers.push(services.filter((s) => (layer.get(s) ?? 0) === l));
-    }
+    const { layers } = layerGraph(services, edges);
     return { services, layers, edges };
 }
 
@@ -305,6 +267,336 @@ export function TopologyGraph({ task }) {
             <div className="obs-panel-note" style={{ marginTop: 4 }}>
                 {t('rs.topo.hint')}
             </div>
+        </div>
+    );
+}
+
+const AGENT_NODE_W = 210;
+const AGENT_NODE_H = 58;
+const AGENT_COL_GAP = 84;
+const AGENT_ROW_H = 92;
+const AGENT_ROW_LIMIT = 6;
+const CANVAS_MAX_HEIGHT = 560;
+const ZOOM_MIN = 0.4;
+const ZOOM_MAX = 2.5;
+/** 文字宽度的近似值：CJK 字符按一个字宽计，其余按半个多字宽计。 */
+function textWidth(text, fontSize) {
+    let width = 0;
+    for (const ch of String(text)) width += ch.charCodeAt(0) > 0x2e7f ? fontSize : fontSize * 0.55;
+    return width;
+}
+
+/**
+ * 业务观测页 Agent 页签的协作拓扑：节点是 Agent，从左到右按调用方向分层，横向展示。
+ * 支持缩放（按钮、Ctrl / ⌘ + 滚轮、适应宽度）、拖动空白处平移、拖动节点调整位置。
+ */
+export function AgentTopologyGraph({ biz, spans }) {
+    const { nodes, layers, edges, backEdges } = deriveAgentTopology(spans, biz.calls, biz.agents);
+    const svgRef = useRef(null);
+    const canvasRef = useRef(null);
+    const dragRef = useRef(null);
+    const panRef = useRef(null);
+    const anchorRef = useRef(null);
+    const zoomRef = useRef(1);
+    const manualRef = useRef(false);
+    const [dragPos, setDragPos] = useState({});
+    const [zoom, setZoom] = useState(1);
+    const [canvasWidth, setCanvasWidth] = useState(0);
+    const [panning, setPanning] = useState(false);
+
+    const owned = {};
+    for (const entry of biz.ownedSteps) owned[entry.owner] = (owned[entry.owner] || 0) + entry.owned;
+    const substeps = {};
+    for (const s of biz.substeps) substeps[s.agent] = (substeps[s.agent] || 0) + 1;
+    const tokens = {};
+    for (const tk of biz.tokens) {
+        const entry = tokens[tk.agent] = tokens[tk.agent] || { input: 0, output: 0 };
+        if (tk.tokenType === 'input') entry.input += tk.tokens;
+        else if (tk.tokenType === 'output') entry.output += tk.tokens;
+    }
+    const sent = {};
+    const received = {};
+    const failed = {};
+    for (const e of edges) {
+        sent[e.from] = (sent[e.from] || 0) + e.count;
+        received[e.to] = (received[e.to] || 0) + e.count;
+        failed[e.to] = (failed[e.to] || 0) + e.errors;
+    }
+
+    // 画布：有调用关系的 Agent 每一层一列，从左到右，层内节点上下居中，有回边时顶部留出走弧线的空间；
+    // 与其他 Agent 之间没有调用的 Agent 排在下方，横向排列
+    const isBack = (e) => backEdges.has(`${e.from}->${e.to}`);
+    const linked = new Set();
+    for (const e of edges) {
+        linked.add(e.from);
+        linked.add(e.to);
+    }
+    const columnsOf = layers.map((column) => column.filter((name) => linked.has(name))).filter((column) => column.length > 0);
+    const floating = nodes.filter((name) => !linked.has(name));
+    const perRow = Math.max(columnsOf.length, Math.min(floating.length, AGENT_ROW_LIMIT), 1);
+    const columns = Math.max(perRow, 1);
+    const linkedRows = Math.max(1, ...columnsOf.map((column) => column.length));
+    const top = edges.some(isBack) ? 44 : 1;
+    const linkedHeight = columnsOf.length ? (linkedRows - 1) * AGENT_ROW_H + AGENT_NODE_H : 0;
+    const gap = columnsOf.length && floating.length ? 28 : 0;
+    const W = columns * AGENT_NODE_W + (columns - 1) * AGENT_COL_GAP + 2;
+    const H = top + linkedHeight + gap + (floating.length ? (Math.ceil(floating.length / perRow) - 1) * AGENT_ROW_H + AGENT_NODE_H : 0) + 1;
+    const autoPos = new Map();
+    columnsOf.forEach((column, l) => {
+        const height = (column.length - 1) * AGENT_ROW_H + AGENT_NODE_H;
+        column.forEach((name, i) => {
+            autoPos.set(name, { x: 1 + l * (AGENT_NODE_W + AGENT_COL_GAP), y: top + (linkedHeight - height) / 2 + i * AGENT_ROW_H });
+        });
+    });
+    floating.forEach((name, i) => {
+        const row = Math.floor(i / perRow);
+        const inRow = Math.min(perRow, floating.length - row * perRow);
+        const offset = (W - 2 - (inRow * AGENT_NODE_W + (inRow - 1) * AGENT_COL_GAP)) / 2;
+        autoPos.set(name, { x: 1 + offset + (i % perRow) * (AGENT_NODE_W + AGENT_COL_GAP), y: top + linkedHeight + gap + row * AGENT_ROW_H });
+    });
+    const posOf = (name) => dragPos[name] || autoPos.get(name);
+
+    // SVG 与卡片同宽，图在其中水平居中；放大到比卡片更宽时，SVG 才随图的宽度变宽
+    const viewW = Math.max(W, canvasWidth / zoom);
+    const offsetX = (viewW - W) / 2;
+
+    useEffect(() => { zoomRef.current = zoom; }, [zoom]);
+
+    // 缩放后让锚点（滚轮位置或视口中心）留在原处
+    useEffect(() => {
+        const el = canvasRef.current;
+        const anchor = anchorRef.current;
+        if (!el || !anchor) return;
+        anchorRef.current = null;
+        el.scrollLeft = anchor.x * anchor.scale - el.clientWidth / 2;
+        el.scrollTop = anchor.y * anchor.scale - el.clientHeight / 2;
+    }, [zoom]);
+
+    const fit = () => {
+        const el = canvasRef.current;
+        manualRef.current = false;
+        setZoom(el && el.clientWidth ? Math.max(ZOOM_MIN, Math.min(1, (el.clientWidth - 2) / W, (CANVAS_MAX_HEIGHT - 2) / H)) : 1);
+        if (el) {
+            el.scrollLeft = 0;
+            el.scrollTop = 0;
+        }
+    };
+    const zoomTo = (next, anchor) => {
+        const el = canvasRef.current;
+        if (!el) return;
+        const target = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, next));
+        if (target === zoomRef.current) return;
+        anchorRef.current = {
+            ...(anchor || { x: el.scrollLeft + el.clientWidth / 2, y: el.scrollTop + el.clientHeight / 2 }),
+            scale: target / zoomRef.current,
+        };
+        manualRef.current = true;
+        setZoom(target);
+    };
+
+    // 首次按容器宽度适应显示；用户没有手动缩放时，容器变宽变窄或图变大变小也跟着适应
+    const fitRef = useRef(null);
+    fitRef.current = fit;
+    useEffect(() => {
+        const el = canvasRef.current;
+        if (el) setCanvasWidth(el.clientWidth);
+        fitRef.current();
+        if (!el || typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(() => {
+            setCanvasWidth(el.clientWidth);
+            if (!manualRef.current) fitRef.current();
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+    useEffect(() => { if (!manualRef.current) fitRef.current(); }, [W]);
+
+    // React 的 onWheel 是被动监听，不能阻止页面滚动，所以缩放用的滚轮事件单独注册
+    useEffect(() => {
+        const el = canvasRef.current;
+        if (!el) return undefined;
+        const onWheel = (event) => {
+            if (!event.ctrlKey && !event.metaKey) return;
+            event.preventDefault();
+            const rect = el.getBoundingClientRect();
+            zoomTo(zoomRef.current * (event.deltaY < 0 ? 1.12 : 1 / 1.12), {
+                x: event.clientX - rect.left + el.scrollLeft,
+                y: event.clientY - rect.top + el.scrollTop,
+            });
+        };
+        el.addEventListener('wheel', onWheel, { passive: false });
+        return () => el.removeEventListener('wheel', onWheel);
+    }, []);
+
+    const toSvgPoint = (e) => {
+        const pt = svgRef.current.createSVGPoint();
+        pt.x = e.clientX;
+        pt.y = e.clientY;
+        const p = pt.matrixTransform(svgRef.current.getScreenCTM().inverse());
+        p.x -= offsetX;
+        return p;
+    };
+    const onNodePointerDown = (name) => (e) => {
+        e.stopPropagation();
+        e.currentTarget.setPointerCapture(e.pointerId);
+        const p = toSvgPoint(e);
+        const cur = posOf(name);
+        dragRef.current = { name, dx: p.x - cur.x, dy: p.y - cur.y };
+    };
+    const onPointerMove = (e) => {
+        if (dragRef.current) {
+            const { name, dx, dy } = dragRef.current;
+            const p = toSvgPoint(e);
+            setDragPos((v) => ({ ...v, [name]: { x: p.x - dx, y: p.y - dy } }));
+        } else if (panRef.current) {
+            const start = panRef.current;
+            const el = canvasRef.current;
+            el.scrollLeft = start.left - (e.clientX - start.x);
+            el.scrollTop = start.top - (e.clientY - start.y);
+        }
+    };
+    const onBackgroundPointerDown = (e) => {
+        const el = canvasRef.current;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        panRef.current = { x: e.clientX, y: e.clientY, left: el.scrollLeft, top: el.scrollTop };
+        setPanning(true);
+    };
+    const endPointer = () => {
+        dragRef.current = null;
+        panRef.current = null;
+        setPanning(false);
+    };
+
+    const nameWidth = AGENT_NODE_W - 18;
+    // 进入同一节点的多条边，标签一上一下错开
+    const labelSlot = new Map();
+    const perTarget = new Map();
+    for (const e of edges) {
+        if (isBack(e)) continue;
+        labelSlot.set(e, perTarget.get(e.to) || 0);
+        perTarget.set(e.to, (perTarget.get(e.to) || 0) + 1);
+    }
+
+    return (
+        <div className="obs-topo-agent">
+            <div className="obs-topo-toolbar">
+                <span className="obs-panel-note obs-topo-hint">{t('bv.topo.hint')}</span>
+                <button type="button" className="obs-btn" onClick={() => zoomTo(zoom / 1.25)} disabled={zoom <= ZOOM_MIN} title={t('bv.topo.zoomOut')} aria-label={t('bv.topo.zoomOut')}>−</button>
+                <span className="obs-topo-zoom-value">{Math.round(zoom * 100)}%</span>
+                <button type="button" className="obs-btn" onClick={() => zoomTo(zoom * 1.25)} disabled={zoom >= ZOOM_MAX} title={t('bv.topo.zoomIn')} aria-label={t('bv.topo.zoomIn')}>+</button>
+                <button type="button" className="obs-btn" onClick={fit} title={t('bv.topo.zoomReset')}>{t('bv.topo.zoomReset')}</button>
+            </div>
+            {nodes.length === 0 ? <div className="obs-sig-none">{t('bv.noData')}</div> : (
+            <div ref={canvasRef} className={`obs-topo-canvas${panning ? ' obs-topo-panning' : ''}`}>
+                <svg
+                    ref={svgRef}
+                    viewBox={`0 0 ${viewW} ${H}`}
+                    style={{ width: viewW * zoom, height: H * zoom }}
+                    role="img"
+                    aria-label={t('rs.topo.aria')}
+                    onPointerDown={onBackgroundPointerDown}
+                    onPointerMove={onPointerMove}
+                    onPointerUp={endPointer}
+                    onPointerLeave={endPointer}
+                >
+                    <defs>
+                        <marker id="obs-agent-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                            <path d="M0 0L10 5L0 10z" fill="#2563eb" />
+                        </marker>
+                        <marker id="obs-agent-arrow-err" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                            <path d="M0 0L10 5L0 10z" fill="#dc2626" />
+                        </marker>
+                    </defs>
+                    <g transform={`translate(${offsetX}, 0)`}>
+                    {edges.map((e) => {
+                        const from = posOf(e.from);
+                        const to = posOf(e.to);
+                        const err = e.errors > 0;
+                        const stroke = err ? '#dc2626' : '#2563eb';
+                        const marker = err ? 'url(#obs-agent-arrow-err)' : 'url(#obs-agent-arrow)';
+                        const exts = e.exts.size ? [...e.exts].join(listSeparator()) : '';
+                        const title = t('bv.topo.edgeTitle', {
+                            from: agentLabel(e.from),
+                            to: agentLabel(e.to),
+                            count: e.count,
+                            errors: e.errors,
+                            avg: fmtMs(e.totalMs / e.count),
+                        }) + (exts ? t('rs.topo.edgeExts', { exts }) : '');
+                        const label = `×${e.count} · ${fmtMs(e.totalMs / e.count)}${err ? ` · ✕${e.errors}` : ''}`;
+                        if (!isBack(e)) {
+                            const x1 = from.x + AGENT_NODE_W;
+                            const y1 = from.y + AGENT_NODE_H / 2;
+                            const x2 = to.x;
+                            const y2 = to.y + AGENT_NODE_H / 2;
+                            const lx = x2 - AGENT_COL_GAP / 2;
+                            const ly = y1 + (y2 - y1) * ((lx - x1) / (x2 - x1));
+                            const index = labelSlot.get(e);
+                            return (
+                                <g key={`${e.from}->${e.to}`}>
+                                    <title>{title}</title>
+                                    <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={stroke} strokeWidth={err ? 2 : 1.6} markerEnd={marker} opacity="0.85" />
+                                    <text x={lx} y={ly + (index % 2 ? 14 : -6)} textAnchor="middle" className="obs-topo-edge-label" fill={err ? '#dc2626' : 'currentColor'}>{label}</text>
+                                </g>
+                            );
+                        }
+                        const x1 = from.x + AGENT_NODE_W / 2;
+                        const x2 = to.x + AGENT_NODE_W / 2;
+                        const y1 = from.y;
+                        const y2 = to.y;
+                        const lift = Math.min(y1, y2) - 40;
+                        const bend = x1 === x2 ? -70 : 0;
+                        return (
+                            <g key={`${e.from}->${e.to}`}>
+                                <title>{title}</title>
+                                <path d={`M${x1} ${y1} C ${x1 + bend} ${lift}, ${x2 + bend} ${lift}, ${x2} ${y2}`} fill="none" stroke={stroke} strokeWidth={err ? 2 : 1.6} strokeDasharray="5 4" markerEnd={marker} opacity="0.85" />
+                                <text x={(x1 + x2) / 2 + bend / 2} y={lift + 12} textAnchor="middle" className="obs-topo-edge-label" fill={err ? '#dc2626' : 'currentColor'}>{label}</text>
+                            </g>
+                        );
+                    })}
+
+                    {nodes.map((name) => {
+                        const pos = posOf(name);
+                        const label = agentLabel(name);
+                        const tok = tokens[name];
+                        const errorCount = failed[name] || 0;
+                        const tokText = tok && (tok.input || tok.output) ? `↑${tok.input.toLocaleString()} ↓${tok.output.toLocaleString()} token` : '';
+                        const ownedText = t('bv.topo.nodeOwned', { owned: owned[name] || 0 });
+                        const title = [
+                            label,
+                            t('bv.topo.nodeStats', { owned: owned[name] || 0, substeps: substeps[name] || 0 }),
+                            t('bv.topo.nodeCalls', { sent: sent[name] || 0, received: received[name] || 0 }),
+                            tokText ? t('rs.topo.nodeTokens', { input: tok.input.toLocaleString(), output: tok.output.toLocaleString() }) : null,
+                        ].filter(Boolean).join('\n');
+                        const wide = textWidth(label, 14) > nameWidth;
+                        return (
+                            <g
+                                key={name}
+                                className="obs-topo-node"
+                                transform={`translate(${pos.x}, ${pos.y})`}
+                                style={{ cursor: 'grab' }}
+                                onPointerDown={onNodePointerDown(name)}
+                                onDoubleClick={() => setDragPos((v) => ({ ...v, [name]: undefined }))}
+                            >
+                                <title>{title}</title>
+                                <rect
+                                    width={AGENT_NODE_W} height={AGENT_NODE_H} rx="9"
+                                    className="obs-topo-node-rect"
+                                    stroke={errorCount > 0 ? '#dc2626' : '#2563eb'}
+                                    strokeWidth={errorCount > 0 ? 2 : 1.4}
+                                    fill={errorCount > 0 ? 'rgba(220, 38, 38, 0.07)' : 'rgba(37, 99, 235, 0.07)'}
+                                />
+                                <text x={AGENT_NODE_W / 2} y={19} textAnchor="middle" className="obs-topo-node-name" {...(wide ? { textLength: nameWidth, lengthAdjust: 'spacingAndGlyphs' } : {})}>{label}</text>
+                                <text x={AGENT_NODE_W / 2} y={36} textAnchor="middle" className="obs-topo-node-sub">{tokText || ownedText}</text>
+                                <text x={AGENT_NODE_W / 2} y={50} textAnchor="middle" className="obs-topo-node-sub">
+                                    {errorCount > 0 ? t('rs.topo.nodeErrors', { count: errorCount }) : t('bv.topo.nodeSubsteps', { substeps: substeps[name] || 0 })}
+                                </text>
+                            </g>
+                        );
+                    })}
+                    </g>
+                </svg>
+            </div>
+            )}
         </div>
     );
 }

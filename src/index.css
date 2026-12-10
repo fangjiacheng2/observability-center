@@ -732,6 +732,8 @@ html.dark .obs-task-action-biz:hover { background: rgba(59, 130, 246, 0.18); }
     margin-bottom: 12px;
 }
 
+.obs-biz-kpis-below-panel { margin-top: 12px; }
+
 .obs-biz-kpi {
     display: flex;
     flex-direction: column;
@@ -842,6 +844,7 @@ html.dark .obs-dimblock-head { background: rgba(99, 102, 241, 0.18); }
 .obs-biz-kpi-value.ok { color: #16a34a; }
 .obs-biz-kpi-value.err { color: #dc2626; }
 .obs-biz-kpi-value.warn { color: #d97706; }
+.obs-biz-kpi-value.info { color: #2563eb; }
 
 .obs-panel-title {
     display: flex;
@@ -864,6 +867,7 @@ html.dark .obs-dimblock-head { background: rgba(99, 102, 241, 0.18); }
 .obs-cell-sub { font-size: 12px; opacity: 0.6; }
 
 .obs-biz-step-auto { display: flex; justify-content: flex-end; }
+.obs-agent-chips { display: flex; flex-wrap: wrap; gap: 4px; }
 
 .obs-biz-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; align-items: start; }
 .obs-biz-grid .obs-panel { margin-top: 0; }
@@ -2049,6 +2053,15 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
 .obs-topo-node-name { font-size: 14px; font-weight: 700; fill: currentColor; }
 .obs-topo-node-sub { font-size: 11px; fill: rgba(127, 127, 127, 0.95); }
 html.dark .obs-topo-node-sub { fill: rgba(180, 180, 180, 0.95); }
+
+/* 业务观测页 Agent 协作拓扑：横向展示，可缩放、平移 */
+.obs-topo-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.obs-topo-hint { flex: 1 1 auto; min-width: 0; margin: 0; }
+.obs-topo-zoom-value { min-width: 44px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.75; }
+.obs-topo-canvas { width: 100%; max-height: 560px; overflow: auto; cursor: grab; }
+.obs-topo-canvas.obs-topo-panning { cursor: grabbing; }
+.obs-topo-canvas svg { display: block; margin: 0 auto; }
+.obs-topo-canvas .obs-topo-edge-label { font-size: 11px; }
 
 .obs-topo-legend {
     display: flex;

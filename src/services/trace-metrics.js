@@ -142,6 +142,21 @@ function addTokens(total, span) {
 
 const hasUsage = (span) => count(tagsOf(span)[ATTR.inputTokens]) > 0 || count(tagsOf(span)[ATTR.outputTokens]) > 0;
 
+/** Span 起止时间戳（纳秒）对应的毫秒时刻；没有有效时间戳时为 undefined。 */
+const epochMs = (ns) => (Number.isFinite(ns) && ns > 0 ? ns / 1e6 : undefined);
+
+/** 该步骤之下出现过的 Agent，去重后负责人排在最前：步骤与嵌套步骤的负责人、子步骤和 A2A 协议 Span 上的 Agent 名。 */
+function agentsOfStep(span, subtree) {
+    const names = [];
+    const add = (name) => { if (name && !names.includes(name)) names.push(name); };
+    add(tagsOf(span)[ATTR.stepOwner]);
+    for (const s of subtree) {
+        if (isStep(s)) add(tagsOf(s)[ATTR.stepOwner]);
+        else if (isSubstep(s) || isA2aProtocolSpan(s)) add(tagsOf(s)[ATTR.agent]);
+    }
+    return names;
+}
+
 /**
  * 判定成败。写入的终态在 failed 里为失败，在 ok 里为成功；
  * 写入的是运行态时回退到 Span 状态（该 Span 及其子 Span 是否出错）；
@@ -233,6 +248,9 @@ export function deriveBusinessMetrics(spans) {
     const steps = ownSteps.map((span) => {
         const tags = tagsOf(span);
         const subtree = [span, ...subtreeOf(span)];
+        const agents = agentsOfStep(span, subtree);
+        const startMs = epochMs(span.startNs);
+        const endMs = epochMs(span.endNs);
         return {
             name: tags[ATTR.stepName] || span.operationName.replace(STEP_PREFIX, ''),
             owner: tags[ATTR.stepOwner] || '',
@@ -241,6 +259,11 @@ export function deriveBusinessMetrics(spans) {
             startOffsetMs: span.startOffsetMs || 0,
             durationMs: span.durationMs || 0,
             tokens: subtree.reduce((total, s) => { if (counted(s)) addTokens(total, s); return total; }, { input: 0, output: 0 }),
+            startMs,
+            endMs: endMs != null ? endMs : startMs == null ? undefined : startMs + (span.durationMs || 0),
+            agents,
+            collaboration: agents.length === 1 ? 'single' : agents.length ? 'multi' : 'unknown',
+            calls: subtree.filter(counted).length,
         };
     });
 
@@ -382,9 +405,18 @@ export function resolveBusinessMetrics(derived, legacy = {}) {
         else if (tk.tokenType === 'output') total.output += tk.tokens;
         else { total.input += tk.tokens / 2; total.output += tk.tokens / 2; }
     }
+    // 回退数据没有 Span 时间戳：步骤的时刻由执行的开始时间和步骤的时间偏移得出
+    const legacyStart = Date.parse(legacy.startedAt);
+    const legacyTimes = (s) => {
+        const startMs = Number.isFinite(legacyStart) ? legacyStart + (s.startOffsetMs || s.offset || 0) : undefined;
+        return { startMs, endMs: startMs == null ? undefined : startMs + (s.durationMs || 0) };
+    };
     return {
         ...derived,
-        steps: derived.steps.length ? derived.steps : items(legacy.steps).map((s) => ({ ...s, tokens: s.tokens || tokensOfAgent[s.owner] || noTokens })),
+        steps: derived.steps.length ? derived.steps : items(legacy.steps).map((s) => ({
+            ...s, tokens: s.tokens || tokensOfAgent[s.owner] || noTokens,
+            agents: s.owner ? [s.owner] : [], collaboration: s.owner ? 'single' : 'unknown', calls: 0, ...legacyTimes(s),
+        })),
         substeps: derived.substeps.length ? derived.substeps : items(legacy.substeps).map((s) => ({ ...s, tokens: s.tokens || tokensOfAgent[s.agent] || noTokens })),
         tokens: derived.tokens.length ? derived.tokens : legacyTokens,
         agents: derived.agents.length ? derived.agents : items(legacy.agents),
