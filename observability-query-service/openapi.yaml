@@ -7,7 +7,7 @@ paths:
   /api/v1/observability/metrics/window:
     post:
       summary: Calculate a service-level cumulative metric window
-      description: Results describe observed samples and remain incomplete without delivery evidence. Window is (from,to].
+      description: Results describe observed samples and remain incomplete without delivery evidence. Window is (from,to]. Histogram queries use native samples; buckets are not aggregated.
       requestBody:
         required: true
         content:

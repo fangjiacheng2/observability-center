@@ -21,6 +21,8 @@
 param(
     [ValidateSet('success', 'authorization-denied', 'diagnosis-failed')]
     [string]$Case = 'success',
+    [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a')]
+    [string]$Scenario = 'complaint',
     [string]$RunId = "four-jvm-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())",
     [switch]$EnableTelemetry,
     [string]$OtelEndpoint = 'http://127.0.0.1:14317',
@@ -34,6 +36,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Scenario -ne 'complaint' -and $Case -ne 'success') { throw 'New scenarios only support the success case.' }
 $demoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $artifactRoot = Join-Path $demoRoot 'artifacts'
 $logRoot = Join-Path $demoRoot 'target\four-jvm-logs'
@@ -84,10 +87,11 @@ try {
             '-cp', $classPath,
             "-Ddemo.role=$($role.role)",
             "-Ddemo.case=$Case",
+            "-Ddemo.scenario=$Scenario",
             "-Ddemo.run.id=$RunId",
             "-Ddemo.port=$($role.port)",
             '-Dopenan.workflow.business.domain=telecommunications',
-            '-Dopenan.workflow.business.customer=enterprise-customer',
+            $(if ($Scenario -eq 'complaint') { '-Dopenan.workflow.business.customer=enterprise-customer' } else { '-Dopenan.workflow.business.customer=demo-customer' }),
             "-Ddemo.public.url=$($role.url)",
             "-Ddemo.service.name=$($role.service)",
             "-Ddemo.otel.enabled=$otelEnabled",

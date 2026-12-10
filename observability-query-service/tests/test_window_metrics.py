@@ -67,6 +67,13 @@ class WindowMetricTests(unittest.TestCase):
         self.assertIsNone(group["count"])
         self.assertIn("invalid_samples", group["quality"]["reasons"])
 
+    def test_histogram_allows_negative_observations(self):
+        self.query["metric"] = "workflowDuration"
+        rows = [[histogram_series("a", 1000000000, [(90, 2, 4), (120, 3, 1)])]]
+        with patch("observability_query_service.window_metrics._samples", side_effect=rows):
+            group = query_window(self.repo, self.query)["groups"][0]
+        self.assertEqual((group["count"], group["sum"], group["average"]), (1, -3, -3))
+
     def test_invalid_queries_and_prometheus_warnings(self):
         with self.assertRaises(ValueError):
             query_window(self.repo, {**self.query, "metric": "x} or up"})

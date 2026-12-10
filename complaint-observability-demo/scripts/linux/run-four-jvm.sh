@@ -19,6 +19,9 @@
 set -euo pipefail
 case_name=${1:-success}
 run_id=${2:-four-jvm-$(date +%s%3N)}
+scenario=${3:-complaint}
+[[ "$scenario" == complaint || "$scenario" == mobile-fault || "$scenario" == broadband-assurance || "$scenario" =~ ^ig[0-9]{4}[a-z]?$ ]] || { echo "unknown scenario: $scenario" >&2; exit 2; }
+[[ "$scenario" == complaint || "$case_name" == success ]] || { echo "new scenarios only support success" >&2; exit 2; }
 timeout_seconds=${TIMEOUT_SECONDS:-180}
 telemetry=${ENABLE_TELEMETRY:-false}
 otel_endpoint=${OTEL_ENDPOINT:-http://127.0.0.1:14317}
@@ -48,7 +51,7 @@ trap cleanup EXIT
 for entry in "${roles[@]}"; do
   IFS=: read -r role port service <<< "$entry"; url="http://127.0.0.1:$port"; log="$log_root/$run_id.$role.out.log"
   OTEL_EXPORTER_OTLP_PROTOCOL=grpc OTEL_EXPORTER_OTLP_ENDPOINT="$otel_endpoint" java -cp "$classpath" \
-    -Ddemo.role="$role" -Ddemo.case="$case_name" -Ddemo.run.id="$run_id" -Ddemo.port="$port" \
+    -Ddemo.role="$role" -Ddemo.case="$case_name" -Ddemo.scenario="$scenario" -Ddemo.run.id="$run_id" -Ddemo.port="$port" \
     -Ddemo.public.url="$url" -Ddemo.service.name="$service" -Ddemo.otel.enabled="$telemetry" \
     -Ddemo.west.url=http://127.0.0.1:9101 -Ddemo.east.url=http://127.0.0.1:9102 \
     -Ddemo.transport.url=http://127.0.0.1:9103 -Ddemo.waimo.url=http://127.0.0.1:9104 net.openan.demo.complaint.RoleMain >"$log" 2>&1 &
@@ -62,16 +65,20 @@ for _ in $(seq 1 $((timeout_seconds * 2))); do [[ -f "$artifact_root/$run_id.jso
 # all role processes before reading those reports so a completed workflow is
 # not reported as a false validation failure.
 cleanup
-python3 - "$artifact_root" "$case_name" "$run_id" <<'PY'
+python3 - "$artifact_root" "$case_name" "$run_id" "$scenario" <<'PY'
 import json, pathlib, sys
-root, case, run = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+root, case, run, scenario = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
 report = json.loads((root / f'{run}.json').read_text(encoding='utf-8'))
 failures = []
 roles = {}
 
 if report.get('transportMode') != 'multi-http':
     failures.append('expected multi-http')
-if report.get('workflowId') != '1d4c367d-9f0c-4400-85d2-caaf21ee37af-waimo':
+workflow_ids = {'complaint': '1d4c367d-9f0c-4400-85d2-caaf21ee37af-waimo', 'mobile-fault': '72315c94-a1f3-451b-9244-59fe761616cc', 'broadband-assurance': '437c6d55-6069-4b42-95d8-7d217c44612b'}
+if scenario.startswith('ig'):
+    definition = json.loads((root.parent / 'src/main/resources/scenario' / f'{scenario}.json').read_text(encoding='utf-8'))
+    workflow_ids[scenario] = definition['id']
+if report.get('workflowId') != workflow_ids[scenario]:
     failures.append('workflowId mismatch')
 
 for name in ('west', 'east', 'transport', 'waimo'):
@@ -91,6 +98,23 @@ east = roles.get('east', {}).get('agentRecords', [])
 waimo = roles.get('waimo', {}).get('agentRecords', [])
 history = report.get('history', [])
 steps = [item.get('step') for item in history]
+if scenario != 'complaint':
+    expected_tasks = sum(len(step.get('subtasks', [])) for step in definition['steps']) if scenario.startswith('ig') else 5
+    if not report.get('success') or len(steps) != expected_tasks:
+        failures.append('scenario did not complete five tasks')
+    if scenario.startswith('ig'):
+        for step in definition['steps']:
+            for task in step.get('subtasks', []):
+                if not any(item.get('agent') == task['agent'] and item.get('task') == task['description']
+                           and item.get('status') == 'success' for item in history):
+                    failures.append(f"missing completed task: {task['agent']} / {task['description']}")
+    if not scenario.startswith('ig') and sum(r.get('kind') == 'workflow-task' and r.get('status') == 'completed' for r in records) < 2:
+        failures.append('expected completed HTTP agent records')
+    print(json.dumps({'runId': run, 'scenario': scenario, 'success': bool(report.get('success')), 'historyCount': len(steps), 'roleCount': len(roles), 'recordCount': len(records), 'failureCount': len(failures)}, ensure_ascii=False))
+    if failures:
+        print('\n'.join(failures), file=sys.stderr)
+        sys.exit(1)
+    sys.exit(0)
 if len(transport) != 1 or transport[0].get('skill') != 'Information Negotiation' or transport[0].get('status') != 'completed':
     failures.append('Transport did not receive exactly one information negotiation request')
 

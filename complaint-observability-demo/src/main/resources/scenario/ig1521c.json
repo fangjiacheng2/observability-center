@@ -1,0 +1,106 @@
+{
+  "id": "bd713340-d316-4cdf-a4e8-a7d7cf8dbdb1",
+  "name": "IG1521C_AN_L4_Fixed_Access_Network_Planning_and_Design_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:53:49.106139",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "50c5b183-88c9-458d-b5a6-e91743b2888b",
+          "description": "接收规划意图请求，获取现有资源数据",
+          "agent": "Planning Agent",
+          "skill": "Resource Catalog Synchronization",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "c14dcb22-6686-4110-b460-69fd3e78f2b5",
+          "description": "将现场勘测结果返回并更新数字孪生",
+          "agent": "ServiceOperationAgent",
+          "skill": "Digital Twin Update Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "4c2ce8fc-a7ab-4782-8bca-c6758709974a",
+          "description": "根据勘测情况进行详细设计并调整设计数据",
+          "agent": "ServiceOperationAgent",
+          "skill": "Automated Network Design",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "31d4522b-13fd-4315-b592-76bfb92c9409",
+          "description": "进行项目验收，执行图像质量控制和3D文档记录",
+          "agent": "ServiceOperationAgent",
+          "skill": "Automated Acceptance",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "4f38f1f4-8c0b-4b85-8611-3bfbab372fa4",
+          "description": "自动将资源数据同步至资源库存管理系统",
+          "agent": "Inventory Synchronization",
+          "skill": "Resource Inventory Synchronization",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "30360807-55de-4a5b-ac97-f1540629af7a",
+  "user_intent": null,
+  "tags": []
+}

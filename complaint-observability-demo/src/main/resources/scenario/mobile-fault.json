@@ -1,0 +1,94 @@
+{
+  "id": "72315c94-a1f3-451b-9244-59fe761616cc",
+  "name": "IG1501A_AN_L4_Mobile_Network_Fault_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:52:30.719914",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "dc5b2ed6-075b-49a7-95c4-c808098b6354",
+          "description": "故障识别",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Interface",
+          "status": "pending"
+        },
+        {
+          "task_id": "6f1e5da7-15f4-4219-bda6-37b88b598a9c",
+          "description": "自动诊断",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "48a726d1-1490-4133-ac60-05c4da735aad",
+          "description": "上报处理结果或报告根因及现场处理建议",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "e030ba5c-d62f-463e-9b73-5cbdd5ef430c",
+          "description": "工单派发",
+          "agent": "ServiceOperationAgent",
+          "skill": "Intelligent Ticket Dispatching",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "6b92fa96-54dc-4aab-a402-2989404d6cb2",
+          "description": "FME通过Copilot查询网络状态并获取维修指导",
+          "agent": "FME Copilot",
+          "skill": "FME Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "75db0ade-ec9a-458d-bcdb-10ccf5cb0037",
+  "user_intent": null,
+  "tags": []
+}

@@ -21,6 +21,8 @@
 param(
     [ValidateSet('success', 'authorization-denied', 'diagnosis-failed')]
     [string]$Case = 'success',
+    [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a')]
+    [string]$Scenario = 'complaint',
     [string]$RunId = "four-jvm-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())",
     [switch]$EnableTelemetry,
     [string]$OtelEndpoint = 'http://127.0.0.1:14317',
@@ -35,12 +37,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if ($Scenario -ne 'complaint' -and $Case -ne 'success') { throw 'New scenarios only support the success case.' }
 $demoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $started = $false
 $reportPath = Join-Path $demoRoot "artifacts\$RunId.json"
 
 try {
-    & (Join-Path $PSScriptRoot 'start-four-jvm.ps1') -Case $Case -RunId $RunId -EnableTelemetry:$EnableTelemetry -OtelEndpoint $OtelEndpoint -WorkflowEngineVersion $WorkflowEngineVersion -ObservabilityVersion $ObservabilityVersion -ObservabilityIntegrationVersion $ObservabilityIntegrationVersion -WestPort $WestPort -EastPort $EastPort -TransportPort $TransportPort -WaimoPort $WaimoPort | Out-Host
+    & (Join-Path $PSScriptRoot 'start-four-jvm.ps1') -Case $Case -Scenario $Scenario -RunId $RunId -EnableTelemetry:$EnableTelemetry -OtelEndpoint $OtelEndpoint -WorkflowEngineVersion $WorkflowEngineVersion -ObservabilityVersion $ObservabilityVersion -ObservabilityIntegrationVersion $ObservabilityIntegrationVersion -WestPort $WestPort -EastPort $EastPort -TransportPort $TransportPort -WaimoPort $WaimoPort | Out-Host
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     $started = $true
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds($TimeoutSeconds)
@@ -59,5 +62,5 @@ finally {
     }
 }
 
-& (Join-Path $PSScriptRoot 'verify-multiprocess.ps1') -Case $Case -RunId $RunId
+& (Join-Path $PSScriptRoot 'verify-multiprocess.ps1') -Case $Case -Scenario $Scenario -RunId $RunId
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

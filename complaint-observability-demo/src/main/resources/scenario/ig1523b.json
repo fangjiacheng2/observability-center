@@ -1,0 +1,113 @@
+{
+  "id": "956fbac3-4bb7-4b47-baa5-cdbc35e2eaac",
+  "name": "IG1523B_AN_L4_Core_Network_Fault_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-19T20:07:48.223753",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "0ef508f1-4f33-4483-9b55-3bb656aff92b",
+          "description": "故障自动识别与智能诊断",
+          "agent": "Resource-Fault Agent",
+          "skill": "Fault Root Cause Diagnosis",
+          "status": "pending"
+        },
+        {
+          "task_id": "23846b12-450c-4f31-9cdf-173aa526ff07",
+          "description": "故障信息上报至故障管理中心",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Incident",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3a",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3a",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "069f6769-f6c1-427f-8475-3c129033d494",
+          "description": "自动报告带诊断结果的故障",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Incident",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4a",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4a",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "f9b79951-f3e5-4ba5-be9e-cc3ee124f0f1",
+          "description": "故障排查方案审查请求",
+          "agent": "ServiceOperationAgent",
+          "skill": "Fault Recovery Orchestration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5a",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5a",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "77014959-bb00-44dc-9106-2453985c7e78",
+          "description": "触发故障修复",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Rectification",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6a",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6a",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "c0bdbd88-7f3c-4619-9113-7728b2e7cab8",
+          "description": "自动修复指令验证",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Rectification",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "de412d88-c7ae-4f44-b26c-aaa48bf1e43e",
+  "user_intent": null,
+  "tags": []
+}

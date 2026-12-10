@@ -1,0 +1,144 @@
+{
+  "id": "728d4263-33e6-452c-b091-1cd697e17403",
+  "name": "IG1523D_AN_L4_Transport_Network_Fault_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T11:00:42.324135",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "action2",
+          "description": "实时监控网络性能指标和告警信息，采集数据，进行异常检测",
+          "agent": "Resource-Fault Agent",
+          "skill": "Trigger Fault Handling",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "action5",
+          "description": "基于采集的数据自动识别故障及潜在异常，诊断根因和位置，生成修复方案并自动执行验证",
+          "agent": "Resource-Fault Agent",
+          "skill": "Trigger Fault Handling",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "action3",
+          "description": "判断修复方案是否需要优化或故障是否持续，若是则指示Single-domain发起深入诊断并共享上下文信息",
+          "agent": "ServiceOperationAgent",
+          "skill": "Deep Diagnosis Trigger with Context Sharing",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "action4",
+          "description": "基于修复方案做出决策，选择最优故障修复方案，并指派修复任务",
+          "agent": "ServiceOperationAgent",
+          "skill": "Repair Solution Decision",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5b",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5b",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "action6",
+          "description": "通过工单系统派遣一线人员进行现场故障解决",
+          "agent": "ServiceOperationAgent",
+          "skill": "Task Dispatch and Coordination",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "action7",
+          "description": "协助现场技术人员核实异常并实施预定的修复措施，提供基于自然语言的修复指导",
+          "agent": "FME Copilot",
+          "skill": "Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step7",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step7",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "action1",
+          "description": "将异常详情上报监督，提交完成的异常解决案例进行归档",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-domain Fault Correlation and Ticket Closure",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "15f49cd9-c399-4147-80dd-3166599e9e1e",
+  "user_intent": null,
+  "tags": []
+}

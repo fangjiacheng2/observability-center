@@ -670,8 +670,10 @@ final class HttpMockAgentServer implements AutoCloseable {
             try {
                 try (var scope = net.openan.observability.a2a.ObservedRequestHandler.currentServerSpan() == null
                         ? TraceContextPropagation.extractToCurrent(headers, HEADER_GETTER) : null) {
-                    result = router.dispatchInbound(agentName, content,
-                            A2AObservationAttributes.inbound(agentName, agentVersion, message));
+                    String targetAgent = System.getProperty("demo.scenario", "complaint").startsWith("ig")
+                            ? String.valueOf(content.metadata().getOrDefault("demo.agent", agentName)) : agentName;
+                    result = router.dispatchInbound(targetAgent, content,
+                            A2AObservationAttributes.inbound(targetAgent, agentVersion, message));
                 }
             } catch (RuntimeException error) {
                 if (restoration) RestorationStreams.finish(runId, false);

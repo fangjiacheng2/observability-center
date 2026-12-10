@@ -1,251 +1,230 @@
-# 企业专线投诉处理可观测 Demo
+# 可观测性 Demo：生成多场景运行数据
 
-## 目标
+本 Demo 用 Java Workflow Engine 执行 PSOP，通过四个独立 JVM 和 A2A HTTP 调用模拟 Agent 协作，并可向 OTLP Collector 导出 Trace、Log 和 Metric。运行报告供 Observability Query Service 读取，Portal 再通过查询服务展示运行详情。
 
-用一次跨地市企业专线 SLA 劣化投诉，串起 **Java Workflow Engine 执行分层 PSOP、A2A-T 任务提示词生成/校验、MockAgent 处理、Observability Java SDK 产生三类信号**。WAIMO 加载 7 步顶层 PSOP；Transport 收到诊断任务后加载 12 步子 PSOP，并编排 West/East OMC。投诉、诊断、授权、抢通和 SLA 数据均使用固定测试数据。
+现有 20 个场景：企业专线投诉和 19 个 benchmark 场景。benchmark 场景各选取一条可结束的固定路径；业务任务、Agent、技能和工作流 ID 来自原 PSOP，处理结果和模型用量是模拟数据。超过四个业务角色时，部分角色共用进程，业务记录保留原角色名。它不操作真实网络，也不适合用来评估真实性能或模型费用。
 
-当前目录提供三种传输模式。默认 `memory` 模式用内存 client 快速离线回归；`http` 模式在同一 JVM 内启动四个带独立 AgentCard 的 HTTP MockAgent；`run-four-jvm.ps1` 通过同一套 classpath 启动 WAIMO、Transport、West、East 四个独立 JVM。HTTP 路径使用官方 A2A Java REST handler 和 Workflow Engine 的 `DefaultWorkflowEngineClient` 完成真实 HTTP 请求。所有模式都经过 Task-T client/server 校验和 Observability SDK 埋点；报告记录 transport、Agent URL、引擎历史和 Agent 处理记录。
-
-分层角色、指标基线和验收条件见 [`docs/LAYERED_PSOP_REFACTOR_PLAN.md`](docs/LAYERED_PSOP_REFACTOR_PLAN.md)。
-从 Agent 启动到 A2A-T 通信、执行引擎和 OTLP 上报的完整运行说明见
-[`docs/DEMO_RUNTIME_GUIDE.md`](docs/DEMO_RUNTIME_GUIDE.md)。
-本地 Prometheus、Thanos、Jaeger、OpenSearch 的 Web 入口和查询命令见
-[`docs/LOCAL_STORAGE_VIEWING.md`](docs/LOCAL_STORAGE_VIEWING.md)。
-
-## 当前实现状态
-
-| 能力 | 当前状态 | 证据 |
-| --- | --- | --- |
-| PR #39 分层 PSOP | 已实现 | 16 步方案包、WAIMO 7 步 PSOP、Transport 12 步 PSOP；`ScenarioDefinitionTest` 校验三份资源 |
-| Workflow Engine Java SDK | 已接入 | `ExecutePsop`、`ControlPoint`、`WorkflowEngineClient`、事件回调和 workflow observability |
-| A2A-T Java SDK | 已接入 | `TaskTCodec` 通过 client orchestrator 生成提示词，再由 server orchestrator 校验；静态 LLM 只提供确定性响应 |
-| MockAgent | 已实现（fixture + Python 互通探针） | `MockAgentRouter` 保证主流程确定性；`MockAgentInteropMain` / `run-mockagent-interop.ps1` 已对锁定的 Python MockAgent 完成 AgentCard、Task-T 和 A2A HTTP 回包验证 |
-| Observability Java SDK | 已接入 | Workflow、step、Task-T client/server span、log、metric；`flush` 状态写入报告 |
-| 运行证据 | 已实现 | `artifacts/<run_id>.json` 保存引擎历史、事件、Agent 记录和关联 ID |
-| Collector/Jaeger/OpenSearch/Prometheus | 已验证（WSL2 Docker） | `scripts/start.ps1` 复用 SDK 的 local-storage Compose；Windows 找不到 Docker CLI 时自动转到 WSL Ubuntu，使用 `run.ps1 -EnableTelemetry` 导出 |
-| HTTP A2A / 四角色 | 已实现（内嵌 HTTP） | `HttpMockAgentServer` 使用官方 A2A REST handler，`HttpDemoRuntime` 连接四个 AgentCard；`-Transport http` 可运行成功和拒绝路径 |
-| 四 JVM / 独立进程 | 已实现 | `RoleMain`、`LayeredTransportWorkflow`、`start-four-jvm.ps1`、`stop-four-jvm.ps1`、`verify-multiprocess.ps1`；WAIMO→Transport→OMC 的 success/authorization-denied 已完成端到端验收 |
-| 存储查询原始证据 | 已验证 | `verify-storage.ps1` 保存 `artifacts/<run_id>.storage.json`；WSL2 local-storage 已查到 Metric、Trace、Log |
-| 宿主 API | 已实现（单 JVM） | `HostMain` 提供 `POST /runs`、`GET /runs/{run_id}`、`GET /healthz` 和 `POST /admin/shutdown`；`run-host.ps1` 提供验收入口 |
-| Python MockAgent 互通 | 已实现探针 | `scripts/run-mockagent-interop.ps1` 在隔离 venv 中启动 `openan-demo/mockagent` gateway，并通过 Java A2A client 发送 Task-T |
-
-### 离线运行
-
-本开发版本新增了 Observability SDK 的两个可选采集模块，并使用 Workflow Engine 的自动化状态回调。`sdk-lock.json` 中现有的历史锁定提交还不包含这些改动；在相关改动合入并更新锁定提交之前，需要显式提供包含采集模块的 SDK 源码和包含自动化状态回调的 Workflow Engine 源码（目前对应 [引擎 PR #114](https://github.com/project-openan/workflow-engine-sdk-java/pull/114)）。
-
-PowerShell 可使用独立 Maven 版本安装依赖，避免覆盖已有的 snapshot：
-
-```powershell
-.\scripts\bootstrap.ps1 -ObservabilitySource '<observability-sdk-java checkout>' `
-  -WorkflowSource '<workflow-engine-sdk-java checkout with PR 114>' `
-  -ObservabilityVersion '0.1.0-collection-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-collection-SNAPSHOT' `
-  -WorkflowEngineVersion '0.1.0-collection-SNAPSHOT' -SkipAuxiliarySources
+```text
+运行脚本 → 4 个 Java Agent / Workflow Engine → OTLP Collector → Trace / Log / Metric 存储
+                   └→ artifacts/<run-id>.json → Query Service → Portal
 ```
 
-`-SkipAuxiliarySources` 只跳过额外的源码克隆，四进程 Demo 仍会从 Maven 依赖获取 A2A-T SDK；需要运行 Python MockAgent 互通探针时不要使用该选项。四进程启动时传入同样的版本：
+## 运行前准备
+
+以下命令均从本目录 `complaint-observability-demo` 执行。
+
+1. 安装 JDK 17、Maven、Git；Linux 脚本还需要 Bash、Python 3 和 curl。Windows 脚本使用 PowerShell 7。
+2. 准备已包含 `observability-sdk-a2a-java`、`observability-sdk-a2at-llm` 的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。当前 `sdk-lock.json` 中的历史锁定版本可能不满足上述条件，直接使用默认 `bootstrap.ps1` 可能失败；请显式指定可用源码或使用已安装的兼容 Maven 依赖。
+3. 要在 Portal 查看 Trace、Log、Metric，需要启动 Collector、存储和查询服务。只检查业务执行时可不启动存储，但不会向 Collector 导出数据。
+4. 四进程默认使用本机 `9101`–`9104` 端口，请确保端口空闲。每次使用新的 `RunId`：脚本根据报告文件是否存在判断运行完成，重复使用旧 ID 可能读到旧报告。
+
+### Windows：安装 SDK 依赖
+
+如果本机尚未安装兼容依赖，可指定源码目录，使用独立 Maven 版本，避免覆盖已有 snapshot：
 
 ```powershell
-.\scripts\run-four-jvm.ps1 -Case success -RunId collection-success `
-  -WorkflowEngineVersion '0.1.0-collection-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-collection-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-collection-SNAPSHOT'
+.\scripts\bootstrap.ps1 `
+  -ObservabilitySource 'C:\path\to\observability-sdk-java' `
+  -WorkflowSource 'C:\path\to\workflow-engine-sdk-java' `
+  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT' `
+  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
+  -SkipAuxiliarySources
 ```
 
-Linux 的 `scripts/linux/run-four-jvm.sh` 使用 `WORKFLOW_ENGINE_VERSION`、`OBSERVABILITY_VERSION` 和 `OBSERVABILITY_INTEGRATION_VERSION` 环境变量传递同样的 Maven 版本。启动脚本每次重新生成运行 classpath，避免沿用上一次构建的依赖。
+脚本会构建并安装指定的 SDK、两个采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。需要运行 Python MockAgent 互通探针时，不要跳过辅助源码。
 
-以下历史 `bootstrap.ps1` 默认锁定方式需要等待 SDK 采集模块和引擎回调合入、更新 `sdk-lock.json` 后才能使用：
+下方 Windows 示例假设以上版本已安装；如果使用其他版本，请替换三个版本参数。`bootstrap.ps1` 在不指定源码时会按 `sdk-lock.json` 克隆和检出依赖，还会对锁定的引擎应用本地补丁；现有 `.vendor` 仓库有未提交修改时会停止。
 
-```powershell
-Set-Location <observability-center-clone>\complaint-observability-demo
-.\scripts\bootstrap.ps1
-.\scripts\run.ps1 -Case success -RunId complaint-success-001
-.\scripts\verify.ps1 -Case success -RunId complaint-success-001
-.\scripts\run.ps1 -Case authorization-denied -RunId complaint-denied-001
-.\scripts\verify.ps1 -Case authorization-denied -RunId complaint-denied-001
+### Linux：安装 SDK 依赖
+
+Linux 运行脚本使用 Maven 本地仓库中已安装的依赖，不会执行 `bootstrap.ps1`。可在 SDK 和引擎源码目录分别执行以下命令，或使用环境中已安装的兼容版本：
+
+```bash
+# 在 observability-sdk-java 根目录执行
+mvn -B -ntp install -Drevision=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
+mvn -B -ntp -f observability-sdk-a2a-java/pom.xml install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.version=0.1.0-demo-SNAPSHOT -DskipTests
+mvn -B -ntp -f observability-sdk-a2at-llm/pom.xml install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.version=0.1.0-demo-SNAPSHOT -DskipTests
+
+# 在 workflow-engine-sdk-java 根目录执行
+mvn -B -ntp -pl workflow-engine -am install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.sdk.version=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
 ```
 
-验证 HTTP A2A 路径：
+运行 Demo 前回到 `complaint-observability-demo`，并指定安装时使用的版本：
 
-```powershell
-.\scripts\run.ps1 -Case success -RunId complaint-http-success-001 -Transport http
-.\scripts\verify.ps1 -Case success -RunId complaint-http-success-001 -Transport http
-.\scripts\run.ps1 -Case authorization-denied -RunId complaint-http-denied-001 -Transport http
-.\scripts\verify.ps1 -Case authorization-denied -RunId complaint-http-denied-001 -Transport http
+```bash
+export WORKFLOW_ENGINE_VERSION=0.1.0-demo-SNAPSHOT
+export OBSERVABILITY_VERSION=0.1.0-demo-SNAPSHOT
+export OBSERVABILITY_INTEGRATION_VERSION=0.1.0-demo-SNAPSHOT
 ```
 
-脚本默认关闭 OTLP 导出，便于没有 Collector 时验证业务链路；这不代表没有创建观测信号。启动本地存储后可以打开导出：
+### 启动本地存储（按需）
+
+已有可用的 Collector 和存储时可直接复用，不必再次启动。否则需要 Docker Compose 和 Observability SDK 的 `deploy/local-storage` 目录。
 
 ```powershell
-.\scripts\start.ps1
-.\scripts\run.ps1 -Case success -RunId complaint-storage-001 -Transport http -EnableTelemetry
-.\scripts\verify-storage.ps1 -Case success -RunId complaint-storage-001
-.\scripts\stop.ps1
-```
-
-`artifacts/complaint-storage-001.json` 中的 `otelFlush=true` 只说明 SDK 在截止时间内完成 flush；存储端是否收到数据需要按 local-storage README 的 Trace、Log、Metric 查询验证。
-
-在本机 Windows 环境中，`start.ps1` 会优先使用 Windows Docker CLI；检测不到时自动调用 WSL2 Ubuntu 内的 Docker Compose，并保持临时 WSL 会话，避免 WSL 空闲回收正在运行的容器。停止时使用同样的 `stop.ps1` 清理容器和会话。也可以显式指定发行版：
-
-```powershell
-.\scripts\start.ps1 -WslDistro Ubuntu
-.\scripts\stop.ps1 -WslDistro Ubuntu
-```
-
-如果本机有多个 SDK 工作目录，可以显式指定包含 `compose.yaml` 的存储配置目录；停止时使用相同路径。脚本会输出实际使用的 `LOCAL_STORAGE_ROOT`。
-
-```powershell
+# Windows；未指定时脚本会按相对路径查找 SDK 存储目录
 .\scripts\start.ps1 -StorageRoot 'C:\path\to\observability-sdk-java\deploy\local-storage'
+```
+
+```bash
+# Linux
+export OPENAN_STORAGE_ROOT=/path/to/observability-sdk-java/deploy/local-storage
+bash scripts/linux/start-storage.sh
+```
+
+Windows 脚本优先使用 Docker CLI，找不到时尝试 WSL 的 Ubuntu 发行版；可用 `-WslDistro` 指定其他发行版。默认 OTLP/gRPC 地址为 `http://127.0.0.1:14317`。存储入口与验证方法见 [本地存储查看指南](docs/LOCAL_STORAGE_VIEWING.md)。
+
+如果查询端使用 native histogram，需要 SDK 和 Prometheus 均支持指数直方图。运行前可设置以下变量；使用不支持该配置的 SDK 时，仅设置变量不能改变导出格式：
+
+```powershell
+$env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION = 'base2_exponential_bucket_histogram'
+```
+
+```bash
+export OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram
+```
+
+## 生成数据
+
+### 单次运行一个场景
+
+Windows 示例运行个人业务投诉场景 `ig1504a`，启用遥测并写入本地 Collector：
+
+```powershell
+.\scripts\run-four-jvm.ps1 -Scenario ig1504a -RunId 'demo-ig1504a-001' -EnableTelemetry `
+  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+```
+
+Linux 示例使用上面设置的版本变量。参数依次是业务分支、运行 ID、场景名：
+
+```bash
+ENABLE_TELEMETRY=true bash scripts/linux/run-four-jvm.sh success demo-ig1504a-001 ig1504a
+```
+
+脚本构建应用、启动四个进程、等待 AgentCard、运行工作流、关闭进程并验证报告。Windows 成功摘要中的 `success: true` 和 `failureCount: 0`、Linux 输出中的同名字段表示执行和脚本校验通过；存储是否收到信号还需查询验证。
+
+### 一次运行全部 20 个场景
+
+```powershell
+.\scripts\run-scenarios.ps1 -RunId 'demo-batch-001' -EnableTelemetry `
+  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+```
+
+```bash
+ENABLE_TELEMETRY=true bash scripts/linux/run-scenarios.sh demo-batch-001
+```
+
+批量脚本顺序运行，实际 ID 是 `<批次ID>-<场景名>`，例如 `demo-batch-001-ig1504a`；中途失败时停止。每个运行都会启动并关闭四个进程，本地存储保持运行。要生成更多批次，换一个批次 ID 再运行。
+
+不加 Windows 的 `-EnableTelemetry`，或不设置 Linux 的 `ENABLE_TELEMETRY=true`，可只运行和检查报告。要使用其他 Collector，Windows 传 `-OtelEndpoint 'http://host:4317'`，Linux 设置 `OTEL_ENDPOINT=http://host:4317`；地址应是 OTLP/gRPC 入口。
+
+### 构造失败记录
+
+原企业专线投诉场景支持三条预设结果；其他 benchmark 场景目前只支持 `success`。
+
+```powershell
+.\scripts\run-four-jvm.ps1 -Scenario complaint -Case authorization-denied -RunId 'demo-denied-001' -EnableTelemetry `
+  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+.\scripts\run-four-jvm.ps1 -Scenario complaint -Case diagnosis-failed -RunId 'demo-diagnosis-failed-001' -EnableTelemetry `
+  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+```
+
+```bash
+ENABLE_TELEMETRY=true bash scripts/linux/run-four-jvm.sh authorization-denied demo-denied-001 complaint
+ENABLE_TELEMETRY=true bash scripts/linux/run-four-jvm.sh diagnosis-failed demo-diagnosis-failed-001 complaint
+```
+
+`authorization-denied` 模拟授权拒绝，`diagnosis-failed` 模拟 West 诊断不可用；执行结果预期为业务失败，脚本会核对对应的失败路径。
+
+### 场景列表
+
+| 场景名 | 内容 | 场景名 | 内容 |
+| --- | --- | --- | --- |
+| `complaint` | 企业专线投诉处理 | `ig1501` | 故障管理 |
+| `mobile-fault` | IG1501A 移动网络故障 | `ig1501b` | 核心网故障 |
+| `ig1501c` | IP 网络故障 | `ig1502a` | 个人移动业务开通 |
+| `ig1503a` | 个人业务保障 | `broadband-assurance` | IG1503B 家庭宽带保障 |
+| `ig1503d` | 企业专线保障 | `ig1504a` | 个人业务投诉 |
+| `ig1504b` | 家庭宽带投诉 | `ig1505g` | 算网故障 |
+| `ig1521c` | 固网接入规划设计 | `ig1523a` | 无线网络故障 |
+| `ig1523b` | 核心网故障 | `ig1523d` | 传输网络故障 |
+| `ig1523e` | IP 网络故障 | `ig1524b` | 核心网变更 |
+| `ig1525e` | IP 网络质量优化 | `ig1526a` | 无线网络节能优化 |
+
+benchmark 的执行版定义位于 [`src/main/resources/scenario/`](src/main/resources/scenario/)。要定制工作流，可在理解引擎调度和 MockAgent 路由后修改对应 PSOP、任务和分支，并重新运行验证；修改 JSON 不会自动生成真实业务结果。企业专线投诉的模拟业务数据和分支由 Java 代码控制，详见 [运行机制](docs/DEMO_RUNTIME_GUIDE.md)。
+
+## 查看结果
+
+| 位置 | 内容 |
+| --- | --- |
+| `artifacts/<run-id>.json` | 运行结果、场景、工作流 ID、任务历史、事件及遥测 flush 状态 |
+| `artifacts/<run-id>.<role>.json` | `waimo`、`transport`、`west`、`east` 各进程的 Agent 记录 |
+| `artifacts/<run-id>.multiprocess.json` | Windows 四进程 PID、地址和日志路径 |
+| `target/four-jvm-logs/` | 四进程的启动、执行和错误日志 |
+
+在 Windows 快速检查报告：
+
+```powershell
+Get-Content .\artifacts\demo-ig1504a-001.json -Raw | ConvertFrom-Json |
+  Select-Object runId, scenario, workflowId, success, observabilityEnabled, otelFlush
+```
+
+`otelFlush=true` 说明 SDK 在截止时间内完成 flush，不能单独证明后端已保存数据。查询服务默认从本仓库的 `complaint-observability-demo/artifacts` 发现运行记录；如果运行和查询服务不在同一目录，需配置 `OBS_ARTIFACT_DIR` 指向报告目录，并确保查询服务可访问对应的存储。启动与接口见 [Query Service README](../observability-query-service/README.md)。
+
+生成数据后，在 Portal 刷新运行列表，以 `RunId` 查找；也可通过查询服务确认：
+
+```powershell
+# 默认 Query Service 地址；服务需单独启动
+Invoke-RestMethod 'http://127.0.0.1:8787/api/v1/observability/workflows/demo-ig1504a-001'
+Invoke-RestMethod 'http://127.0.0.1:8787/api/v1/observability/workflows/demo-ig1504a-001/trace' -Method Post -ContentType 'application/json' -Body '{}'
+```
+
+```bash
+curl -fsS http://127.0.0.1:8787/api/v1/observability/workflows/demo-ig1504a-001
+curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8787/api/v1/observability/workflows/demo-ig1504a-001/metrics
+```
+
+没有触发的行为不会产生对应指标，例如没有流式调用的场景可能没有流式指标；指标响应也可能标记 `partial`。如果列表没有记录，先检查报告目录；如果有记录但信号为空，检查是否启用遥测、Collector 地址、存储连通性和查询服务数据源配置。
+
+## 脚本速查
+
+| 脚本 | 用途 |
+| --- | --- |
+| `bootstrap.ps1` | Windows 克隆或使用指定源码，安装 SDK 和引擎依赖并运行单元测试。 |
+| `start.ps1` / `stop.ps1` | Windows 启动或停止本地 Docker Compose 存储；停止时使用与启动相同的 `-StorageRoot`。 |
+| `run-scenarios.ps1` | Windows 顺序运行全部 20 个四进程场景。 |
+| `run-four-jvm.ps1` | Windows 运行、停止并验证单个四进程场景；适合生成 Portal 数据。 |
+| `start-four-jvm.ps1` / `stop-four-jvm.ps1` | Windows 分步启动或关闭四个进程；调试时使用，停止时传相同的 `-RunId`。 |
+| `verify-multiprocess.ps1` | 验证已有四进程报告；需传与运行一致的 `-RunId`、`-Scenario`、`-Case`。 |
+| `run.ps1` | 在单 JVM 中运行原投诉场景，`-Transport memory` 或 `http`；适合快速排查。 |
+| `verify.ps1` | 验证单 JVM 原投诉报告；不传 `-RunId` 时会先执行一次。 |
+| `verify-storage.ps1` | 对已启用遥测的原投诉运行检查本地 Trace、Log、Metric，并保存 `.storage.json`；默认服务名用于单 JVM，可按实际服务名调整。 |
+| `run-host.ps1` | 启动并验证提供 `/runs` 的单 JVM Host API。 |
+| `run-mockagent-interop.ps1` | 验证 Java 与 Python MockAgent 的互通，需要辅助源码；首次可加 `-InstallDependencies`。 |
+| `verify_collector_a2a_trace.py` | 检查原投诉运行的 Collector detailed debug 日志中的 A2A/流式/Webhook 关联；参数为日志路径和 run ID。 |
+| `verify_stream_links.py` | 基于原投诉的 `.storage.json` 和本地 Jaeger 检查流式 Span；参数为 run ID。 |
+| `linux/run-scenarios.sh` | Linux 顺序运行全部 20 个四进程场景。 |
+| `linux/run-four-jvm.sh` | Linux 运行、停止并验证单个四进程场景。 |
+| `linux/start-storage.sh` / `linux/stop-storage.sh` | Linux 启动或停止本地 Docker Compose 存储。 |
+
+停止本 Demo 启动的本地存储时，使用启动时相同的存储目录：
+
+```powershell
 .\scripts\stop.ps1 -StorageRoot 'C:\path\to\observability-sdk-java\deploy\local-storage'
 ```
 
-也可以通过 `OPENAN_STORAGE_ROOT` 环境变量指定目录；Linux 的 `scripts/linux/start-storage.sh` 和 `stop-storage.sh` 使用同一个变量。未指定时按脚本列出的相对路径查找。
-
-当前已用 `wsl-storage-success-20261126` 和 `wsl-storage-denied-20261126` 完成两条路径的存储验收；两次均查到 Metric、Trace、Log，原始查询保存在对应的 `.storage.json` 文件中。
-
-四进程模式中，WAIMO 通过 `SendMessage` 下发诊断任务并接收任务已受理的响应；Transport 运行诊断阶段，使用预配置的 WAIMO webhook 推送模拟诊断结果。WAIMO 收到成功回调后使用 `SendStreamingMessage` 下发抢通任务，Transport 在实际 SSE 流中依次返回抢通方案和抢通结果。回调地址默认是 WAIMO 的 `demo.waimo.url` 加 `/callbacks/diagnosis`，可通过 Transport 进程的 `demo.diagnosis.webhook` 属性预配置；订阅过程不属于此 Demo 工作流。West 在诊断期间仍通过 `SendMessage` 与 Transport 协商缺失信息，授权请求通过 `SendMessage` 发往选定的 OMC。模拟 SLA 验证结果仍通过 Notification-T 消息上报。
-
-A2A 客户端由 `ObservedClientTransport` 采集；HTTP 服务端使用 `ObservedRequestHandler`，Router 复用适配器创建的 SERVER Span，避免重复创建。线程池传播当前上下文；流式事件和结束由服务端适配器在 SSE 响应中采集。Demo 仍提供实际已知的 A2A-T 业务属性和 SSE 客户端结束通知。`ObservedLlmClient` 从模型响应读取 Token 用量；Demo 的 `StaticLlmClient` 返回的是明确标记为模拟的估算值，不是实际计费用量。
-
-诊断 Webhook 按 run ID、流程任务 ID 关联等待任务，并核对已受理的 A2A 任务 ID 和上下文 ID；如果回调先到，先暂存到受理响应确认。正常情况下，接收日志 `demo.webhook.received` 使用发送方 `SendPushNotification` 的 Trace 上下文。Trace 头缺失或不匹配不会阻止已匹配任务的业务回调，日志回到已登记的任务上下文并标记原因，不使用不匹配的 Trace。Trace ID 和任务 ID 仅用于关联，不代替身份认证；该 Demo 的回调和任务等待仍保存在进程内。
-
-验证指定成功运行的 Collector detailed debug 输出（日志可能包含模拟请求/响应，请按环境要求管理）：
-
-```powershell
-$CollectorContainer = 'your-debug-collector'
-$RunId = 'your-run-id'
-wsl --exec docker logs $CollectorContainer 2>&1 | Set-Content -Encoding utf8 collector-debug.log
-python .\scripts\verify_collector_a2a_trace.py collector-debug.log $RunId
-```
-
-授权拒绝或诊断失败场景分别增加 `--case authorization-denied` 或 `--case diagnosis-failed`。脚本核验四个服务、CLIENT/SERVER 一对一、流式事件父子关系与两端任务/状态一致性，以及 Webhook 接收日志与发送 Span 的关联。该脚本验证 Collector 收到的信号，不验证后端存储。
-
-流式 `-event`、`-end` 信号作为对应客户端或服务端流调用 Span 的子节点。诊断和抢通的业务内容为模拟数据。接收 webhook 的地址只用于本地演示，跨环境使用需要配置实际可达的地址和认证。业务字段保留在普通业务日志，结构化 Span 和信号日志使用 SDK 支持的属性。
-
-四个独立 JVM 的演示入口：
-
-```powershell
-.\scripts\run-four-jvm.ps1 -Case success -RunId complaint-four-success-001
-.\scripts\run-four-jvm.ps1 -Case authorization-denied -RunId complaint-four-denied-001
-.\scripts\run-four-jvm.ps1 -Case diagnosis-failed -RunId complaint-four-diagnosis-failed-001
-```
-
-三个场景分别模拟处理成功、动网操作授权拒绝和 West 诊断不可用；它们是预设故事线，不能代表真实网络故障或真实授权结果。诊断失败会使执行引擎中止流程，不会继续授权或抢通，也不会伪造失败结果上报。为便于观察不同任务的耗时，本地子步骤和接收端任务使用根据 run ID、Agent 和 skill 计算的 10–50 ms 模拟处理延时；这些时间不是网络时延，也不能用于性能评估。同一 run ID 和任务的模拟延时可复现。任务开始和结果日志会注明模拟执行；需要采集信号时增加 `-EnableTelemetry`。
-
-Linux 使用原生 Bash 入口，不依赖 PowerShell 或 WSL。安装 JDK 17、Maven、Python 3、`curl` 和 Docker Compose 后，执行：
-
 ```bash
-chmod +x scripts/linux/*.sh
-scripts/linux/start-storage.sh
-ENABLE_TELEMETRY=true scripts/linux/run-four-jvm.sh success complaint-linux-four-001
-scripts/linux/stop-storage.sh
+# OPENAN_STORAGE_ROOT 保持为启动时的值
+bash scripts/linux/stop-storage.sh
 ```
 
-`run-four-jvm.sh` 会启动 West、East、Transport、WAIMO 四个 JVM，等待 AgentCard，运行并验收所选场景，再以 HTTP shutdown 停止角色进程。`start-storage.sh` 与 `stop-storage.sh` 直接调用 Linux Docker Compose。
-
-脚本会先构建运行时 classpath，按顺序等待四张 AgentCard 就绪，工作流结束后通过 `/admin/shutdown` 让各角色写出
-`artifacts/<run_id>.<role>.json`。`verify-multiprocess.ps1` 会检查七步/五步终态、跨 JVM 的诊断并发窗口、授权拒绝分支和各角色记录。
-
-宿主 API 入口：
-
-```powershell
-.\scripts\run-host.ps1 -Case success -RunId complaint-host-success-001 -Transport http
-```
-
-手工调用时先启动 `HostMain`，再向 `POST /runs` 发送
-`{"case":"success","runId":"host-001","transport":"http"}`，轮询
-`GET /runs/host-001` 直到返回业务报告，最后调用 `POST /admin/shutdown`。
-
-验证真实 Python MockAgent：
-
-```powershell
-.\scripts\run-mockagent-interop.ps1 -InstallDependencies -RunId complaint-mockagent-interop-001
-```
-
-首次运行会在 `target/mockagent-venv` 安装锁定 MockAgent 的依赖；之后可以省略
-`-InstallDependencies`。该探针验证真实 AgentCard、Task-T 提示词、A2A `message:send` 和数据集回包，
-主投诉工作流仍使用 Java fixture 以保持 success/authorization-denied 的可重复验收。
-
-## 源码基线
-
-| 来源 | 用法 |
-| --- | --- |
-| [PR #39 的分层 PSOP](https://github.com/project-openan/observability-sdk-java/pull/39) 和场景说明 | 业务基线。全链路方案包 16 步；WAIMO 视角 7 步；Transport 视角 12 步。 |
-| [PR #30 的 ConsumerComplaintHandling](https://github.com/project-openan/observability-sdk-java/blob/11326ed5532454312ee17ddbefaa6be121bcfe0b/consumer-smoke/src/main/java/net/openan/observability/consumer/ConsumerComplaintHandling.java) | 信号和展示参考。样例直接创建客户端与服务端 span，耗时使用常量。Demo 的信号从引擎回调和各进程的真实收发与处理产生。 |
-| [MockAgent](https://github.com/project-openan/openan-demo/tree/main/mockagent) | Python/FastAPI 实现。`run-mockagent-interop.ps1` 启动锁定版本的 gateway，Java 侧用 A2A client + Task-T 发送探针请求；主流程的确定性分支仍由 Java fixture 承担。 |
-| [Workflow Engine Java SDK](https://github.com/project-openan/workflow-engine-sdk-java) | `ExecutePsop`、`ControlPoint`、`WorkflowEngineClient` 和传输层。 |
-| [A2A-T Java SDK](https://github.com/project-openan/a2a-t-sdk-java/tree/main/a2a-t-sample) | 参考服务端、任务消息及 AgentCard 示例，首版使用 Task-T。 |
-| [Observability Java SDK](https://github.com/project-openan/observability-sdk-java) | Workflow、A2A/A2A-T 和 Agent 信号定义，统一 OTLP 导出。 |
-
-## 目标拓扑和当前拓扑
-
-目标阶段仍按四个角色拆分：
-
-```mermaid
-flowchart LR
-    CLI["PowerShell 演示脚本"] --> W["WAIMO<br/>外层 Java Workflow Engine"]
-    W -->|"Task-T"| T["Transport<br/>诊断与处置编排"]
-    T -->|"Task-T · A 端"| A["West-GD NETSpirit"]
-    T -->|"Task-T · Z 端"| Z["East-GD NETSpirit"]
-    W --> C["OTel Collector"]
-    T --> C
-    A --> C
-    Z --> C
-    C --> J["Jaeger"]
-    C --> L["Data Prepper / OpenSearch"]
-    C --> M["Prometheus / Thanos"]
-```
-
-`memory` 模式把四个角色压缩在一个 JVM：Workflow Engine 的外层任务由 `InMemoryWorkflowEngineClient` 接收，`MockAgentRouter` 在同一进程执行 Transport、West 和 East 的固定逻辑。`http` 模式仍由一次 `DemoMain` 启动，但会创建四个独立 TCP HTTP server、四张 AgentCard 和两个 A2A transport：Workflow Engine → WAIMO/Transport，Transport → West/East。每个 HTTP server 使用官方 `RestHandler`、任务存储和 AgentExecutor；Transport 的诊断子任务通过 `HttpWorkflowEngineClient` 实际发出 HTTP 请求。运行报告可看到四个 URL、`nested-task-http` 记录和两端重叠窗口。
-
-四 JVM 路径使用同一个 Maven 应用和同一套运行时依赖，通过角色参数启动四个进程。WAIMO 运行 PSOP，Transport、West、East 暴露 AgentCard 和 A2A 服务。Transport 作为子流程宿主，拥有两端诊断的真实出站调用。四个角色使用稳定的 `service.name`：`complaint-waimo`、`complaint-transport`、`complaint-west`、`complaint-east`。脚本把本机 AgentCard 地址注入调用方，随后从调用方进程验证可达性和任务终态。
-
-| 计划路径 | 内容 |
-| --- | --- |
-| `pom.xml`、`src/main/java/` | 应用入口、Workflow Engine 回调、MockAgent、A2A-T 编解码和观测接入。 |
-| `docs/IMPLEMENTATION_PLAN.md` | 详细实现方案、当前里程碑和 HTTP/多 JVM 后续拆分计划。 |
-| `src/main/resources/scenario/` | 来自 PR #29 的可执行 PSOP。 |
-| `src/main/resources/a2at/` | Task-T SDK 环境配置；演示使用静态 LLM，不访问外部模型。 |
-| `src/main/resources/mockagent/agent-mapping.json` | 将 PR #29 的 Agent/skill 名称映射到 openan-demo/mockagent 的 AgentCard；当前逻辑仍由 Java fixture 执行。 |
-| `sdk-lock.json`、`.vendor/` | SDK 来源和本地构建提交；`.vendor/` 默认忽略。 |
-| `scripts/` | bootstrap、启动存储、执行和验收脚本，使用 PowerShell 7。 |
-| `artifacts/<run_id>.json` | 本地运行报告，加入忽略规则。 |
-
-## 工作流实现
-
-原 PSOP 的同一步内可能同时列出规划、执行和汇总任务。保留原文件，并维护 Demo 执行版与上游 `step`、子任务 UUID 的映射。先用引擎直接解析原 PSOP，检查子任务调度、条件路由、Agent 解析与 `end` 终止行为。对存在先后依赖的子任务，在执行版显式拆分依赖；对同技能的诊断和抢通，使用结构化操作字段分派。对外结果按原七个阶段聚合，Trace 可以展示额外调度节点。
-
-| 阶段 | 实际执行和输出 |
-| --- | --- |
-| step1 投诉受理 | WAIMO 本地回调读取固定投诉工单，输出工单 ID、专线 ID 和 A/Z 端标识。 |
-| step2 投诉识别 | WAIMO 输出专线 SLA 劣化分类，带入投诉症状及 SLA 基线。 |
-| step3 定界定位 | WAIMO 合成业务状态、路由及告警数据，得出传输大网问题。按 Agent 与技能从本地卡片映射解析 Transport。路由读取结构化定界结果。 |
-| step4 根因定位 | WAIMO 调 Transport。Transport 根据两端标识选择 West 和 East，用 Java 引擎执行诊断子流程，让 A/Z 端远程任务并发，等待两端完成后再汇总。West 回主故障与建议，East 回排查结果；Transport 返回故障位置及处置建议。 |
-| step5 问题处置 | WAIMO 根据根因发起处置；Transport 请求 West 返回模拟授权，成功后再请求模拟抢通，最后回报结果。授权拒绝时记录失败并停止，执行回调与后续阶段均不得进入。 |
-| step6 修复验证 | Transport 读取固定 SLA 恢复序列，比较带宽、时延、丢包阈值，在限定次数内给出验证结果并回传 WAIMO。 |
-| step7 投诉报结 | WAIMO 在 SLA 校验成功后模拟客户确认并报结，输出工单终态。 |
-
- - WAIMO 用 `ExecutePsop` 启动，按 SDK 业务回调处理本地步骤、任务输入和路由，消费事件流并以引擎终态形成运行报告。`memory` 模式使用 `InMemoryWorkflowEngineClient`；`http` 模式使用 `HttpDemoRuntime` 装配 `DefaultWorkflowEngineClient` 和四张 AgentCard。两种模式的诊断 A/Z 分支都在独立 executor 中并发，汇总等待两端终态后生成。
- - `TaskTCodec` 负责提示词生成和校验。每个远程任务先由 A2A-T client 生成符合专线投诉模板的提示词，再由 server 侧校验；`StaticLlmClient` 根据 JSON schema 返回固定结果，因此没有外部模型依赖。HTTP 模式只替换 A2A 的 socket I/O，消息体和扩展 URI不变。
-- 请求业务数据包含 `run_id`、工单、上游步骤/子任务标识和操作输入，字段放在 SDK 支持的结构化内容中。每次运行保留独立关联 ID；区分 PSOP 定义 ID、引擎执行 ID、静态子任务 UUID、协议运行时 task/context ID 和 trace ID。
-- 局部依赖使用前一步实际输出构造。例如授权结果必需且绑定本次操作，根因汇总必需两端结果，报结必需 SLA 校验通过。固定回包按角色、技能和操作选择，意外输入返回明确错误。首版用本地卡片映射模拟注册中心，通过 Task-T 承载模拟授权和上报，后续可以独立接入 Authorization-T、Notification-T 或真实注册中心。
-
-## 信号和存储
-
-1. **引擎观测。** 复用引擎已有的 [WorkflowObservability](https://github.com/project-openan/workflow-engine-sdk-java/blob/main/workflow-engine/src/main/java/dev/openan/workflow/engine/observability/WorkflowObservability.java)。给引擎提供宿主进程的 `Observability` 实例。当前报告已验证外层 workflow、七个 step、任务状态和失败路由事件；同一事件由引擎统一生成。
-2. **A2A-T 与 A2A。** 两种模式都通过 A2A-T client/server facade 完成提示词生成、槽位提取和语义校验；MockAgentRouter 为每次任务创建 Task-T client/server span、log 和 metric。`http` 模式额外通过官方 A2A Java `RestTransport`、`RestHandler`、AgentCard 和 Task 状态完成真实 HTTP 交互；传输层使用受限 Windows 主机可运行的 `HttpURLConnection` 实现，业务协议仍由 SDK 解析和生成。
-3. **跨线程和跨进程上下文。** `DemoMain`/WAIMO 入口先创建一个 `workflow` parent span，再启动 `ExecutePsop`。Workflow Engine 的异步 dispatch 线程拿不到 Java 当前上下文时，内存 client 和 `SocketA2AJavaClientRuntime` 使用这个 parent；嵌套任务则按 `task_id` 保存调用方 span，在 SDK worker 线程中恢复。若线程上已有有效 span，则继续使用当前 span。HTTP 出站 `HttpURLConnection` 注入 W3C `traceparent`，服务端 AgentExecutor 入口用 Observability SDK 提取，所以 engine workflow/step 与 A2A client/server/nested span 会处于同一条 trace。角色报告分别保存业务记录，根报告保存四张 AgentCard URL。`verify-storage.ps1` 还会读取 Jaeger 完整 trace，检查 span 的 `parentSpanId` 都能在同一 trace 中找到，并确认 root workflow 到 A2A client 的连接。 [Java 传播示例](https://github.com/project-openan/observability-sdk-java/blob/main/examples/src/main/java/net/openan/observability/example/TaskTHttpExample.java)
-4. **Agent 观测。** 在业务处理入口测耗时，终态按实际返回记录成功或异常。对照锁定版本的 `workflow.yaml`、`a2at.yaml`、`agent.yaml` 确认信号名、字段与单位，记录源码名到存储查询名的映射。Trace 和 Log 关联 `run_id` 或 `trace_id`；Metric 用稳定的服务、场景、步骤和状态维度，通过执行前后的增量验收。信号只带场景字段、状态和关联标识。
-5. **导出和查询。** 每 JVM 一个 SDK 实例，统一 OTLP/gRPC；用 [SDK 本地存储栈](https://github.com/project-openan/observability-sdk-java/tree/main/deploy/local-storage) 的路由作为基线。Jaeger 查 Trace，Data Prepper → OpenSearch 查 Log，Prometheus/Thanos 查 Metric。启动先等依赖就绪，运行后按 deadline 轮询存储，结束时限时 flush/close 且保留错误。存储使用 Compose 数据卷，验收时保留查询原始 JSON。
-
-## 开发顺序与验收
-
-| 顺序 | 实现任务 | 通过条件 |
-| --- | --- | --- |
-| 1. 依赖和互通探针 | 检查 Workflow Engine POM；本次读取到 `a2a.t.sdk.version=1.1.1`、A2A Java SDK `1.2.0.Final`、Observability `0.1.0-SNAPSHOT`。固定提交记录在 `sdk-lock.json`，用 `bootstrap.ps1` 安装 Workflow Engine snapshot。 | 本地构建通过；Task-T client/server 校验通过；运行报告保留 workflow、task、context 和错误关联字段。 |
-| 2. 运行七个阶段 | 接入 PR #29 PSOP、MockAgent fixture、并发诊断、授权分支与运行报告。 | 成功报告七个阶段完成，A/Z 记录窗口重叠，汇总在两端终态之后；拒绝授权在 step5 结束。 |
-| 3. 对齐观测 | 使用现有 SDK 生命周期埋点，接入本地 Collector/存储作为可选环境。 | 离线、内嵌 HTTP、四 JVM 模式确认 `otelFlush`；WSL2 local-storage 中，`verify-storage.ps1` 已用 success/authorization-denied 两条路径确认 Trace、Log、Metric，并保存原始 JSON。 |
-| 4. 自动化演示 | 提供 `start.ps1`、`run.ps1`、`run-four-jvm.ps1`、`verify.ps1`、`verify-multiprocess.ps1` 和 `stop.ps1`。 | 两种 case 在 memory/http/四 JVM 路径返回零；报告文件和每角色报告可复查。 |
-
-HTTP 运行入口由 `HostMain` 提供；四 JVM 脚本仍适合检查独立进程。单次演示按顺序执行，查询 Metric 时先取基线，以免把之前的运行计入本次验收。每次运行保存业务响应、引擎事件摘要、任务关联和验收结果。业务终态和存储验收结果分别记录，便于区分执行失败和信号缺失。
-
+更多细节：[Demo 运行机制](docs/DEMO_RUNTIME_GUIDE.md)、[分层 PSOP 说明](docs/LAYERED_PSOP_REFACTOR_PLAN.md)、[本地存储查看指南](docs/LOCAL_STORAGE_VIEWING.md) 和 [Query Service](../observability-query-service/README.md)。

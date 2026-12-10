@@ -1,0 +1,158 @@
+{
+  "id": "e17c0155-5ea6-43d7-b33b-a147fe67a3d1",
+  "name": "IG1504A_AN_L4_Individual_Service_Complaint_Handling_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:52:00.278288",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "b76a67c7-3f59-41f9-8e74-27a9e186948a",
+          "description": "Ticket mgmt system triggers complaint handling process",
+          "agent": "TicketSystem",
+          "skill": "Ticket Management",
+          "status": "pending"
+        },
+        {
+          "task_id": "4f8da91b-2f57-4f3c-8aa7-59244c2f7840",
+          "description": "Call center triggers handling content analysis",
+          "agent": "Connect Call Center",
+          "skill": "Call Center Integration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "68c288ee-3b58-40cc-accc-dfbbe51e4dad",
+          "description": "Perform ticket analysis for semantic understanding and classification",
+          "agent": "Complaint handling Agent",
+          "skill": "Complaint Handling",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "f6dca031-3c51-4a8e-8e5f-ab1119942828",
+          "description": "Cross-domain analysis to demarcate the fault domain",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-domain Demarcation and Dispatching",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "726d341b-8790-4810-ba59-7526161ded97",
+          "description": "Check existing network faults based on demarcation result",
+          "agent": "Wireless Fault Agent",
+          "skill": "Fault Root Cause Diagnosis",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "20739c8b-15a4-4622-982d-5ba571019afe",
+          "description": "Trigger single-domain location and decide on remote fix or onsite task creation",
+          "agent": "ServiceOperationAgent",
+          "skill": "Solution Decision and Onsite Task Creation",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "01652983-39ae-4b3c-965f-6019957e1022",
+          "description": "FME queries status of cells and base stations via FME Copilot",
+          "agent": "FME Copilot",
+          "skill": "FME Copilot Interaction",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step7",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step7",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "861e403f-fdb9-4449-9c4a-ae68394b947b",
+          "description": "Service layer FME Copilot coordinates resource layer FME Copilot",
+          "agent": "FME Copilot",
+          "skill": "FME Copilot Interaction",
+          "status": "pending"
+        },
+        {
+          "task_id": "31793345-8c54-40b1-9040-01f8b641ec53",
+          "description": "FME Copilot provides natural language-based operation guidance",
+          "agent": "FME Copilot",
+          "skill": "FME Copilot Interaction",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "b4fd4fd2-1069-4067-b056-22b0d2da7531",
+  "user_intent": null,
+  "tags": []
+}

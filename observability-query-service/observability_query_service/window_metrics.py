@@ -264,7 +264,7 @@ def _histograms(rows, start, end, require_metadata=False):
         for component in ("count", "sum"):
             index = 0 if component == "count" else 1
             component_row = {"metric": labels, "values": [[timestamp, sample[index]] for timestamp, *sample in samples]}
-            value, reasons, _ = _delta(component_row, start, end, monotonic=True,
+            value, reasons, _ = _delta(component_row, start, end, monotonic=component == "count",
                                        expected_kind="histogram", require_metadata=require_metadata)
             group["reasons"].update(reasons)
             values[component] = value

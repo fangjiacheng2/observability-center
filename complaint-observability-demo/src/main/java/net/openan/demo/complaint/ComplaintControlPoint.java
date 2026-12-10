@@ -51,12 +51,14 @@ final class ComplaintControlPoint implements ControlPoint {
 
     @Override
     public java.util.Optional<Boolean> workflowAutomated(boolean success) {
-        return success ? java.util.Optional.of(true) : java.util.Optional.empty();
+        if (System.getProperty("demo.scenario", "complaint").startsWith("ig")) return java.util.Optional.empty();
+        return success ? java.util.Optional.of(!System.getProperty("demo.scenario", "complaint").equals("mobile-fault")) : java.util.Optional.empty();
     }
 
     @Override
     public java.util.Optional<Boolean> stepAutomated(String stepName, boolean success) {
-        return success ? java.util.Optional.of(true) : java.util.Optional.empty();
+        if (System.getProperty("demo.scenario", "complaint").startsWith("ig")) return java.util.Optional.empty();
+        return success ? java.util.Optional.of(!(System.getProperty("demo.scenario", "complaint").equals("mobile-fault") && stepName.equals("step4"))) : java.util.Optional.empty();
     }
 
     @Override
@@ -80,15 +82,17 @@ final class ComplaintControlPoint implements ControlPoint {
             metadata.put("demo.skill", request.getSkill());
             metadata.put("demo.agent", request.getAgentName());
             metadata.put("demo.extension.name", extensionName(request.getSkill()));
-            metadata.put("demo.work_order_id", Case2BusinessScenario.WORK_ORDER_ID);
-            metadata.put("demo.circuit_id", Case2BusinessScenario.CIRCUIT_ID);
-            metadata.put("demo.product_id", Case2BusinessScenario.PRODUCT_ID);
-            metadata.put("demo.complaint_type", Case2BusinessScenario.COMPLAINT_TYPE);
-            metadata.put("demo.failure_time", Case2BusinessScenario.FAILURE_TIME);
-            Case2BusinessScenario.businessAttributes(
-                            request.getAgentName(), request.getStepName(), request.getSkill())
-                    .forEach((key, value) -> metadata.put("demo." + key, value));
-            ComplaintTaskSemantics.apply(metadata, request.getAgentName(), request.getSkill());
+            if (System.getProperty("demo.scenario", "complaint").equals("complaint")) {
+                metadata.put("demo.work_order_id", Case2BusinessScenario.WORK_ORDER_ID);
+                metadata.put("demo.circuit_id", Case2BusinessScenario.CIRCUIT_ID);
+                metadata.put("demo.product_id", Case2BusinessScenario.PRODUCT_ID);
+                metadata.put("demo.complaint_type", Case2BusinessScenario.COMPLAINT_TYPE);
+                metadata.put("demo.failure_time", Case2BusinessScenario.FAILURE_TIME);
+                Case2BusinessScenario.businessAttributes(
+                                request.getAgentName(), request.getStepName(), request.getSkill())
+                        .forEach((key, value) -> metadata.put("demo." + key, value));
+                ComplaintTaskSemantics.apply(metadata, request.getAgentName(), request.getSkill());
+            }
             return new MessageContent(
                     List.of(new TextPart(encoded.promptText())),
                     metadata,

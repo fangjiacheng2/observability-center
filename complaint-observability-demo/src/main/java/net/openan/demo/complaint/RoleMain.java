@@ -56,7 +56,14 @@ public final class RoleMain {
 
     public static void main(String[] args) throws Exception {
         RoleSpec spec = RoleSpec.from(System.getProperty("demo.role", args.length == 0 ? "west" : args[0]));
+        String scenario = property("demo.scenario", "complaint");
+        if (!scenario.equals("complaint") && RoleMain.class.getResource("/scenario/" + scenario + ".json") == null) {
+            throw new IllegalArgumentException("Unknown scenario: " + scenario);
+        }
         String caseName = property("demo.case", "success");
+        if (!scenario.equals("complaint") && !caseName.equals("success")) {
+            throw new IllegalArgumentException("New scenarios only support the success case");
+        }
         validateCase(caseName);
         String runId = property("demo.run.id", "multiprocess-" + System.currentTimeMillis());
         String bindHost = property("demo.bind.host", "127.0.0.1");
@@ -141,11 +148,20 @@ public final class RoleMain {
                 try {
                     WorkflowEngineClientConfig config = clientConfig();
                     AgentCard transport = card(RoleSpec.TRANSPORT, "demo.transport.url");
-                    List<AgentCard> cards = List.of(
+                    List<AgentCard> cards = new ArrayList<>(List.of(
                             HttpMockAgentServer.agentCard(spec.agentName(), server.url()),
                             transport,
                             card(RoleSpec.WEST, "demo.west.url"),
-                            card(RoleSpec.EAST, "demo.east.url"));
+                            card(RoleSpec.EAST, "demo.east.url")));
+                    if (scenario.startsWith("ig")) {
+                        List<String> agents = scenarioAgents();
+                        RoleSpec[] remoteRoles = {RoleSpec.TRANSPORT, RoleSpec.WEST, RoleSpec.EAST};
+                        for (int i = 4; i < agents.size(); i++) {
+                            RoleSpec role = remoteRoles[(i - 1) % remoteRoles.length];
+                            cards.add(HttpMockAgentServer.agentCard(agents.get(i),
+                                    property("demo." + role.roleName() + ".url", "http://127.0.0.1:" + role.defaultPort())));
+                        }
+                    }
                     ownedClient = DefaultWorkflowEngineClient.owning(
                             new A2ATransport(
                                     cards,
@@ -223,7 +239,8 @@ public final class RoleMain {
                 .psop(workflow)
                 .engineClient(client)
                 .controlPoint(new ComplaintControlPoint(taskT, runId, caseName))
-                .runtimeIntent("跨地市企业专线SLA劣化投诉处理")
+                .runtimeIntent(property("demo.scenario", "complaint").equals("complaint")
+                        ? "跨地市企业专线SLA劣化投诉处理" : workflow.getName())
                 .lang("zh")
                 .eventCallback(callback)
                 .observability(observe)
@@ -239,6 +256,7 @@ public final class RoleMain {
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("runId", runId);
         report.put("case", caseName);
+        report.put("scenario", property("demo.scenario", "complaint"));
         report.put("transportMode", "multi-http");
         report.put("serviceName", serviceName);
         report.put("workflowId", workflow.getId());
@@ -278,6 +296,25 @@ public final class RoleMain {
         writeReport(Path.of("artifacts").resolve(runId + "." + spec.roleName() + ".json"), report);
     }
 
+    @SuppressWarnings("unchecked")
+    private static List<String> scenarioAgents() {
+        String scenario = property("demo.scenario", "complaint");
+        try (InputStream input = RoleMain.class.getResourceAsStream("/scenario/" + scenario + ".json")) {
+            Map<String, Object> data = JSON.readValue(input, new TypeReference<>() {});
+            List<String> agents = new ArrayList<>();
+            for (Map<?, ?> step : (List<Map<?, ?>>) data.get("steps")) {
+                for (Map<?, ?> task : (List<Map<?, ?>>) step.get("subtasks")) {
+                    String name = String.valueOf(task.get("agent"));
+                    if (!name.isBlank() && !agents.contains(name)) agents.add(name);
+                }
+            }
+            if (agents.remove("ServiceOperationAgent")) agents.add(0, "ServiceOperationAgent");
+            return agents;
+        } catch (IOException error) {
+            throw new IllegalStateException("Cannot load scenario " + scenario, error);
+        }
+    }
+
     private static AgentCard card(RoleSpec role, String propertyName) {
         String url = property(propertyName, "http://127.0.0.1:" + role.defaultPort());
         return HttpMockAgentServer.agentCard(role.agentName(), url);
@@ -293,9 +330,11 @@ public final class RoleMain {
     }
 
     private static Workflow loadWorkflow() throws IOException {
-        try (InputStream input = RoleMain.class.getResourceAsStream(PSOP_RESOURCE)) {
+        String scenario = property("demo.scenario", "complaint");
+        String resource = scenario.equals("complaint") ? PSOP_RESOURCE : "/scenario/" + scenario + ".json";
+        try (InputStream input = RoleMain.class.getResourceAsStream(resource)) {
             if (input == null) {
-                throw new IOException("Missing PSOP resource " + PSOP_RESOURCE);
+                throw new IOException("Missing PSOP resource " + resource);
             }
             Map<String, Object> data = JSON.readValue(input, new TypeReference<>() {
             });
@@ -329,7 +368,7 @@ public final class RoleMain {
         Map<String, Object> attributes = new LinkedHashMap<>();
         attributes.put("gen_ai.agent.name", spec.agentName());
         attributes.put("agent.role", spec.roleName());
-        attributes.put("agent.skills", switch (spec) {
+        attributes.put("agent.skills", !property("demo.scenario", "complaint").equals("complaint") ? List.of("Simulated Agent Task") : switch (spec) {
             case WAIMO -> List.of("Complaint Intake and Classification", "Complaint Root Cause Analysis",
                     "Complaint Resolution and Closure");
             case TRANSPORT -> List.of("Transport Network Fault Identification", "Transport Network Fault Diagnosis",
@@ -379,6 +418,28 @@ public final class RoleMain {
         }
 
         String agentName() {
+            String scenario = property("demo.scenario", "complaint");
+            if (scenario.startsWith("ig")) {
+                List<String> agents = scenarioAgents();
+                int index = switch (this) { case WAIMO -> 0; case TRANSPORT -> 1; case WEST -> 2; case EAST -> 3; };
+                return index < agents.size() ? agents.get(index) : "Demo Support " + roleName;
+            }
+            if (scenario.equals("mobile-fault")) {
+                return switch (this) {
+                    case WEST -> "FME Copilot";
+                    case TRANSPORT -> "Resource-Fault Agent";
+                    case WAIMO -> "ServiceOperationAgent";
+                    case EAST -> "Mobile Fault Support Agent";
+                };
+            }
+            if (scenario.equals("broadband-assurance")) {
+                return switch (this) {
+                    case TRANSPORT -> "HBB Assurance Agent";
+                    case WAIMO -> "ServiceOperationAgent";
+                    case WEST -> "Broadband West Support Agent";
+                    case EAST -> "Broadband East Support Agent";
+                };
+            }
             return agentName;
         }
 

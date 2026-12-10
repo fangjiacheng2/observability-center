@@ -38,6 +38,7 @@ final class Case2BusinessScenario {
     }
 
     static String enrichInstruction(String agentName, String step, String skill, String instruction) {
+        if (!System.getProperty("demo.scenario", "complaint").equals("complaint")) return instruction;
         step = step == null ? "" : step;
         skill = skill == null ? "" : skill;
         StringBuilder text = new StringBuilder(instruction == null ? "" : instruction.strip());
@@ -82,6 +83,7 @@ final class Case2BusinessScenario {
     }
 
     static Map<String, Object> businessAttributes(String agentName, String step, String skill) {
+        if (!System.getProperty("demo.scenario", "complaint").equals("complaint")) return Map.of();
         step = step == null ? "" : step;
         skill = skill == null ? "" : skill;
         Map<String, Object> attributes = new LinkedHashMap<>();

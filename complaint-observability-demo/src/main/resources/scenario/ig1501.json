@@ -1,0 +1,144 @@
+{
+  "id": "f49f0270-de1c-43f0-8c3a-4d14282d940e",
+  "name": "IG1501_AN_L4_Fault_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:50:44.214485",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "fe5eaf03-933c-47a3-a4f3-1832bb687c75",
+          "description": "单域故障产生与上报",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Incident",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "554d4190-5557-44f0-84b5-057b0e70ec79",
+          "description": "单域故障自动处理与上报",
+          "agent": "Resource-Fault Agent",
+          "skill": "Fault Root Cause Diagnosis",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "86f07ae2-58c5-4523-b341-86e1ae47755e",
+          "description": "多源故障信息汇聚",
+          "agent": "ServiceOperationAgent",
+          "skill": "All-Domain Fault Lifecycle Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "e7ad403f-7c2e-4ee2-a5ee-dd02e6eaa583",
+          "description": "跨域关联分析",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-Domain Fault Correlation Analysis",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "5caf6b62-460a-43bf-a97e-3b4f5090e5da",
+          "description": "故障定界与诊断指令下发",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-Domain Collaborative Diagnosis",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "1ad88d3c-17ce-43ca-89b9-00e6bcc1ad14",
+          "description": "工单派发",
+          "agent": "ServiceOperationAgent",
+          "skill": "Manual Fault Ticket Dispatch",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step7",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step7",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "68f42021-5ad9-494c-b73e-a3c8731b3463",
+          "description": "Copilot辅助修复（现场人员操作）",
+          "agent": "FME Copilot",
+          "skill": "FME Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "35d98b82-5a53-4093-b848-9a60ad4a79aa",
+  "user_intent": null,
+  "tags": []
+}

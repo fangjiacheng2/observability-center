@@ -1,0 +1,125 @@
+{
+  "id": "ef78b60f-4760-4dc1-8914-aaabdbea0d57",
+  "name": "IG1503D_AN_L4_Enterprise_Private_Line_Service_Assurance_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:52:26.565478",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "59a044ee-2e1f-46d4-aba1-cd165fb2fb53",
+          "description": "执行自动化检测和诊断，进行风险分析，确定故障根因及影响范围",
+          "agent": "Enterprise PL Assurance Agent",
+          "skill": "Service Quality Issue Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "a32bcb45-ae97-49af-830b-77846ddc55b9",
+          "description": "执行本地路由切换等自愈操作，故障/风险自动解决",
+          "agent": "Enterprise PL Assurance Agent",
+          "skill": "Service Quality Issue Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "e9acb884-3dbf-47fa-9f46-5e31443dc005",
+          "description": "向Quality Assurance Center上报问题描述、诊断结果及修复建议",
+          "agent": "Enterprise PL Assurance Agent",
+          "skill": "Service Quality Issue Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "97e06a24-a981-47d4-b176-1e378b52e440",
+          "description": "调用网络规划系统创建扩容计划，并向FME分配工单",
+          "agent": "ServiceOperationAgent",
+          "skill": "Work Order Dispatch and Tracking",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step7",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step7",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "a888117f-0294-4c0b-ad39-d186ec405365",
+          "description": "接收现场操作的引导指令，按照指引完成现场维修",
+          "agent": "FME Copilot",
+          "skill": "Intelligent Q&A and Diagnostics",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step8",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step8",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "ff98579f-d47f-49b6-b5a6-8b240efed6ea",
+          "description": "通过自然语言界面查询实时状态或确认操作，完成现场操作确认",
+          "agent": "FME Copilot",
+          "skill": "Intelligent Q&A and Diagnostics",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "3902c530-9be4-453c-9953-649f935e14c1",
+  "user_intent": null,
+  "tags": []
+}

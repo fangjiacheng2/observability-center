@@ -63,6 +63,50 @@ class ScenarioDefinitionTest {
                 .allMatch(task -> task.getAgent().contains("NETSpirit")));
     }
 
+    @Test
+    void benchmarkScenariosKeepTheirOwnContextAndAutomation() throws Exception {
+        assertEquals(4, load("/scenario/mobile-fault.json").getSteps().size());
+        assertEquals(3, load("/scenario/broadband-assurance.json").getSteps().size());
+        String previous = System.getProperty("demo.scenario");
+        try {
+            System.setProperty("demo.scenario", "mobile-fault");
+            assertEquals("diagnose", Case2BusinessScenario.enrichInstruction("agent", "step1", "skill", "diagnose"));
+            assertTrue(Case2BusinessScenario.businessAttributes("agent", "step1", "skill").isEmpty());
+            ComplaintControlPoint control = new ComplaintControlPoint(null, "run");
+            assertEquals(false, control.workflowAutomated(true).orElseThrow());
+            assertEquals(false, control.stepAutomated("step4", true).orElseThrow());
+            assertEquals(true, control.stepAutomated("step1", true).orElseThrow());
+            System.setProperty("demo.scenario", "broadband-assurance");
+            assertEquals(true, control.workflowAutomated(true).orElseThrow());
+        } finally {
+            if (previous == null) System.clearProperty("demo.scenario");
+            else System.setProperty("demo.scenario", previous);
+        }
+    }
+
+    @Test
+    void allRemainingBenchmarkDefinitionsLoad() throws Exception {
+        List<String> scenarios = List.of("ig1501", "ig1501b", "ig1501c", "ig1502a", "ig1503a", "ig1503d",
+                "ig1504a", "ig1504b", "ig1505g", "ig1521c", "ig1523a", "ig1523b", "ig1523d",
+                "ig1523e", "ig1524b", "ig1525e", "ig1526a");
+        var ids = new java.util.HashSet<String>();
+        for (String scenario : scenarios) {
+            Workflow workflow = load("/scenario/" + scenario + ".json");
+            assertTrue(ids.add(workflow.getId()), scenario + " has a duplicate workflow ID");
+            assertTrue(!workflow.getSteps().isEmpty(), scenario + " has no steps");
+        }
+        String previous = System.getProperty("demo.scenario");
+        try {
+            System.setProperty("demo.scenario", "ig1501");
+            ComplaintControlPoint control = new ComplaintControlPoint(null, "run");
+            assertTrue(control.workflowAutomated(true).isEmpty());
+            assertTrue(control.stepAutomated("step1", true).isEmpty());
+        } finally {
+            if (previous == null) System.clearProperty("demo.scenario");
+            else System.setProperty("demo.scenario", previous);
+        }
+    }
+
     private Workflow load(String resource) throws Exception {
         try (InputStream input = getClass().getResourceAsStream(resource)) {
             Map<String, Object> raw = JSON.readValue(input, new TypeReference<>() {
