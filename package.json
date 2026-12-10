@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite --host",
     "build:plugin": "vite build --config vite.bundle.config.js && node scripts/gen-mock-tasks.mjs",
-    "gen:catalog": "node scripts/gen-catalog.mjs"
+    "gen:catalog": "node scripts/gen-catalog.mjs",
+    "test": "node --test tests/"
   },
   "dependencies": {
     "react": "^18.3.1",

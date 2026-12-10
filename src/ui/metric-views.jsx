@@ -5,12 +5,16 @@ import {
     METRIC_RETENTION_MS,
     fetchMetricHistograms,
     fetchMetricSeries,
-    bucketGridCells,
     gridLower,
     MISSING,
     dimValue,
     cascadePool,
     countGrid,
+    attrWhitelist,
+    dimTabLabel,
+    bucketHeader,
+    displayGrid,
+    groupByDim,
 } from '../services/prom-query';
 import { rootWorkflowSpans } from '../lib/span';
 import { niceMax, unitLabel } from '../lib/format';
@@ -19,14 +23,19 @@ import { metricDesc, t } from '../i18n';
 /**
  * 三分类指标视图（docs/指标展示设计.md §4，metric-catalog 的 views spec 驱动）：
  *   workflow  → trace 判根 + 本体筛根 series → 单值 + 维度列表
- *   histogram → 三 tab：热力图（min-scale 网格聚合）/ 状态直方图（无状态缺省）/ 维度筛选
- *   count     → 维度角色分配器（行 / 列 / 筛选），格值 = counter 本体值
+ *   histogram → 每维度一个 tab（该维度做分组轴，其余聚合掉；直方图，桶列多时横向滚动）
+ *               + 末位「维度筛选」tab（级联下钻，≥2 维才有）
+ *   count     → 每维度一个 tab（直方图，x = 维度取值）+ 末位「维度筛选」tab（≥2 维才有：
+ *               行选择 + 其余维度级联值指定 + 钉死切片的直方图）
  * 数据源：run 快照（prom-query loadRunSnapshot，run 窗口直读，12-08 起 native 单序列）。
  */
 
 const STATUS_BLUE = '#2563eb';
 const STATUS_RED = '#dc2626';
 const STATUS_AMBER = '#d97706';
+
+/** 非状态维度的直方图系列色板（固定序，按维度取值排序依次取色）。 */
+const SERIES_PALETTE = ['#2563eb', '#7c3aed', '#0891b2', '#059669', '#d97706', '#dc2626', '#db2777', '#65a30d', '#475569', '#9333ea'];
 
 /** 维度取值（label 缺失 → MISSING，展示为「（无值）」占位，设计 §7）。 */
 const displayValue = (v) => (v === MISSING ? t('rs.mv.noValue') : v);
@@ -36,31 +45,6 @@ const truncLabel = (s) => {
     const v = String(s ?? '');
     return v.length <= 9 ? v : `${v.slice(0, 2)}…${v.slice(-6)}`;
 };
-
-/** 桶列头：下边界显示层取整（数据不动，设计 §4.2）。 */
-function bucketHeader(lower) {
-    const num = lower >= 10000 ? `${Math.round(lower / 1000)}k` : lower >= 100 ? Math.round(lower) : Math.round(lower * 10) / 10;
-    return `≥${num}`;
-}
-
-/**
- * 显示网格：bucketGridCells（min-scale 归并）之上按列数上限逐级粗化。
- * 粗化 = 格宽 ×2（native 网格族降一档，2^(k/32) 与 2^(k/16) 边界嵌套），
- * 归并即相邻格计数相加——无损、确定性、跨 run 稳定（上限固定 MAX_COLS）。
- */
-const MAX_COLS = 10;
-
-function displayGrid(bucketsList) {
-    let { width, cells } = bucketGridCells(bucketsList);
-    if (width > 0) {
-        let guard = 0;
-        while (cells.size > MAX_COLS && width < 8 && guard++ < 8) {
-            width *= 2;
-            cells = bucketGridCells(bucketsList, width).cells;
-        }
-    }
-    return { width, cells };
-}
 
 /** 语义色：failedValues 命中 → 红；枚举已知（或无枚举）→ 蓝；枚举外未知值 → 琥珀。 */
 function statusColor(value, metric, statusLabel) {
@@ -118,7 +102,7 @@ function TabBar({ tabs, active, onChange }) {
     return (
         <div className="obs-mv-tabs" role="tablist">
             {tabs.map((tb) => (
-                <button key={tb.key} type="button" role="tab" aria-selected={active === tb.key}
+                <button key={tb.key} type="button" role="tab" aria-selected={active === tb.key} title={tb.label}
                     className={`obs-mv-tab${active === tb.key ? ' obs-mv-tab-on' : ''}`}
                     onClick={() => onChange(tb.key)}>{tb.label}</button>
             ))}
@@ -127,7 +111,7 @@ function TabBar({ tabs, active, onChange }) {
 }
 
 /**
- * 级联下拉（Tab3 / count 筛选角色共用）：按 dims 顺序取值域，前面选择过滤后面选项，
+ * 级联下拉（histogram 筛选 tab / count 角色分配 tab 共用）：按 dims 顺序取值域，前面选择过滤后面选项，
  * 默认取联动后第一个值（避免维度相关时空切片，设计 §4.2）。
  * 纯逻辑在 prom-query 的 cascadePool（供单测锚定）；dims 只传筛选维度。
  */
@@ -143,6 +127,9 @@ const PLOT_H = 60;
 
 /** 柱高（px）：按 scaleMax 比例映射到绘图区（与网格线同一标度），0 值 2px 占位。 */
 const barHeight = (c, scaleMax) => (c > 0 ? Math.max(2, Math.round((c / scaleMax) * (PLOT_H - 2))) : 2);
+
+/** 直方图横向滚动区里每列的最小宽度（px）：bar 12px + 组间距 + 11px 标签的呼吸位。 */
+const BAR_COL_MIN = 36;
 
 /** 水平网格线 + 刻度：0 / 半档 / 满档，线高按 scaleMax 比例（主题无关半透明），yUnit 为顶部轴单位。
  *  半档不取整（标度 5 时显示 2.5），三条线间距均匀、位置与标签自洽。 */
@@ -160,15 +147,19 @@ function GridLines({ scaleMax, yUnit }) {
     );
 }
 
-/** 分组柱图（直方图 Tab2 / Tab3、count 柱状形态共用）。
+/** 分组柱图（直方图（维度 tab / 筛选 tab）、count 柱状形态共用）。
  *  columns: [{ id, label, labelTitle?, title? }]，series: [{ key, color, cells: Map<id, value> }]，
  *  列的标签 / tooltip 由调用方生成（直方图传桶下界，count 传类目）；
- *  yUnit 顶部 y 轴单位，xUnit 尾部 x 轴单位 chip；series key 为空串时不进 tooltip。 */
+ *  yUnit 顶部 y 轴单位，xUnit 尾部 x 轴单位 chip；series key 为空串时不进 tooltip。
+ *  绘图区最小宽度按「列数 × 单列最小宽」计，单列宽随系列数放大（每系列 12px 柱 + 1px 间距）：
+ *  列是 min-width:0 的 flex 项，宽度算少了列会被压到比柱组窄，柱子越列溢出、相邻桶重叠。 */
 function GroupedBars({ columns, series, yUnit, xUnit }) {
     const maxCount = Math.max(1, ...series.flatMap((s) => columns.map((c) => s.cells.get(c.id) || 0)));
     const scaleMax = niceMax(maxCount);
+    const colW = Math.max(BAR_COL_MIN, series.length * 13 + 4);
+    const minW = 28 + columns.length * colW + Math.max(0, columns.length - 1) * 10 + 34;
     return (
-        <div className="obs-mv-chart">
+        <div className="obs-mv-chart" style={{ minWidth: `${minW}px` }}>
             <GridLines scaleMax={scaleMax} yUnit={yUnit} />
             <div className="obs-mv-bars">
                 {columns.map((col) => {
@@ -181,7 +172,7 @@ function GroupedBars({ columns, series, yUnit, xUnit }) {
                                     return (
                                         <div key={s.key} className="obs-mv-barwrap">
                                             {c > 0 && <span className="obs-mv-bar-num">{Math.round(c)}</span>}
-                                            <div className="obs-mv-bar" style={{ height: `${barHeight(c, scaleMax)}px`, background: s.color, opacity: c ? 1 : 0.15 }} />
+                                            <div className="obs-mv-bar" style={{ height: `${barHeight(c, scaleMax)}px`, background: s.color, opacity: c ? 1 : 0.45 }} />
                                         </div>
                                     );
                                 })}
@@ -210,27 +201,21 @@ function Legend({ items }) {
     );
 }
 
-/* ---------------- 第二类：histogram 三 tab ---------------- */
+/* ---------------- 第二类：histogram 维度 tab（直方图） ---------------- */
 
 function HistogramViewsCard({ metric, task }) {
-    const views = metric.views;
     const state = useRunMetric(task, (client, runId) => fetchMetricHistograms(client, runId, metric));
-    const hasStatus = !!views.status;
-    const [tab, setTab] = useState('heat');
-    const tabs = [
-        { key: 'heat', label: t('rs.mv.tabHeat') },
-        ...(hasStatus ? [{ key: 'status', label: t('rs.mv.tabStatus') }] : []),
-        { key: 'filter', label: t('rs.mv.tabFilter') },
-    ];
+    const dimTabs = useMemo(() => metric.views.dropdowns.map((label) => ({ key: label, label: dimTabLabel(metric, label) })), [metric]);
+    const hasFilter = metric.views.dropdowns.length >= 2;
+    const tabs = [...dimTabs, ...(hasFilter ? [{ key: 'filter', label: t('rs.mv.tabFilter') }] : [])];
+    const [tab, setTab] = useState(dimTabs[0]?.key);
     return (
         <CardShell metric={metric} state={state}>
             {(rows) => (
                 <>
-                    <div className="obs-mv-note">{t('rs.mv.gridNote')}</div>
                     <TabBar tabs={tabs} active={tab} onChange={setTab} />
                     <div className="obs-mv-tabbody">
-                        {tab === 'heat' && <HeatTab rows={rows} metric={metric} />}
-                        {tab === 'status' && <StatusTab rows={rows} metric={metric} />}
+                        {dimTabs.map((dt) => tab === dt.key && <DimTab key={dt.key} rows={rows} metric={metric} dim={dt.key} />)}
                         {tab === 'filter' && <FilterTab rows={rows} metric={metric} />}
                     </div>
                 </>
@@ -239,78 +224,22 @@ function HistogramViewsCard({ metric, task }) {
     );
 }
 
-/** Tab1 热力图：行 = 第一个非状态维度，列 = 时间桶（显示网格，列数上限粗化），格 = 计数。 */
-function HeatTab({ rows, metric }) {
+/** 维度 tab：该维度做分组轴、其余维度聚合掉；直方图（x = duration 桶，系列 = 维度取值）。
+ *  状态维度 tab 系列沿用语义色（statusColor），非状态维度用 SERIES_PALETTE；
+ *  桶列/系列多时绘图区最小宽度放大（GroupedBars 内部计算），外层横向滚动，柱不压扁也不越列。 */
+function DimTab({ rows, metric, dim }) {
     const { width, cells } = useMemo(() => displayGrid(rows.map((r) => r.buckets)), [rows]);
     const colIdxs = useMemo(() => [...cells.keys()].sort((a, b) => a - b), [cells]);
-    const groups = useMemo(() => {
-        const g = new Map();
-        for (const r of rows) {
-            const key = dimValue(r.m, metric.views.row);
-            const cell = g.get(key) || { count: 0, cells: new Map() };
-            cell.count += r.count;
-            for (const b of r.buckets) {
-                const idx = Math.floor(Math.log2(b.lower) / (width || 1));
-                cell.cells.set(idx, (cell.cells.get(idx) || 0) + b.count);
-            }
-            g.set(key, cell);
-        }
-        return g;
-    }, [rows, width]);
-    const maxCell = Math.max(1, ...[...groups.values()].flatMap((c) => [...c.cells.values()]));
-    if (!colIdxs.length) return <div className="obs-sig-none">{t('rs.mv.noBuckets')}</div>;
-    return (
-        <div className="obs-mv-panel">
-            <table className="obs-mv-table">
-                    <thead>
-                        <tr>
-                            <th className="obs-mv-rowhead">{t('rs.mv.rowHead')}{unitLabel(metric.unit, t)}</th>
-                            {colIdxs.map((i) => <th key={i}>{bucketHeader(gridLower(i, width))}</th>)}
-                            <th>{t('rs.mv.total')}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {[...groups.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([key, cell]) => (
-                            <tr key={key}>
-                                <td className="obs-mv-rowhead" title={displayValue(key)}>{truncLabel(displayValue(key))}</td>
-                                {colIdxs.map((i) => {
-                                    const c = cell.cells.get(i) || 0;
-                                    const alpha = c ? 0.12 + 0.6 * (c / maxCell) : 0;
-                                    return (
-                                        <td key={i} className="obs-mv-cell" title={`${displayValue(key)} · ${bucketHeader(gridLower(i, width))} · ${c}`}
-                                            style={{ background: c ? `rgba(37, 99, 235, ${alpha})` : undefined }}>
-                                            {c || <span className="obs-mv-zero">—</span>}
-                                        </td>
-                                    );
-                                })}
-                                <td className="obs-mv-cell">{cell.count}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-        </div>
-    );
-}
-
-/** Tab2 状态直方图：柱系列 = 状态取值（语义色），其余维度 sum 掉。 */
-function StatusTab({ rows, metric }) {
-    const { width, cells } = useMemo(() => displayGrid(rows.map((r) => r.buckets)), [rows]);
-    const colIdxs = [...cells.keys()].sort((a, b) => a - b);
-    const statusLabel = metric.views.status;
-    const series = useMemo(() => {
-        const g = new Map();
-        for (const r of rows) {
-            const key = dimValue(r.m, statusLabel);
-            const s = g.get(key) || { key, cells: new Map() };
-            for (const b of r.buckets) {
-                const idx = Math.floor(Math.log2(b.lower) / (width || 1));
-                s.cells.set(idx, (s.cells.get(idx) || 0) + b.count);
-            }
-            g.set(key, s);
-        }
-        return [...g.values()].sort((a, b) => (a.key < b.key ? -1 : 1))
-            .map((s) => ({ ...s, color: statusColor(s.key, metric, statusLabel) }));
-    }, [rows, width]);
+    const groups = useMemo(() => groupByDim(rows, dim, width), [rows, dim, width]);
+    const keys = useMemo(() => [...groups.keys()].sort((a, b) => (a < b ? -1 : 1)), [groups]);
+    // 维度定义了但本 run 全部序列都缺该标签（全 MISSING）→ 不画图：柱状分布会伪装成"叫『无值』的实体的真实分布"。
+    if (keys.length && keys.every((k) => k === MISSING)) return <div className="obs-sig-none">{t('rs.mv.noDimValues')}</div>;
+    const isStatus = metric.views.status === dim;
+    const series = keys.map((k, i) => ({
+        key: k,
+        color: isStatus ? statusColor(k, metric, dim) : SERIES_PALETTE[i % SERIES_PALETTE.length],
+        cells: groups.get(k),
+    }));
     if (!colIdxs.length) return <div className="obs-sig-none">{t('rs.mv.noBuckets')}</div>;
     const columns = colIdxs.map((idx) => {
         const label = bucketHeader(gridLower(idx, width));
@@ -318,13 +247,15 @@ function StatusTab({ rows, metric }) {
     });
     return (
         <div className="obs-mv-panel">
-            <GroupedBars columns={columns} series={series} yUnit={t('rs.mv.yUnit')} xUnit={unitLabel(metric.unit, t)} />
             <Legend items={series.map((s) => ({ key: s.key, color: s.color }))} />
+            <div className="obs-mv-bars-scroll">
+                <GroupedBars columns={columns} series={series} yUnit={t('rs.mv.yUnit')} xUnit={unitLabel(metric.unit, t)} />
+            </div>
         </div>
     );
 }
 
-/** Tab3 维度筛选：全维度级联下拉 + 筛后切片分组柱（不聚合，下钻）。 */
+/** 维度筛选 tab：全维度级联下拉 + 筛后切片分组柱（不聚合，下钻）。 */
 function FilterTab({ rows, metric }) {
     const { selects, set, filtered } = useCascade(rows, metric.views.dropdowns);
     const statusLabel = metric.views.status;
@@ -353,7 +284,7 @@ function FilterTab({ rows, metric }) {
             <div className="obs-mv-filters">
                 {selects.map((s) => (
                     <label key={s.label} className="obs-mv-filter">
-                        <span className="obs-mv-filter-label" title={s.label}>{truncLabel(s.label)}</span>
+                        <span className="obs-mv-filter-label" title={s.label}>{dimTabLabel(metric, s.label)}</span>
                         <select value={s.value} onChange={(e) => set(s.label, e.target.value)}>
                             {s.values.map((v) => <option key={v} value={v}>{displayValue(v)}</option>)}
                         </select>
@@ -361,115 +292,53 @@ function FilterTab({ rows, metric }) {
                 ))}
             </div>
             {colIdxs.length ? (
-                <>
+                <div className="obs-mv-bars-scroll">
                     <GroupedBars columns={columns} series={series} yUnit={t('rs.mv.yUnit')} xUnit={unitLabel(metric.unit, t)} />
-                    <Legend items={series.map((s) => ({ key: s.key, color: s.color }))} />
-                </>
+                </div>
             ) : <div className="obs-sig-none">{t('rs.mv.emptySlice')}</div>}
         </div>
     );
 }
 
-/* ---------------- 第三类：count 角色分配 ---------------- */
+/* ---------------- 第三类：count 维度 tab + 维度筛选（行选择 + 值指定） ---------------- */
 
-const ROLE_LABELS = { row: 'rs.mv.roleRow', col: 'rs.mv.roleCol', filter: 'rs.mv.roleFilter' };
-
-function defaultRoles(metric) {
-    const roles = {};
-    for (const l of metric.views.dropdowns) roles[l] = 'filter';
-    const row = metric.views.row || metric.views.status; // 无非状态维度（negotiation.count）→ 状态当行，柱状图
-    if (row) roles[row] = 'row';
-    const col = metric.views.row ? metric.views.status : null;
-    if (col) roles[col] = 'col';
-    return roles;
+/** 筛选 tab 的默认行维度：目录规则（views.row，无非状态维度时取第一个维度）。 */
+function defaultRow(metric) {
+    return metric.views.row || metric.views.dropdowns[0] || null;
 }
 
-/** 维度角色分配器：行 / 列 / 筛选（用户自由换，设计 §4.3）。 */
+/** 维度 tab：每维度一页（直方图，x = 维度取值，其余聚合掉）+ 末位「维度筛选」tab（≥2 维才有）：
+ *  行选择器（规则默认 + 人工可换）+ 其余维度级联值指定 + 钉死切片的直方图。 */
 function CountViewsCard({ metric, task }) {
-    const views = metric.views;
     const state = useRunMetric(task, (client, runId) => fetchMetricSeries(client, runId, metric));
-    const [roles, setRoles] = useState(() => defaultRoles(metric));
-    const setRole = (label, role) => setRoles((prev) => {
-        const next = { ...prev };
-        if (role !== 'filter') {
-            for (const [l, r] of Object.entries(next)) if (r === role && l !== label) next[l] = 'filter';
-        }
-        next[label] = role;
-        return next;
-    });
-    const rowLabel = Object.keys(roles).find((l) => roles[l] === 'row') || null;
-    const colLabel = Object.keys(roles).find((l) => roles[l] === 'col') || null;
-    const filterLabels = Object.keys(roles).filter((l) => roles[l] === 'filter');
+    const dimTabs = useMemo(() => metric.views.dropdowns.map((label) => ({ key: label, label: dimTabLabel(metric, label) })), [metric]);
+    const hasFilter = metric.views.dropdowns.length >= 2;
+    const tabs = [...dimTabs, ...(hasFilter ? [{ key: 'filter', label: t('rs.mv.tabFilter') }] : [])];
+    const [tab, setTab] = useState(dimTabs[0]?.key);
     return (
         <CardShell metric={metric} state={state}>
             {(rows) => (
-                <CountBody
-                    rows={rows} metric={metric} rowLabel={rowLabel} colLabel={colLabel}
-                    filterLabels={filterLabels} roles={roles} setRole={setRole}
-                />
+                <>
+                    <TabBar tabs={tabs} active={tab} onChange={setTab} />
+                    <div className="obs-mv-tabbody">
+                        {dimTabs.map((dt) => tab === dt.key && <CountDimTab key={dt.key} rows={rows} metric={metric} dim={dt.key} />)}
+                        {tab === 'filter' && <CountFilterTab rows={rows} metric={metric} />}
+                    </div>
+                </>
             )}
         </CardShell>
     );
 }
 
-function CountBody({ rows, metric, rowLabel, colLabel, filterLabels, roles, setRole }) {
-    // 级联只收敛筛选维度——行/列维度取值域完整保留（热力图/柱状形态切换的前提，设计 §4.3）
-    const { selects, set, filtered } = useCascade(rows, filterLabels);
-    // 有效切片：筛选角色收敛后，按行 / 列聚合本体值
-    const { rowKeys, colKeys, cellMap, rowTotals } = useMemo(() => countGrid(filtered, rowLabel, colLabel), [filtered, rowLabel, colLabel]);
-    const maxCell = Math.max(1, ...[...cellMap.values()]);
+/** count 维度 tab：只画直方图（x = 该维度取值，y = 计数），单系列；数据 = countGrid 的 rowTotals。
+ *  取值多时横向滚动（每列最小宽度，柱不压扁）。 */
+function CountDimTab({ rows, metric, dim }) {
+    const { rowKeys, rowTotals } = useMemo(() => countGrid(rows, dim, null), [rows, dim]);
+    // 维度定义了但本 run 全部序列都缺该标签（全 MISSING）→ 空态，不画单柱"（无值）"。
+    if (rowKeys.length && rowKeys.every((k) => k === MISSING)) return <div className="obs-sig-none">{t('rs.mv.noDimValues')}</div>;
     return (
         <div className="obs-mv-panel">
-            <div className="obs-mv-note">{t('rs.mv.countNote')}</div>
-            <div className="obs-mv-filters">
-                {Object.entries(roles).map(([label, role]) => (
-                    <label key={label} className="obs-mv-filter">
-                        <span className="obs-mv-filter-label" title={label}>{truncLabel(label)}</span>
-                        <select value={role} onChange={(e) => setRole(label, e.target.value)}>
-                            {Object.keys(ROLE_LABELS).map((r) => (
-                                <option key={r} value={r}>{t(ROLE_LABELS[r])}</option>
-                            ))}
-                        </select>
-                    </label>
-                ))}
-                {selects.map((s) => (
-                    <label key={s.label} className="obs-mv-filter">
-                        <span className="obs-mv-filter-label" title={s.label}>{truncLabel(s.label)}=</span>
-                        <select value={s.value} onChange={(e) => set(s.label, e.target.value)}>
-                            {s.values.map((v) => <option key={v} value={v}>{displayValue(v)}</option>)}
-                        </select>
-                    </label>
-                ))}
-            </div>
-            {colKeys.length > 1 ? (
-                <table className="obs-mv-table">
-                    <thead>
-                        <tr>
-                            <th className="obs-mv-rowhead">{rowLabel ? truncLabel(rowLabel) : ''}</th>
-                            {colKeys.map((c) => <th key={c} title={displayValue(c)}>{truncLabel(displayValue(c))}</th>)}
-                            <th>{t('rs.mv.total')}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {rowKeys.map((rk) => (
-                            <tr key={rk}>
-                                <td className="obs-mv-rowhead" title={displayValue(rk)}>{truncLabel(displayValue(rk))}</td>
-                                {colKeys.map((ck) => {
-                                    const v = cellMap.get(`${rk}|${ck}`) || 0;
-                                    const alpha = v ? 0.12 + 0.6 * (v / maxCell) : 0;
-                                    return (
-                                        <td key={ck} className="obs-mv-cell" title={`${displayValue(rk)} · ${displayValue(ck)} · ${v}`}
-                                            style={{ background: v ? `rgba(37, 99, 235, ${alpha})` : undefined }}>
-                                            {v ? Math.round(v) : <span className="obs-mv-zero">—</span>}
-                                        </td>
-                                    );
-                                })}
-                                <td className="obs-mv-cell">{Math.round(rowTotals.get(rk) || 0)}</td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </table>
-            ) : (
+            <div className="obs-mv-bars-scroll">
                 <GroupedBars
                     columns={rowKeys.map((rk) => ({
                         id: rk,
@@ -480,7 +349,51 @@ function CountBody({ rows, metric, rowLabel, colLabel, filterLabels, roles, setR
                     series={[{ key: '', color: STATUS_BLUE, cells: rowTotals }]}
                     yUnit={unitLabel(metric.unit, t) || t('rs.mv.yUnit')}
                 />
-            )}
+            </div>
+        </div>
+    );
+}
+
+/** count 筛选 tab：行选择器（x 轴维度，规则默认 + 人工可换）+ 其余维度级联值指定 +
+ *  直方图（x = 行维度取值，柱值 = 钉死切片的本体值求和，countGrid 的 rowTotals）。 */
+function CountFilterTab({ rows, metric }) {
+    const dims = metric.views.dropdowns;
+    const [rowDim, setRowDim] = useState(() => defaultRow(metric));
+    const filterDims = useMemo(() => dims.filter((l) => l !== rowDim), [dims, rowDim]);
+    const { selects, set, filtered } = useCascade(rows, filterDims);
+    const { rowKeys, rowTotals } = useMemo(() => countGrid(filtered, rowDim, null), [filtered, rowDim]);
+    // 类目维度本 run 全缺标签 → 空态（同维度 tab 口径）。
+    if (rowKeys.length && rowKeys.every((k) => k === MISSING)) return <div className="obs-sig-none">{t('rs.mv.noDimValues')}</div>;
+    return (
+        <div className="obs-mv-panel">
+            <div className="obs-mv-catsel">
+                <span className="obs-mv-catsel-label">{t('rs.mv.categoryDim')}</span>
+                <select value={rowDim} onChange={(e) => setRowDim(e.target.value)}>
+                    {dims.map((l) => <option key={l} value={l}>{dimTabLabel(metric, l)}</option>)}
+                </select>
+            </div>
+            <div className="obs-mv-filters">
+                {selects.map((s) => (
+                    <label key={s.label} className="obs-mv-filter">
+                        <span className="obs-mv-filter-label" title={s.label}>{dimTabLabel(metric, s.label)}=</span>
+                        <select value={s.value} onChange={(e) => set(s.label, e.target.value)}>
+                            {s.values.map((v) => <option key={v} value={v}>{displayValue(v)}</option>)}
+                        </select>
+                    </label>
+                ))}
+            </div>
+            <div className="obs-mv-bars-scroll">
+                <GroupedBars
+                    columns={rowKeys.map((rk) => ({
+                        id: rk,
+                        label: truncLabel(displayValue(rk)),
+                        labelTitle: displayValue(rk),
+                        title: `${displayValue(rk)} · ${rowTotals.get(rk) || 0}`,
+                    }))}
+                    series={[{ key: '', color: STATUS_BLUE, cells: rowTotals }]}
+                    yUnit={unitLabel(metric.unit, t) || t('rs.mv.yUnit')}
+                />
+            </div>
         </div>
     );
 }
@@ -510,6 +423,9 @@ function WorkflowBody({ rows, metric, spans }) {
     const roots = rootWorkflowSpans(spans);
     const isDuration = metric.type === 'histogram';
     if (!roots.length) return <div className="obs-sig-none">{t('rs.mv.noRoot')}</div>;
+    // 维度白名单：只展示 catalog 定义的业务维度（type/status/automated），
+    // 滤掉 __name__/job/service_name 及 Collector/SDK 注入的 instance、otel_* 等非业务标签。
+    const allowedLabels = attrWhitelist(metric);
     const sortedRows = [...rows].sort((a, b) => {
         const ka = labelKey(a.m), kb = labelKey(b.m);
         return ka < kb ? -1 : ka > kb ? 1 : 0;
@@ -531,6 +447,7 @@ function WorkflowBody({ rows, metric, spans }) {
             value = candidates.length ? candidates.reduce((a, r) => a + (r.value || 0), 0) : 1;
         }
         const dims = candidates[0]?.m || {};
+        const dimEntries = Object.entries(dims).filter(([k]) => allowedLabels.includes(k));
         return (
             <div key={root.spanID} className="obs-mv-panel">
                 <div className="obs-mv-root-head">
@@ -540,12 +457,10 @@ function WorkflowBody({ rows, metric, spans }) {
                     </span>
                 </div>
                 <div className="obs-mv-attrs">
-                    {Object.entries(dims)
-                        .filter(([k]) => k !== '__name__' && k !== 'job' && k !== 'service_name')
-                        .map(([k, v]) => (
-                            <div key={k} className="obs-mv-attr"><span className="obs-mv-attr-k">{k}</span><span className="obs-mv-attr-v">{String(v)}</span></div>
-                        ))}
-                    {!Object.keys(dims).length && <div className="obs-mv-attr"><span className="obs-mv-attr-k">{WF_TYPE_LABEL}</span><span className="obs-mv-attr-v">{rootType}</span></div>}
+                    {dimEntries.map(([k, v]) => (
+                        <div key={k} className="obs-mv-attr"><span className="obs-mv-attr-k">{k}</span><span className="obs-mv-attr-v">{String(v)}</span></div>
+                    ))}
+                    {!dimEntries.length && <div className="obs-mv-attr"><span className="obs-mv-attr-k">{WF_TYPE_LABEL}</span><span className="obs-mv-attr-v">{rootType}</span></div>}
                 </div>
             </div>
         );

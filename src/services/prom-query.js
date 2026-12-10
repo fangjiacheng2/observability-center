@@ -347,3 +347,72 @@ export function countGrid(filtered, rowLabel, colLabel) {
     }
     return { rowKeys, colKeys, cellMap, rowTotals };
 }
+
+/* ---------------- 维度视图纯逻辑（三分类 metric-views 共用，供单测锚定） ---------------- */
+
+/** catalog 属性白名单（Prom label 归一化）：otel 点名 → 下划线名，与 gen-catalog
+ *  推导 views.dropdowns 的 label 同口径；视图层据此滤掉 Collector/SDK 注入的
+ *  __name__/job/service_name/instance/otel_* 等非业务标签。 */
+export function attrWhitelist(metric) {
+    return (metric.attributes || []).map((a) => String(a.otel || '').replace(/\./g, '_'));
+}
+
+/** 维度 tab 标签：catalog 属性短名剥 gen_ai. 前缀并截到末两段（如 operation.name、policy.operation），
+ *  避免 tokens 这类 5~6 维卡在窄 tab 下全部截断成 gen_ai…；缺省回退 Prom label。 */
+export function dimTabLabel(metric, label) {
+    const attr = (metric.attributes || []).find((a) => String(a.otel || '').replace(/\./g, '_') === label);
+    let key = attr?.key || label;
+    key = key.replace(/^gen_ai\./, '');
+    const segs = key.split('.');
+    if (segs.length > 2) key = segs.slice(-2).join('.');
+    return key;
+}
+
+/** 桶列头：下边界显示层取整（数据不动，设计 §4.2）。 */
+export function bucketHeader(lower) {
+    const num = lower >= 10000 ? `${Math.round(lower / 1000)}k` : lower >= 100 ? Math.round(lower) : Math.round(lower * 10) / 10;
+    return `≥${num}`;
+}
+
+/** 显示网格列数上限（柱图可读性，超出则继续粗化归并）。 */
+const MAX_COLS = 10;
+
+/**
+ * 显示网格：bucketGridCells（min-scale 归并）之上逐级粗化。
+ * 粗化 = 格宽 ×2（native 网格族降一档，2^(k/32) 与 2^(k/16) 边界嵌套），
+ * 归并即相邻格计数相加——无损、确定性、跨 run 稳定。
+ * 条件 = 列数超上限，或相邻列显示标签重复：bucketHeader 是绝对取整粒度（<100 保留 1 位小数），
+ * 而桶下界是等比数列；数据集中时桶距小于取整粒度，多个真实不同的下界会显示成同一个数
+ * （如 ≥0.2 ×4），此时继续翻倍桶距直到标签互不相同。
+ */
+export function displayGrid(bucketsList) {
+    let { width, cells } = bucketGridCells(bucketsList);
+    if (width > 0) {
+        const dup = () => {
+            const idxs = [...cells.keys()].sort((a, b) => a - b);
+            return idxs.some((v, i) => i > 0 && bucketHeader(gridLower(v, width)) === bucketHeader(gridLower(idxs[i - 1], width)));
+        };
+        let guard = 0;
+        while ((cells.size > MAX_COLS || dup()) && width < 8 && guard++ < 8) {
+            width *= 2;
+            cells = bucketGridCells(bucketsList, width).cells;
+        }
+    }
+    return { width, cells };
+}
+
+/** 维度聚合：按 label 分组到桶网格（键 = 维度取值，值 = 桶列 idx → 计数）。
+ *  （原 HeatTab/StatusTab 分组逻辑合一，直方图形态消费。） */
+export function groupByDim(rows, label, width) {
+    const g = new Map();
+    for (const r of rows) {
+        const key = dimValue(r.m, label);
+        const cells = g.get(key) || new Map();
+        for (const b of r.buckets) {
+            const idx = Math.floor(Math.log2(b.lower) / (width || 1));
+            cells.set(idx, (cells.get(idx) || 0) + b.count);
+        }
+        g.set(key, cells);
+    }
+    return g;
+}

@@ -1324,7 +1324,7 @@ html.dark .obs-sig-val { color: #93c5fd; }
 
 .obs-sig-attrs { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 
-.obs-sig-none { font-size: 12px; opacity: 0.5; }
+.obs-sig-none { font-size: 13px; opacity: 0.5; }
 
 /* ---------- 属性键值芯片（详情指标的真实维度值） ---------- */
 .obs-attr-row {
@@ -2420,13 +2420,13 @@ html.dark .tobs-card-foot {
 }
 .obs-mcard-name {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 12px;
+    font-size: 15px;
     font-weight: 600;
     overflow-wrap: anywhere;
 }
-.obs-mcard-type { font-size: 11px; white-space: nowrap; color: rgba(127, 127, 127, 0.9); }
+.obs-mcard-type { font-size: 12px; white-space: nowrap; color: rgba(127, 127, 127, 0.9); }
 .obs-mcard-desc {
-    font-size: 11px;
+    font-size: 12px;
     line-height: 1.55;
     color: rgba(127, 127, 127, 0.95);
     display: -webkit-box;
@@ -2594,46 +2594,45 @@ html.dark .obs-pill-ext {
 
 /* ---------------- 三分类指标视图（ui/metric-views.jsx，docs/指标展示设计.md §4） ---------------- */
 
-.obs-mv-tabs { display: flex; gap: 4px; margin: 0 0 8px; border-bottom: 1px solid rgba(127, 127, 127, 0.35); }
-.obs-mv-tab { border: none; background: none; padding: 4px 10px; font-size: 12px; color: rgba(127, 127, 127, 0.95); cursor: pointer; border-bottom: 2px solid transparent; }
+/* 放不下整体换行（tokens 等 5~6 维卡），tab 名不截断；条底边框随最后一行。 */
+.obs-mv-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; border-bottom: 1px solid rgba(127, 127, 127, 0.35); }
+.obs-mv-tab { border: none; background: none; padding: 4px 10px; font-size: 13px; color: rgba(127, 127, 127, 0.95); cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
 .obs-mv-tab-on { border-bottom-color: #2563eb; font-weight: 600; }
-.obs-mv-tabbody { height: 130px; overflow: auto; }
+/* 内容（图例置顶 + 横滚动条 15px）按内容自然长高；更高的形态（count 角色分配表格）由上限封顶出滚动条。 */
+.obs-mv-tabbody { height: auto; max-height: 240px; overflow: auto; }
+/* 维度 tab 直方图横向滚动区：绘图区 minWidth 由 GroupedBars 按列数×列宽（含系列占位）计算，柱不压扁、不越列。 */
+.obs-mv-bars-scroll { overflow-x: auto; overflow-y: hidden; }
 .obs-mv-panel { margin-top: 8px; }
-.obs-mv-note { font-size: 11px; color: rgba(127, 127, 127, 0.8); margin-bottom: 6px; }
-.obs-mv-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.obs-mv-table th, .obs-mv-table td { border: 1px solid rgba(127, 127, 127, 0.35); padding: 2px 4px; text-align: center; }
-.obs-mv-table th { background: rgba(127, 127, 127, 0.12); font-weight: 500; color: rgba(127, 127, 127, 0.95); border-bottom: 1px solid rgba(127, 127, 127, 0.45); white-space: nowrap; }
-/* sticky 表头：tabbody 滚动时常驻；不透明底色 = 门户页底（zinc-50 / #09090B）上两层 5% 灰 + 表头 12% 灰的合成。
- * border-collapse 下 sticky th 自身边框会丢失，底边用 inset box-shadow 补。 */
-.obs-mv-table thead th { position: sticky; top: 0; z-index: 1; background: #e0e0e0; box-shadow: inset 0 -1px 0 rgba(127, 127, 127, 0.45); }
-html.dark .obs-mv-table thead th { background: #222223; }
-.obs-mv-rowhead { text-align: left !important; white-space: nowrap; }
-.obs-mv-cell { font-variant-numeric: tabular-nums; }
-.obs-mv-zero { color: rgba(127, 127, 127, 0.6); }
-.obs-mv-bars { display: flex; align-items: flex-end; gap: 4px; padding: 20px 4px 0 24px; position: relative; }
+/* 组间距（桶列间）> 组内系列距（1px）：拉开桶列间距，柱子归属一眼可辨；0 值柱 2px 占位全组都画。 */
+.obs-mv-bars { display: flex; align-items: flex-end; gap: 10px; padding: 20px 4px 0 24px; position: relative; }
 .obs-mv-chart { position: relative; }
 .obs-mv-grid { position: absolute; left: 24px; right: 4px; top: 20px; height: 60px; pointer-events: none; }
 .obs-mv-gridline { position: absolute; left: 0; right: 0; border-top: 1px dashed rgba(127, 127, 127, 0.3); }
-.obs-mv-gridtick { position: absolute; left: -22px; top: -5px; width: 18px; text-align: right; font-size: 9px; color: rgba(127, 127, 127, 0.8); font-variant-numeric: tabular-nums; }
-.obs-mv-gridunit { position: absolute; left: -24px; top: -17px; font-size: 9px; color: rgba(127, 127, 127, 0.8); white-space: nowrap; }
-.obs-mv-unit { flex: 0 0 auto; align-self: flex-end; font-size: 10px; color: rgba(127, 127, 127, 0.9); padding: 0 0 13px 2px; }
+.obs-mv-gridtick { position: absolute; left: -24px; top: -5px; width: 22px; text-align: right; font-size: 10px; color: rgba(127, 127, 127, 0.8); font-variant-numeric: tabular-nums; }
+.obs-mv-gridunit { position: absolute; left: -24px; top: -17px; font-size: 10px; color: rgba(127, 127, 127, 0.8); white-space: nowrap; }
+.obs-mv-unit { flex: 0 0 auto; align-self: flex-end; font-size: 11px; color: rgba(127, 127, 127, 0.9); padding: 0 0 13px 2px; }
 .obs-mv-barcol { display: flex; flex-direction: column; align-items: center; gap: 2px; flex: 1 1 0; min-width: 0; }
 .obs-mv-bargroup { display: flex; align-items: flex-end; gap: 1px; height: 60px; }
 .obs-mv-bar { width: 12px; border-radius: 2px 2px 0 0; min-height: 2px; }
-.obs-mv-barlabel { font-size: 10px; color: rgba(127, 127, 127, 0.9); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.obs-mv-legend { display: flex; gap: 10px; margin-top: 6px; font-size: 11px; color: rgba(127, 127, 127, 0.95); flex-wrap: wrap; }
+.obs-mv-barlabel { font-size: 11px; color: rgba(127, 127, 127, 0.9); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 图例置顶（柱图上方，不随横向滚动移动、不被滚动条隔开）。 */
+.obs-mv-legend { display: flex; gap: 10px; margin: 0 0 6px; font-size: 12px; color: rgba(127, 127, 127, 0.95); flex-wrap: wrap; }
 .obs-mv-legend-item { display: inline-flex; align-items: center; gap: 4px; }
 .obs-mv-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .obs-mv-filters { display: flex; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; }
-.obs-mv-filter { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+/* 类目维度选择器：与值筛选下拉区分——独立一行 + 强调样式（蓝=控制图形态，灰=控制数据切片，与 tab 激活态同一颜色语义）。 */
+.obs-mv-catsel { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.obs-mv-catsel-label { font-size: 13px; font-weight: 600; color: #2563eb; }
+.obs-mv-catsel select { font-size: 13px; font-weight: 600; color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.55); border-radius: 4px; padding: 1px 4px; max-width: 180px; background: transparent; }
+.obs-mv-filter { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .obs-mv-filter-label { color: rgba(127, 127, 127, 0.95); }
-.obs-mv-filter select { font-size: 12px; border: 1px solid rgba(127, 127, 127, 0.45); border-radius: 4px; padding: 1px 4px; max-width: 180px; background: transparent; color: inherit; }
+.obs-mv-filter select { font-size: 13px; border: 1px solid rgba(127, 127, 127, 0.45); border-radius: 4px; padding: 1px 4px; max-width: 180px; background: transparent; color: inherit; }
 .obs-mv-root-head { display: flex; align-items: baseline; gap: 8px; }
 .obs-mv-root-value { font-size: 20px; font-weight: 600; }
-.obs-mv-root-src { font-size: 11px; color: rgba(127, 127, 127, 0.8); margin-left: 4px; }
+.obs-mv-root-src { font-size: 12px; color: rgba(127, 127, 127, 0.8); margin-left: 4px; }
 .obs-mv-attrs { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
-.obs-mv-attr { display: flex; gap: 8px; font-size: 12px; }
+.obs-mv-attr { display: flex; gap: 8px; font-size: 13px; }
 .obs-mv-attr-k { color: rgba(127, 127, 127, 0.95); font-family: monospace; }
 .obs-mv-attr-v { overflow-wrap: anywhere; }
 .obs-mv-barwrap { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 1px; }
-.obs-mv-bar-num { font-size: 10px; line-height: 1; font-variant-numeric: tabular-nums; }
+.obs-mv-bar-num { font-size: 11px; line-height: 1; font-variant-numeric: tabular-nums; }
