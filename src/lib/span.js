@@ -5,7 +5,21 @@ export function buildSpanTree(spans) {
     const children = new Map();
     const roots = [];
     for (const s of spans) {
-        const parent = s.parentSpanID && byId.get(s.parentSpanID);
+        let parent = s.parentSpanID && byId.get(s.parentSpanID);
+        if (s.operationName === 'SendStreamingMessage-event') {
+            const targets = (s.links || []).filter((link) => link.traceId === s.traceID)
+                .map((link) => byId.get(link.spanId))
+                .filter((target) => target?.operationName?.startsWith('substep.'));
+            if (targets.length === 1) {
+                let ancestor = targets[0];
+                const seen = new Set();
+                while (ancestor && ancestor !== s && !seen.has(ancestor.spanID)) {
+                    seen.add(ancestor.spanID);
+                    ancestor = byId.get(ancestor.parentSpanID);
+                }
+                if (!ancestor) parent = targets[0];
+            }
+        }
         if (parent) {
             if (!children.has(parent.spanID)) children.set(parent.spanID, []);
             children.get(parent.spanID).push(s);

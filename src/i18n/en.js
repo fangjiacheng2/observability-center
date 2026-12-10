@@ -320,7 +320,7 @@ export const en = {
     'rs.trace.block': 'Collaboration task trace',
     'rs.trace.blockNote': 'One trace shared by the message, workflow and agent dimensions',
     'rs.trace.title': 'Collaboration task trace · How the signals are attached',
-    'rs.trace.note': 'Nested by span parent-child hierarchy · Click a row to view its attributes on the right · Jaeger v2 → OpenSearch jaeger-*',
+    'rs.trace.note': 'Span hierarchy with stream events under linked substeps · Click a row to view attributes',
     'rs.trace.spanTotal': 'Total spans',
     'rs.trace.errorSpans': 'Error spans',
     'rs.trace.agents': 'Collaborating agents',

@@ -69,10 +69,18 @@ final class RestorationStreams {
             Map<String, Object> metadata = new java.util.LinkedHashMap<>();
             metadata.put("demo.stage", stage);
             metadata.put("demo.run_id", runId);
+            var source = io.opentelemetry.api.trace.Span.current().getSpanContext();
+            if (source.isValid()) {
+                metadata.put("demo.source.trace_id", source.getTraceId());
+                metadata.put("demo.source.span_id", source.getSpanId());
+            }
             Case2BusinessScenario.streamAttributes(skill)
                     .forEach((key, value) -> metadata.put("demo." + key, value));
             stream.emitter().addArtifact(List.of(new TextPart(text)), stage, stage,
                     metadata, append, lastChunk);
+            if (event != null) {
+                try (var scope = event.makeCurrent()) { linkSource(metadata); }
+            }
             Map<String, Object> logAttributes = new java.util.LinkedHashMap<>(
                     Case2BusinessScenario.streamAttributes(skill));
             logAttributes.put("run_id", runId);
@@ -89,6 +97,23 @@ final class RestorationStreams {
                     "notification.topic", Case2BusinessScenario.notificationTopic(skill),
                     "notification.result", "sent"));
         }
+    }
+
+    static void linkSource(Map<String, Object> metadata) {
+        if (metadata == null) return;
+        Object traceId = metadata.get("demo.source.trace_id");
+        Object spanId = metadata.get("demo.source.span_id");
+        if (!(traceId instanceof String trace) || !(spanId instanceof String id)) return;
+        var current = io.opentelemetry.api.trace.Span.current();
+        if (!trace.equals(current.getSpanContext().getTraceId())) return;
+        var source = io.opentelemetry.api.trace.SpanContext.createFromRemoteParent(trace, id,
+                io.opentelemetry.api.trace.TraceFlags.getSampled(), io.opentelemetry.api.trace.TraceState.getDefault());
+        if (source.isValid()) current.addLink(source);
+    }
+
+    static void linkSource(Object response) {
+        if (response instanceof org.a2aproject.sdk.spec.TaskArtifactUpdateEvent event && event.artifact() != null)
+            linkSource(event.artifact().metadata());
     }
 
     static void finish(String runId, boolean success) {

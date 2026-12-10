@@ -315,6 +315,7 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
     private void recordClientResponse(AgentCard card, String operation, Object request, Object response, ObservationSpan span) {
         if (!(request instanceof MessageSendParams params) || !(response instanceof EventKind event)) return;
         if (operation.endsWith("-event")) {
+            RestorationStreams.linkSource(event);
             span.attributes(A2AObservationAttributes.streamingEvent(card, params, event));
             logA2AResponse(params, event, span);
         } else {

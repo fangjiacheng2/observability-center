@@ -64,10 +64,38 @@ function deriveTopology(spans) {
         return { from, to, ...e };
     });
 
-    // 分层：入边存在者至少比调用方低一层（最长路径），无入边的服务为第 0 层
+    // 回边：指回当前访问路径上、尚未离开的节点的调用关系（回调、通知等）。
+    // 调用关系有回路时，这类关系如果参与分层，层级会在每一轮里被继续往下推而不收敛，
+    // 节点会被挤到画布底部、上方留下大片空白，所以它们只画线，不用于分层。
+    const callees = new Map();
+    const called = new Set();
+    for (const e of edges) {
+        if (!callees.has(e.from)) callees.set(e.from, []);
+        callees.get(e.from).push(e.to);
+        called.add(e.to);
+    }
+    const backEdges = new Set();
+    const visited = new Set();
+    const visit = (svc, path) => {
+        if (visited.has(svc)) return;
+        path.add(svc);
+        for (const to of callees.get(svc) || []) {
+            if (path.has(to)) backEdges.add(`${svc}->${to}`);
+            else visit(to, path);
+        }
+        path.delete(svc);
+        visited.add(svc);
+    };
+    // 先从没有被调用过的服务出发（调用发起方），其余服务按出现顺序补齐
+    for (const svc of services) if (!called.has(svc)) visit(svc, new Set());
+    for (const svc of services) visit(svc, new Set());
+
+    // 分层：入边存在者至少比调用方低一层（最长路径），无入边的服务为第 0 层。
+    // 只使用非回边，它们构成无环图，下面的循环一定会收敛。
     const layer = new Map(services.map((s) => [s, 0]));
     for (let round = 0; round < services.length; round += 1) {
         for (const e of edges) {
+            if (backEdges.has(`${e.from}->${e.to}`)) continue;
             layer.set(e.to, Math.max(layer.get(e.to) ?? 0, (layer.get(e.from) ?? 0) + 1));
         }
     }
@@ -120,19 +148,20 @@ export function TopologyGraph({ task }) {
     const NODE_W = 190;
     const NODE_H = 58;
     const ROW_H = 128;
-    const topPad = 34;
-    const bottomPad = 40;
+    // 节点边框有一半画在矩形外面，画布上下各留 1 个单位，避免边框被裁掉；除此之外不留空白
+    const MARGIN = 1;
     const layerCount = Math.max(layers.length, 1);
-    const H = topPad + layerCount * ROW_H + bottomPad - 40;
+    // 画布高度到最后一行节点的底边为止，最后一行不再按整行高度计算
+    const H = (layerCount - 1) * ROW_H + NODE_H + MARGIN * 2;
     const W = Math.max(560, Math.max(...layers.map((row) => row.length), 1) * (NODE_W + 70) + 60);
 
-    // 自动布局位置：层内均分
+    // 自动布局位置：层内均分，第一行紧贴画布顶部
     const autoPos = new Map();
     layers.forEach((row, l) => {
         row.forEach((svc, i) => {
             autoPos.set(svc, {
                 x: (W / (row.length + 1)) * (i + 1) - NODE_W / 2,
-                y: topPad + l * ROW_H,
+                y: MARGIN + l * ROW_H,
             });
         });
     });

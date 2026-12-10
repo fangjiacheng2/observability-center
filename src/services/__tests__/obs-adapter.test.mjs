@@ -66,6 +66,8 @@ check('buildListTask: automated null in API -> undefined (shown as not reported)
 
 /* ---------- trace: hierarchy derived WITHOUT parentSpanId (two-level nesting) ---------- */
 const spans = flattenSpans(fx.trace.resourceSpans);
+const linkedSpan = flattenSpans([{ scopeSpans: [{ spans: [{ spanId: 'event', traceId: 'trace', parentSpanId: 'stream', links: [{ traceId: 'trace', spanId: 'substep' }], startTimeUnixNano: '1', endTimeUnixNano: '2' }] }] }])[0];
+check('flattenSpans: preserves links and parent independently', linkedSpan.parentSpanId === 'stream' && linkedSpan.links[0].spanId === 'substep');
 check('flattenSpans: all spans flattened', spans.length === fx.detail.spanCount, `${spans.length} vs ${fx.detail.spanCount}`);
 check('flattenSpans: no parentSpanId in source, derived later', spans.every((s) => s.parentSpanID === undefined));
 check('flattenSpans: sorted by start time', spans.every((s, i) => i === 0 || s.startNs >= spans[i - 1].startNs));

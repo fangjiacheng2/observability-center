@@ -56,7 +56,14 @@ public final class RoleMain {
 
     public static void main(String[] args) throws Exception {
         RoleSpec spec = RoleSpec.from(System.getProperty("demo.role", args.length == 0 ? "west" : args[0]));
+        String scenario = property("demo.scenario", "complaint");
+        if (!List.of("complaint", "mobile-fault", "broadband-assurance").contains(scenario)) {
+            throw new IllegalArgumentException("Unknown scenario: " + scenario);
+        }
         String caseName = property("demo.case", "success");
+        if (!scenario.equals("complaint") && !caseName.equals("success")) {
+            throw new IllegalArgumentException("New scenarios only support the success case");
+        }
         validateCase(caseName);
         String runId = property("demo.run.id", "multiprocess-" + System.currentTimeMillis());
         String bindHost = property("demo.bind.host", "127.0.0.1");
@@ -223,7 +230,8 @@ public final class RoleMain {
                 .psop(workflow)
                 .engineClient(client)
                 .controlPoint(new ComplaintControlPoint(taskT, runId, caseName))
-                .runtimeIntent("跨地市企业专线SLA劣化投诉处理")
+                .runtimeIntent(property("demo.scenario", "complaint").equals("complaint")
+                        ? "跨地市企业专线SLA劣化投诉处理" : workflow.getName())
                 .lang("zh")
                 .eventCallback(callback)
                 .observability(observe)
@@ -239,6 +247,7 @@ public final class RoleMain {
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("runId", runId);
         report.put("case", caseName);
+        report.put("scenario", property("demo.scenario", "complaint"));
         report.put("transportMode", "multi-http");
         report.put("serviceName", serviceName);
         report.put("workflowId", workflow.getId());
@@ -293,9 +302,11 @@ public final class RoleMain {
     }
 
     private static Workflow loadWorkflow() throws IOException {
-        try (InputStream input = RoleMain.class.getResourceAsStream(PSOP_RESOURCE)) {
+        String scenario = property("demo.scenario", "complaint");
+        String resource = scenario.equals("complaint") ? PSOP_RESOURCE : "/scenario/" + scenario + ".json";
+        try (InputStream input = RoleMain.class.getResourceAsStream(resource)) {
             if (input == null) {
-                throw new IOException("Missing PSOP resource " + PSOP_RESOURCE);
+                throw new IOException("Missing PSOP resource " + resource);
             }
             Map<String, Object> data = JSON.readValue(input, new TypeReference<>() {
             });
@@ -329,7 +340,7 @@ public final class RoleMain {
         Map<String, Object> attributes = new LinkedHashMap<>();
         attributes.put("gen_ai.agent.name", spec.agentName());
         attributes.put("agent.role", spec.roleName());
-        attributes.put("agent.skills", switch (spec) {
+        attributes.put("agent.skills", !property("demo.scenario", "complaint").equals("complaint") ? List.of("Simulated Agent Task") : switch (spec) {
             case WAIMO -> List.of("Complaint Intake and Classification", "Complaint Root Cause Analysis",
                     "Complaint Resolution and Closure");
             case TRANSPORT -> List.of("Transport Network Fault Identification", "Transport Network Fault Diagnosis",
@@ -379,6 +390,23 @@ public final class RoleMain {
         }
 
         String agentName() {
+            String scenario = property("demo.scenario", "complaint");
+            if (scenario.equals("mobile-fault")) {
+                return switch (this) {
+                    case WEST -> "FME Copilot";
+                    case TRANSPORT -> "Resource-Fault Agent";
+                    case WAIMO -> "ServiceOperationAgent";
+                    case EAST -> "Mobile Fault Support Agent";
+                };
+            }
+            if (scenario.equals("broadband-assurance")) {
+                return switch (this) {
+                    case TRANSPORT -> "HBB Assurance Agent";
+                    case WAIMO -> "ServiceOperationAgent";
+                    case WEST -> "Broadband West Support Agent";
+                    case EAST -> "Broadband East Support Agent";
+                };
+            }
             return agentName;
         }
 

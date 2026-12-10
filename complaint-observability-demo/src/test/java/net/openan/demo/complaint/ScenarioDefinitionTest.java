@@ -63,6 +63,27 @@ class ScenarioDefinitionTest {
                 .allMatch(task -> task.getAgent().contains("NETSpirit")));
     }
 
+    @Test
+    void benchmarkScenariosKeepTheirOwnContextAndAutomation() throws Exception {
+        assertEquals(4, load("/scenario/mobile-fault.json").getSteps().size());
+        assertEquals(3, load("/scenario/broadband-assurance.json").getSteps().size());
+        String previous = System.getProperty("demo.scenario");
+        try {
+            System.setProperty("demo.scenario", "mobile-fault");
+            assertEquals("diagnose", Case2BusinessScenario.enrichInstruction("agent", "step1", "skill", "diagnose"));
+            assertTrue(Case2BusinessScenario.businessAttributes("agent", "step1", "skill").isEmpty());
+            ComplaintControlPoint control = new ComplaintControlPoint(null, "run");
+            assertEquals(false, control.workflowAutomated(true).orElseThrow());
+            assertEquals(false, control.stepAutomated("step4", true).orElseThrow());
+            assertEquals(true, control.stepAutomated("step1", true).orElseThrow());
+            System.setProperty("demo.scenario", "broadband-assurance");
+            assertEquals(true, control.workflowAutomated(true).orElseThrow());
+        } finally {
+            if (previous == null) System.clearProperty("demo.scenario");
+            else System.setProperty("demo.scenario", previous);
+        }
+    }
+
     private Workflow load(String resource) throws Exception {
         try (InputStream input = getClass().getResourceAsStream(resource)) {
             Map<String, Object> raw = JSON.readValue(input, new TypeReference<>() {

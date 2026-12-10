@@ -72,6 +72,7 @@ export function flattenSpans(resourceSpans) {
                     spanID: s.spanId,
                     parentSpanId: s.parentSpanId || '',   // v2 从 OpenSearch 注入的 Jaeger 真实父子关系
                     traceID: s.traceId,
+                    links: s.links || [],
                     operationName: s.name,
                     kind: spanKindName(s.kind),
                     service: resource.service_name || resource['service.name'] || '',

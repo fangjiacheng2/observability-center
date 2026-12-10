@@ -320,7 +320,7 @@ export const zh = {
     'rs.trace.block': '协作任务 Trace',
     'rs.trace.blockNote': '同一 Trace 贯穿消息 / 工作流 / Agent 三个维度',
     'rs.trace.title': '协作任务 Trace · 观测信号挂接关系',
-    'rs.trace.note': '按 Span 父子层级展示 · 点行在右侧查看属性 · Jaeger v2 → OpenSearch jaeger-*',
+    'rs.trace.note': '按 Span 层级展示，流事件显示在关联子步骤下 · 点击行查看属性',
     'rs.trace.spanTotal': 'Span 总数',
     'rs.trace.errorSpans': '错误 Span',
     'rs.trace.agents': '协作智能体',

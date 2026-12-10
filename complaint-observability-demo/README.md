@@ -29,6 +29,10 @@
 | 宿主 API | 已实现（单 JVM） | `HostMain` 提供 `POST /runs`、`GET /runs/{run_id}`、`GET /healthz` 和 `POST /admin/shutdown`；`run-host.ps1` 提供验收入口 |
 | Python MockAgent 互通 | 已实现探针 | `scripts/run-mockagent-interop.ps1` 在隔离 venv 中启动 `openan-demo/mockagent` gateway，并通过 Java A2A client 发送 Task-T |
 
+### 一次运行三个场景
+
+运行 `.\scripts\run-scenarios.ps1 -EnableTelemetry`，依次生成企业专线投诉、无线基站故障现场维修（IG1501A）和家庭宽带远程修复（IG1503B）的数据。脚本支持下文的 Maven 版本参数；两个新增场景各执行 benchmark PSOP 的一条固定路径，保留原工作流 ID、Agent 和技能，使用模拟结果，不执行真实网络操作。
+
 ### 离线运行
 
 本开发版本新增了 Observability SDK 的两个可选采集模块，并使用 Workflow Engine 的自动化状态回调。`sdk-lock.json` 中现有的历史锁定提交还不包含这些改动；在相关改动合入并更新锁定提交之前，需要显式提供包含采集模块的 SDK 源码和包含自动化状态回调的 Workflow Engine 源码（目前对应 [引擎 PR #114](https://github.com/project-openan/workflow-engine-sdk-java/pull/114)）。
