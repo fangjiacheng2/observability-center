@@ -81,15 +81,19 @@ done
 
 if [[ -n "$QUERY_PG_DSN" ]]; then
   "$PYTHON_BIN" -c 'import psycopg2' 2>/dev/null || die "QUERY_PG_DSN is set but psycopg2 is not installed for $PYTHON_BIN. Install it with: pip install psycopg2-binary"
-  QUERY_PG_DSN="$QUERY_PG_DSN" "$PYTHON_BIN" - "$SERVICE_DIR" <<'PY' || die "QUERY_PG_DSN is set but the workflow store is not usable. The account of the connection string needs permission to create tables in its database."
+  QUERY_PG_DSN="$QUERY_PG_DSN" "$PYTHON_BIN" - "$SERVICE_DIR" <<'PY' || die "QUERY_PG_DSN is set but the workflow store is not usable. The account of the connection string needs permission to create tables in its database and, when that database does not exist, the right to create it."
 import os
 import sys
 
 sys.path.insert(0, sys.argv[1])
-from observability_query_service.storage import StorageUnavailable, WorkflowStorage
+from observability_query_service.storage import DatabaseMissing, StorageUnavailable, WorkflowStorage
 
+storage = WorkflowStorage(os.environ["QUERY_PG_DSN"])
 try:
-    WorkflowStorage(os.environ["QUERY_PG_DSN"]).ensure_schema()
+    storage.ensure_database()
+    storage.ensure_schema()
+except DatabaseMissing as error:
+    raise SystemExit(str(error) + ". Create the database yourself or give the account the right to create databases (CREATEDB).")
 except StorageUnavailable as error:
     raise SystemExit(str(error))
 PY
@@ -123,9 +127,9 @@ env = [
     {"name": "OBS_OPENSEARCH_INDEX", "value": opensearch_index},
 ]
 if pg_secret:
-    # The host process syncs the store; the pod only reads it.
     env.append({"name": "OBS_PG_DSN", "valueFrom": {"secretKeyRef": {"name": pg_secret, "key": "dsn"}}})
-    env.append({"name": "OBS_SYNC_INTERVAL_SECONDS", "value": "0"})
+# The host process syncs the store; the pod only reads it, whichever way the store is configured.
+env.append({"name": "OBS_SYNC_INTERVAL_SECONDS", "value": "0"})
 patch = {
     "spec": {
         "template": {

@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import sys
 import threading
 import unittest
 import unittest.mock
@@ -14,11 +15,27 @@ from urllib.request import Request, urlopen
 
 from observability_query_service.server import create_handler
 from observability_query_service.service import WorkflowQueryService
-from observability_query_service.storage import (UPSERT, InvalidQuery, StorageUnavailable, WorkflowStorage, parse_time_range,
-                                                 parse_timestamp)
+from observability_query_service.storage import (UPSERT, DatabaseMissing, InvalidQuery, StorageUnavailable,
+                                                 WorkflowStorage, parse_time_range, parse_timestamp)
 from observability_query_service.sync import WorkflowSync
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+
+
+def driver_answering(existing=False, execute=None):
+    """Enough of psycopg2 to see which statements the storage sends, and to refuse one of them."""
+    driver = unittest.mock.MagicMock()
+    driver.Error = type("Error", (Exception,), {"pgcode": None})
+    cursor = driver.connect.return_value.cursor.return_value.__enter__.return_value
+    cursor.fetchone.return_value = (1,) if existing else None
+    cursor.execute.side_effect = execute
+    return driver, cursor
+
+
+def refusal(driver, sqlstate, message):
+    error = driver.Error(message)
+    error.pgcode = sqlstate
+    return error
 
 
 def run(run_id, started_at, **fields):
@@ -169,6 +186,57 @@ class StorageStatementTests(unittest.TestCase):
         storage = WorkflowStorage("postgresql://user@localhost/db")
         with unittest.mock.patch.dict("sys.modules", {"psycopg2": None}):
             self.assertEqual(storage.health(), "unavailable")
+
+
+class DatabaseProvisioningTests(unittest.TestCase):
+    FIELDS = {"host": "10.0.0.5", "port": 5432, "dbname": "obs", "user": "obs", "password": "do-not-print"}
+
+    def provision(self, driver, **fields):
+        with unittest.mock.patch.dict(sys.modules, {"psycopg2": driver}):
+            WorkflowStorage(**dict(self.FIELDS, **fields)).ensure_database()
+
+    def test_a_missing_database_is_created_on_the_maintenance_database(self):
+        driver, cursor = driver_answering()
+        self.provision(driver)
+        driver.connect.assert_called_once_with(None, connect_timeout=5, dbname="postgres", host="10.0.0.5", port=5432,
+                                               user="obs", password="do-not-print")
+        self.assertTrue(driver.connect.return_value.autocommit, "CREATE DATABASE cannot run inside a transaction")
+        self.assertEqual(cursor.execute.call_args_list[0].args, ("SELECT 1 FROM pg_database WHERE datname = %s", ("obs",)))
+        driver.sql.SQL.assert_called_once_with("CREATE DATABASE {}")
+        driver.sql.Identifier.assert_called_once_with("obs")
+
+    def test_an_existing_database_is_left_alone(self):
+        driver, cursor = driver_answering(existing=True)
+        self.provision(driver)
+        self.assertEqual(cursor.execute.call_count, 1)
+
+    def test_an_account_without_the_right_to_create_is_named_without_the_password(self):
+        driver, cursor = driver_answering()
+        cursor.execute.side_effect = [None, refusal(driver, "42501", "permission denied to create database")]
+        with self.assertRaises(DatabaseMissing) as raised:
+            self.provision(driver)
+        self.assertEqual(str(raised.exception),
+                         "database 'obs' does not exist and the account is not allowed to create it")
+
+    def test_a_database_created_by_another_process_in_the_meantime_is_taken_as_done(self):
+        driver, cursor = driver_answering()
+        cursor.execute.side_effect = [None, refusal(driver, "3D000", "database already exists")]
+        self.provision(driver)
+
+    def test_any_other_refusal_is_still_an_unavailable_store(self):
+        driver, cursor = driver_answering()
+        cursor.execute.side_effect = [None, refusal(driver, "53100", "cannot create temporary file")]
+        with self.assertRaises(StorageUnavailable) as raised:
+            self.provision(driver)
+        self.assertNotIsInstance(raised.exception, DatabaseMissing)
+        self.assertEqual(str(raised.exception), "workflow store: cannot create temporary file")
+
+    def test_a_name_postgresql_would_shorten_is_not_created(self):
+        driver, _ = driver_answering()
+        with self.assertRaises(DatabaseMissing) as raised:
+            self.provision(driver, dbname="x" * 64)
+        self.assertEqual(driver.connect.call_count, 0)
+        self.assertIn("longer than the 63 bytes", str(raised.exception))
 
 
 class StoredListTests(unittest.TestCase):

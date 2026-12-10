@@ -17,14 +17,17 @@
 
 """Workflow run summaries kept in PostgreSQL.
 
-The store is optional. Without ``OBS_PG_DSN`` the service keeps deriving the list from the
-run reports and the traces on every request. With a connection string it reads the list from
-the table, which keeps the summaries of runs whose traces have expired.
+The store is optional. Until a database is configured (``OBS_PG_DSN``, or the profile in ``etc/conf/db``
+that ``dbconfig`` resolves) the service keeps deriving the list from the run reports and the traces on
+every request. With a database it reads the list from the table, which keeps the summaries of runs
+whose traces have expired.
 """
 
 import os
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
+
+from .dbconfig import connection_settings, describe
 
 TABLE = "observability_workflow_run"
 SUMMARY_KEYS = ("automated", "stepCount", "totalStepCount", "tokens", "summaryStatus")
@@ -71,10 +74,25 @@ SELECT_BY_RUN = ("SELECT {columns} FROM {table} WHERE trace_id = %s OR run_id = 
 SELECT_BY_WORKFLOW = "SELECT {columns} FROM {table} WHERE workflow_id = %s ORDER BY started_at DESC LIMIT 1"
 SELECT_LAST_SYNC = "SELECT max(synced_at) FROM {table}"
 SELECT_COLUMNS = "SELECT {columns} FROM {table}"
+MAINTENANCE_DATABASE = "postgres"
+DUPLICATE_DATABASE = "3D000"
+INSUFFICIENT_PRIVILEGE = "42501"
+NAME_LIMIT = 63
 
 
 class StorageUnavailable(RuntimeError):
-    """The workflow store did not answer a query."""
+    """The workflow store did not answer a query, or refused what was asked of it.
+
+    ``sqlstate`` is the code of the refusal when the server gave one.
+    """
+
+    def __init__(self, message, sqlstate=None):
+        super().__init__(message)
+        self.sqlstate = sqlstate
+
+
+class DatabaseMissing(StorageUnavailable):
+    """The database of the store does not exist and the service could not create it."""
 
 
 class InvalidQuery(ValueError):
@@ -115,17 +133,29 @@ def escape_like(text):
 
 
 class WorkflowStorage:
-    def __init__(self, dsn):
+    """The store on PostgreSQL, reached by a connection string or by the fields of a profile."""
+
+    def __init__(self, dsn=None, **params):
+        self.settings = {"dsn": dsn} if dsn else dict(params)
         self.dsn = dsn
+        self.params = params
+        self.connect_timeout = self.params.pop("connect_timeout", 5)
 
     @classmethod
-    def from_environment(cls):
-        dsn = os.environ.get("OBS_PG_DSN", "").strip()
-        return cls(dsn) if dsn else None
+    def from_environment(cls, root=None):
+        """The store the service is configured for, or None when no database is configured."""
+        settings = connection_settings(root)
+        return cls(**settings) if settings else None
+
+    def describe(self):
+        return describe(self.settings)
 
     @contextmanager
-    def connection(self):
+    def connection(self, database=None, autocommit=False):
         """A connection that commits, or rolls back on any error.
+
+        ``database`` replaces the configured one, for the maintenance database; with ``autocommit``
+        every statement stands on its own, which creating a database requires.
 
         Timestamps are passed with their zone and converted to UTC on the way out, so the time zone
         of the session does not matter and no time zone database is needed.
@@ -134,14 +164,48 @@ class WorkflowStorage:
             import psycopg2
         except ImportError as error:
             raise StorageUnavailable("psycopg2 is not installed") from error
+        params = dict(self.params, dbname=database) if database else self.params
         try:
-            with closing(psycopg2.connect(self.dsn, connect_timeout=5)) as connection:
+            with closing(psycopg2.connect(self.dsn, connect_timeout=self.connect_timeout, **params)) as connection:
+                connection.autocommit = autocommit
                 with connection.cursor() as cursor:
                     yield cursor
                 connection.commit()
         except psycopg2.Error as error:
             reason = getattr(getattr(error, "diag", None), "message_primary", None) or str(error).strip()
-            raise StorageUnavailable("workflow store: {}".format(reason)) from error
+            raise StorageUnavailable("workflow store: {}".format(reason), getattr(error, "pgcode", None)) from error
+
+    def ensure_database(self):
+        """Create the database of the settings when it is missing, the way orchestration-center does.
+
+        The check runs on the maintenance database, so the account needs the right to create databases.
+        A database it creates is its own, with the right to create the table in it.
+        """
+        from psycopg2 import sql
+        database = self._database_name()
+        if len(database.encode("utf-8")) > NAME_LIMIT:
+            raise DatabaseMissing("cannot create database {}: the name is longer than the {} bytes PostgreSQL keeps"
+                                  .format(repr(database), NAME_LIMIT))
+        try:
+            with self.connection(MAINTENANCE_DATABASE, autocommit=True) as cursor:
+                cursor.execute("SELECT 1 FROM pg_database WHERE datname = %s", (database,))
+                if cursor.fetchone() is None:
+                    cursor.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+        except StorageUnavailable as error:
+            if error.sqlstate == DUPLICATE_DATABASE:
+                return
+            if error.sqlstate == INSUFFICIENT_PRIVILEGE:
+                raise DatabaseMissing("database {!r} does not exist and the account is not allowed to create it"
+                                      .format(database)) from error
+            raise
+
+    def _database_name(self):
+        """The database the store connects to; a connection string names it inside the string."""
+        if "dbname" in self.params:
+            return self.params["dbname"]
+        from psycopg2.extensions import parse_dsn
+        fields = parse_dsn(self.dsn)
+        return fields.get("dbname") or os.environ.get("PGDATABASE") or fields.get("user", "")
 
     def ensure_schema(self):
         with self.connection() as cursor:

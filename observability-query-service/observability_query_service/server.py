@@ -24,9 +24,10 @@ import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
+from .dbconfig import DatabaseConfigError
 from .repository import WorkflowRepository
 from .service import WorkflowQueryService
-from .storage import InvalidQuery, StorageUnavailable, WorkflowStorage
+from .storage import DatabaseMissing, InvalidQuery, StorageUnavailable, WorkflowStorage
 from .sync import WorkflowSync
 
 HOST = os.environ.get("HOST", "127.0.0.1")
@@ -135,10 +136,18 @@ def sync_interval_seconds():
 
 def main():
     repository = WorkflowRepository.from_environment()
-    storage = WorkflowStorage.from_environment()
+    try:
+        storage = WorkflowStorage.from_environment()
+    except DatabaseConfigError as error:
+        raise SystemExit("Workflow store configuration error: {}".format(error))
     if storage is not None:
+        print("Workflow store: {}".format(storage.describe()), file=sys.stderr)
         try:
+            storage.ensure_database()
             storage.ensure_schema()
+        except DatabaseMissing as error:
+            print("Workflow store {}, so the list is read live. Create the database yourself or give the account "
+                  "the right to create databases (CREATEDB), then restart the service.".format(error), file=sys.stderr)
         except StorageUnavailable as error:
             print("Workflow store is not reachable yet, the list is read live until it is: {}".format(error),
                   file=sys.stderr)
