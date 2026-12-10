@@ -348,6 +348,99 @@ export function countGrid(filtered, rowLabel, colLabel) {
     return { rowKeys, colKeys, cellMap, rowTotals };
 }
 
+/* ---------------- workflow 24h 窗口直方图（/api/v1/observability/metrics/window） ---------------- */
+
+const WINDOW_TTL_MS = 60_000;
+const windowCache = new Map(); // service|type → { promise, ts }
+
+/**
+ * workflow.count 的 24h 窗口分布：不指定 service（全服务），groups 按 (type, status)
+ * 聚合——automated / job 求和掉，value 为 null 的组（overlapping_lifecycles 等）跳过。
+ * 返回 { from, to, types, statuses, cells }（cells: Map<'type|status' → count>）。
+ * 60s TTL 缓存；接口尚未放开无 service 查询时抛错，调用方显示错误行（放开后自动可用）。
+ */
+export async function fetchWorkflowWindowCounts(client, { typeLabel, statusLabel, windowMs = 24 * 3600 * 1000 }) {
+    const key = 'workflow-count-all';
+    const hit = windowCache.get(key);
+    if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
+    const to = new Date();
+    const from = new Date(to.getTime() - windowMs);
+    const entry = { promise: null, ts: Date.now() };
+    entry.promise = client.getMetricWindow({ metric: 'workflowCount', from: from.toISOString(), to: to.toISOString() })
+        .then((res) => {
+            if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
+            const types = new Set();
+            const statuses = new Set();
+            const cells = new Map();
+            for (const g of res?.groups || []) {
+                const type = g?.dimensions?.[typeLabel];
+                const status = g?.dimensions?.[statusLabel];
+                if (type == null || status == null || g.value == null) continue;
+                types.add(type);
+                statuses.add(status);
+                const k = `${type}|${status}`;
+                cells.set(k, (cells.get(k) || 0) + Number(g.value));
+            }
+            return { from: res?.window?.from || from.toISOString(), to: res?.window?.to || to.toISOString(),
+                types: [...types].sort(), statuses: [...statuses].sort(), cells };
+        })
+        .catch((e) => {
+            windowCache.delete(key);
+            throw e;
+        });
+    windowCache.set(key, entry);
+    return entry.promise;
+}
+
+/**
+ * workflow.duration 的 24h 窗口统计：groups 按 typeLabel 过滤、跨组求和。
+ * 返回 { from, to, count, sum, buckets: [{lower, upper, count}, ...] | null }；
+ * buckets 为 null = 接口未返回桶（未实现窗口差值 / 组内桶全无效），调用方降级为统计行。
+ * 线上桶格式（query-service /metrics/window 实测）：{lower, upper, count} 对象，
+ * lower/upper 为字符串数值（全精度 float），boundary 忽略。
+ * 60s TTL 缓存：该查询回看 24h + 1h 基线，比 run 快照重，避免逐卡重复打。
+ */
+export async function fetchWorkflowWindowHistogram(client, { service, type, typeLabel, windowMs = 24 * 3600 * 1000 }) {
+    const key = `${service}|${type}`;
+    const hit = windowCache.get(key);
+    if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
+    const to = new Date();
+    const from = new Date(to.getTime() - windowMs);
+    const entry = { promise: null, ts: Date.now() };
+    entry.promise = client.getMetricWindow({ service, metric: 'workflowDuration', from: from.toISOString(), to: to.toISOString() })
+        .then((res) => {
+            if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
+            const groups = (res?.groups || []).filter((g) => g?.dimensions?.[typeLabel] === type);
+            let count = 0;
+            let sum = 0;
+            const bucketMap = new Map(); // `${lower}|${upper}` → count
+            for (const g of groups) {
+                if (g.count == null) continue; // overlapping_lifecycles 等无效组
+                count += Number(g.count) || 0;
+                sum += Number(g.sum) || 0;
+                for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
+                    const lower = Number(b?.lower);
+                    const upper = Number(b?.upper);
+                    const c = Number(b?.count);
+                    if (Number.isFinite(lower) && Number.isFinite(upper) && Number.isFinite(c)) {
+                        const k = `${lower}|${upper}`;
+                        bucketMap.set(k, (bucketMap.get(k) || 0) + c);
+                    }
+                }
+            }
+            const buckets = bucketMap.size
+                ? [...bucketMap.entries()].map(([k, c]) => { const [lower, upper] = k.split('|').map(Number); return { lower, upper, count: c }; })
+                : null;
+            return { from: res?.window?.from || from.toISOString(), to: res?.window?.to || to.toISOString(), count, sum, buckets };
+        })
+        .catch((e) => {
+            windowCache.delete(key);
+            throw e;
+        });
+    windowCache.set(key, entry);
+    return entry.promise;
+}
+
 /* ---------------- 维度视图纯逻辑（三分类 metric-views 共用，供单测锚定） ---------------- */
 
 /** catalog 属性白名单（Prom label 归一化）：otel 点名 → 下划线名，与 gen-catalog

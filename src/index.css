@@ -2597,6 +2597,14 @@ html.dark .obs-pill-ext {
 /* 维度 tab 直方图横向滚动区：绘图区 minWidth 由 GroupedBars 按列数×列宽（含系列占位）计算，柱不压扁、不越列。 */
 .obs-mv-bars-scroll { overflow-x: auto; overflow-y: hidden; }
 .obs-mv-panel { margin-top: 8px; }
+/* workflow.count 24h 热力图表格（行=status，列=type，格=执行次数，背景 alpha 着色）。 */
+.obs-mv-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.obs-mv-table th, .obs-mv-table td { border: 1px solid rgba(127, 127, 127, 0.35); padding: 2px 4px; text-align: center; }
+.obs-mv-table th { background: rgba(127, 127, 127, 0.12); font-weight: 500; color: rgba(127, 127, 127, 0.95); border-bottom: 1px solid rgba(127, 127, 127, 0.45); white-space: nowrap; }
+html.dark .obs-mv-table th { background: rgba(127, 127, 127, 0.18); }
+.obs-mv-rowhead { text-align: left !important; white-space: nowrap; }
+.obs-mv-cell { font-variant-numeric: tabular-nums; }
+.obs-mv-zero { color: rgba(127, 127, 127, 0.6); }
 /* 组间距（桶列间）> 组内系列距（1px）：拉开桶列间距，柱子归属一眼可辨；0 值柱 2px 占位全组都画。 */
 .obs-mv-bars { display: flex; align-items: flex-end; gap: 10px; padding: 20px 4px 0 24px; position: relative; }
 .obs-mv-chart { position: relative; }
@@ -2621,9 +2629,17 @@ html.dark .obs-pill-ext {
 .obs-mv-filter { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
 .obs-mv-filter-label { color: rgba(127, 127, 127, 0.95); }
 .obs-mv-filter select { font-size: 13px; border: 1px solid rgba(127, 127, 127, 0.45); border-radius: 4px; padding: 1px 4px; max-width: 180px; background: transparent; color: inherit; }
-.obs-mv-root-head { display: flex; align-items: baseline; gap: 8px; }
+.obs-mv-root-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
 .obs-mv-root-value { font-size: 20px; font-weight: 600; }
 .obs-mv-root-src { font-size: 12px; color: rgba(127, 127, 127, 0.8); margin-left: 4px; }
+/* 24h 窗口直方图区块（堆叠于根值面板之下，虚线分隔），时间窗范围展示给用户。 */
+.obs-mv-wf24h { margin-top: 10px; padding-top: 8px; border-top: 1px dashed rgba(127, 127, 127, 0.3); }
+.obs-mv-wf24h-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; flex-wrap: wrap; }
+.obs-mv-wf24h-title { font-size: 12px; font-weight: 600; color: rgba(127, 127, 127, 0.95); }
+.obs-mv-wf24h-range { font-size: 11px; color: rgba(127, 127, 127, 0.8); font-variant-numeric: tabular-nums; }
+.obs-mv-wf24h-stats { font-size: 12px; color: rgba(127, 127, 127, 0.95); }
+/* 降级统计行里的数值强调（正文 12px 常规）。 */
+.obs-mv-wf24h-num { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .obs-mv-attrs { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
 .obs-mv-attr { display: flex; gap: 8px; font-size: 13px; }
 .obs-mv-attr-k { color: rgba(127, 127, 127, 0.95); font-family: monospace; }

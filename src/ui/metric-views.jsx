@@ -5,6 +5,8 @@ import {
     METRIC_RETENTION_MS,
     fetchMetricHistograms,
     fetchMetricSeries,
+    fetchWorkflowWindowHistogram,
+    fetchWorkflowWindowCounts,
     gridLower,
     MISSING,
     dimValue,
@@ -17,8 +19,8 @@ import {
     groupByDim,
 } from '../services/prom-query';
 import { rootWorkflowSpans } from '../lib/span';
-import { niceMax, unitLabel } from '../lib/format';
-import { metricDesc, t } from '../i18n';
+import { niceMax, unitLabel, fmtTime } from '../lib/format';
+import { metricDesc, t, workflowTitle } from '../i18n';
 
 /**
  * 三分类指标视图（docs/指标展示设计.md §4，metric-catalog 的 views spec 驱动）：
@@ -402,6 +404,24 @@ function CountFilterTab({ rows, metric }) {
 
 const WF_TYPE_TAG = 'gen_ai.agent.a2at.workflow.type';
 const WF_TYPE_LABEL = 'gen_ai_agent_a2at_workflow_type';
+const WF_STATUS_LABEL = 'gen_ai_agent_a2at_workflow_status';
+const WF_AUTO_LABEL = 'gen_ai_agent_a2at_workflow_automated';
+
+/** workflow 状态胶囊：指标标签值是数据键（completed/failed/running/cancelled），
+ *  用户词汇统一到列表页口径（同一条工作流执行，列表叫「成功」这里也叫「成功」）——
+ *  completed→common.status.success，failed/cancelled 复用现有键，running 为标签生命周期值新增一键。 */
+const WF_STATUS_PILLS = {
+    completed: 'common.status.success',
+    failed: 'common.status.failed',
+    running: 'rs.mv.wfStatus.running',
+    cancelled: 'common.status.cancelled',
+};
+const statusPillClass = (v) => (v === 'completed' ? 'obs-pill-ok' : v === 'failed' ? 'obs-pill-err' : v === 'running' ? 'obs-pill-warn' : 'obs-pill-neutral');
+const statusPillText = (v) => (WF_STATUS_PILLS[v] ? t(WF_STATUS_PILLS[v]) : displayValue(v));
+
+/** automated 胶囊：复用列表页「自动化」列的文案键与配色。 */
+const autoPillKey = (v) => (v === 'true' ? 'common.auto.full' : v === 'false' ? 'common.auto.manual' : 'common.auto.unreported');
+const autoPillClass = (v) => (v === 'true' ? 'obs-pill-ok' : v === 'false' ? 'obs-pill-warn' : 'obs-pill-neutral');
 
 /** series 标签字典序键（根值匹配的确定性排序，服务端返回顺序不构成契约）。 */
 const labelKey = (m) => Object.entries(m || {}).map(([k, v]) => `${k}=${v}`).sort().join('|');
@@ -430,7 +450,10 @@ function WorkflowBody({ rows, metric, spans }) {
         const ka = labelKey(a.m), kb = labelKey(b.m);
         return ka < kb ? -1 : ka > kb ? 1 : 0;
     });
-    return roots.map((root) => {
+    // count 卡在根值面板之后追加 24h 热力图区块（卡级，跨全部根/类型）；duration 的 24h 区块在根面板内。
+    return (
+        <>
+            {roots.map((root) => {
         const rootType = String(root.tags[WF_TYPE_TAG] ?? '');
         // type 候选全部纳入聚合。span 的 workflow.status 是生命周期值（running），
         // 与序列的终态 status 标签不同源，不能作精确匹配键（run trace 实测验证）。
@@ -448,6 +471,14 @@ function WorkflowBody({ rows, metric, spans }) {
         }
         const dims = candidates[0]?.m || {};
         const dimEntries = Object.entries(dims).filter(([k]) => allowedLabels.includes(k));
+        // count 卡保留三维度：status / automated 胶囊与根值同行（省纵向空间），type 保持 k/v 行。
+        // duration 卡不展示维度：type 已由 24h 区块（「同类型」）表达，status/automated 与 count 卡信息重复。
+        const showDims = !isDuration;
+        const pick = (label) => dimEntries.find(([k]) => k === label)?.[1];
+        const statusVal = pick(WF_STATUS_LABEL);
+        const autoVal = pick(WF_AUTO_LABEL);
+        const restEntries = dimEntries.filter(([k]) => k !== WF_STATUS_LABEL && k !== WF_AUTO_LABEL);
+        const service = candidates[0]?.m?.service_name;
         return (
             <div key={root.spanID} className="obs-mv-panel">
                 <div className="obs-mv-root-head">
@@ -455,16 +486,163 @@ function WorkflowBody({ rows, metric, spans }) {
                         {isDuration ? (metric.unit === 's' ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`) : `${value}`}
                         {fromSpan && <span className="obs-mv-root-src">{t('rs.mv.rootFromSpan')}</span>}
                     </span>
+                    {showDims && statusVal != null && (
+                        <span className={`obs-pill obs-pill-sm ${statusPillClass(String(statusVal))}`} title={WF_STATUS_LABEL}>{statusPillText(String(statusVal))}</span>
+                    )}
+                    {showDims && autoVal != null && (
+                        <span className={`obs-pill obs-pill-sm ${autoPillClass(String(autoVal))}`} title={WF_AUTO_LABEL}>{t(autoPillKey(String(autoVal)))}</span>
+                    )}
                 </div>
-                <div className="obs-mv-attrs">
-                    {dimEntries.map(([k, v]) => (
-                        <div key={k} className="obs-mv-attr"><span className="obs-mv-attr-k">{k}</span><span className="obs-mv-attr-v">{String(v)}</span></div>
-                    ))}
-                    {!dimEntries.length && <div className="obs-mv-attr"><span className="obs-mv-attr-k">{WF_TYPE_LABEL}</span><span className="obs-mv-attr-v">{rootType}</span></div>}
-                </div>
+                {showDims && (
+                    <div className="obs-mv-attrs">
+                        {restEntries.map(([k, v]) => (
+                            <div key={k} className="obs-mv-attr"><span className="obs-mv-attr-k">{k}</span><span className="obs-mv-attr-v">{String(v)}</span></div>
+                        ))}
+                        {!dimEntries.length && <div className="obs-mv-attr"><span className="obs-mv-attr-k">{WF_TYPE_LABEL}</span><span className="obs-mv-attr-v">{rootType}</span></div>}
+                    </div>
+                )}
+                {isDuration && service && <WorkflowWindow24h metric={metric} service={service} type={rootType} />}
             </div>
         );
+            })}
+            {!isDuration && <WorkflowWindowCounts />}
+        </>
+    );
+}
+
+/** workflow.count 的 24h 窗口热力图（卡级，堆叠在根值面板之后）：类型 × 状态数量分布，
+ *  automated / job 聚合掉；无 service 全服务查询。接口尚未放开无 service 查询时显示
+ *  错误行（查询失败的退化展示），放开后自动变热力图。 */
+function WorkflowWindowCounts() {
+    const [state, setState] = useState({ status: 'loading' });
+    useEffect(() => {
+        let alive = true;
+        setState({ status: 'loading' });
+        fetchWorkflowWindowCounts(createObsClient(getObsConfig()), { typeLabel: WF_TYPE_LABEL, statusLabel: WF_STATUS_LABEL })
+            .then((r) => { if (alive) setState(r.cells.size ? { status: 'ok', ...r } : { status: 'empty' }); })
+            .catch((e) => { if (alive) setState({ status: 'error', message: e?.message || String(e) }); });
+        return () => { alive = false; };
+    }, []);
+    const maxCell = state.status === 'ok' ? Math.max(1, ...[...state.cells.values()]) : 1;
+    return (
+        <div className="obs-mv-wf24h">
+            <div className="obs-mv-wf24h-head">
+                <span className="obs-mv-wf24h-title">{t('rs.mv.wfCnt24hTitle')}</span>
+                {state.status === 'ok' && (
+                    <span className="obs-mv-wf24h-range" title={`${state.from} ~ ${state.to}`}>
+                        {fmtTime(state.from).slice(0, -3)} ~ {fmtTime(state.to).slice(0, -3)}
+                    </span>
+                )}
+            </div>
+            {state.status === 'loading' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wf24hLoading')}</div>}
+            {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wfCnt24hEmpty')}</div>}
+            {state.status === 'error' && <div className="obs-mv-wf24h-stats obs-wfd-error" role="alert">{t('rs.fmc.error', { message: state.message })}</div>}
+            {state.status === 'ok' && (
+                <table className="obs-mv-table">
+                    <thead>
+                        <tr>
+                            <th className="obs-mv-rowhead">{t('rs.mv.wfCntRowHead')}</th>
+                            {state.types.map((ty) => (
+                                <th key={ty} title={ty}>{truncLabel(workflowTitle({ taskType: ty, title: ty }))}</th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {state.statuses.map((st) => (
+                            <tr key={st}>
+                                <td className="obs-mv-rowhead" title={st}>{statusPillText(st)}</td>
+                                {state.types.map((ty) => {
+                                    const v = state.cells.get(`${ty}|${st}`) || 0;
+                                    const alpha = v ? 0.12 + 0.6 * (v / maxCell) : 0;
+                                    return (
+                                        <td key={ty} className="obs-mv-cell"
+                                            title={`${statusPillText(st)} · ${workflowTitle({ taskType: ty, title: ty })} · ${Math.round(v)}`}
+                                            style={{ background: v ? `rgba(37, 99, 235, ${alpha})` : undefined }}>
+                                            {v ? Math.round(v) : <span className="obs-mv-zero">—</span>}
+                                        </td>
+                                    );
+                                })}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+        </div>
+    );
+}
+
+/** workflow.duration 的 24h 窗口直方图（堆叠在根值面板下）：
+ *  数据 = /metrics/window 的 workflowDuration（按根 type 过滤、跨组求和，60s TTL 缓存）；
+ *  桶缺失时（接口尚未实现窗口差值）降级为「执行 N 次 · 平均 X ms」统计行；时间窗展示给用户。 */
+
+/** 统计行数值强调：i18n 占位符先替换为哨兵字符，再按哨兵切段渲染——
+ *  数字段套 obs-mv-wf24h-num（14px/700），中英文语序（「执行 3 次」/ "3 executions"）均正确。 */
+const STATS_NUM = '\u0001';
+const STATS_AVG = '\u0002';
+function statsLine(template, n, avg) {
+    const parts = [];
+    let rest = template;
+    let key = 0;
+    while (rest) {
+        const m = rest.match(/[\u0001\u0002]/);
+        if (!m) { parts.push(<span key={key++}>{rest}</span>); break; }
+        if (m.index > 0) parts.push(<span key={key++}>{rest.slice(0, m.index)}</span>);
+        parts.push(<span key={key++} className="obs-mv-wf24h-num">{m[0] === STATS_NUM ? n : avg}</span>);
+        rest = rest.slice(m.index + 1);
+    }
+    return parts;
+}
+
+function WorkflowWindow24h({ metric, service, type }) {
+    const [state, setState] = useState({ status: 'loading' });
+    useEffect(() => {
+        let alive = true;
+        setState({ status: 'loading' });
+        fetchWorkflowWindowHistogram(createObsClient(getObsConfig()), { service, type, typeLabel: WF_TYPE_LABEL })
+            .then((r) => { if (alive) setState(r.count > 0 ? { status: 'ok', ...r } : { status: 'empty' }); })
+            .catch((e) => { if (alive) setState({ status: 'error', message: e?.message || String(e) }); });
+        return () => { alive = false; };
+    }, [service, type]);
+    return (
+        <div className="obs-mv-wf24h">
+            <div className="obs-mv-wf24h-head">
+                <span className="obs-mv-wf24h-title">{t('rs.mv.wf24hTitle')}</span>
+                {state.status === 'ok' && (
+                    <span className="obs-mv-wf24h-range" title={`${state.from} ~ ${state.to}`}>
+                        {fmtTime(state.from).slice(0, -3)} ~ {fmtTime(state.to).slice(0, -3)}
+                    </span>
+                )}
+            </div>
+            {state.status === 'loading' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wf24hLoading')}</div>}
+            {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wf24hEmpty')}</div>}
+            {state.status === 'error' && <div className="obs-mv-wf24h-stats obs-wfd-error" role="alert">{t('rs.fmc.error', { message: state.message })}</div>}
+            {state.status === 'ok' && (state.buckets && state.buckets.length
+                ? <WindowBars buckets={state.buckets} metric={metric} />
+                : (
+                    <div className="obs-mv-wf24h-stats">
+                        {statsLine(t('rs.mv.wf24hStats', { n: STATS_NUM, avg: STATS_AVG }), Math.round(state.count), Math.round(state.sum / state.count))}
+                    </div>
+                ))}
+        </div>
+    );
+}
+
+/** 24h 窗口桶 → 单系列直方图（复用 displayGrid 粗化与 GroupedBars，口径同维度 tab 直方图）。
+ *  fetchWorkflowWindowHistogram 返回对象桶（{lower, upper, count}），与 displayGrid 契约一致；
+ *  系列 cells 直接用 displayGrid 的归并结果，列 id 与数据 key 同源（同为网格 idx）。 */
+function WindowBars({ buckets, metric }) {
+    const { width, cells } = useMemo(() => displayGrid([buckets]), [buckets]);
+    const colIdxs = useMemo(() => [...cells.keys()].sort((a, b) => a - b), [cells]);
+    if (!colIdxs.length) return null;
+    const columns = colIdxs.map((idx) => {
+        const label = bucketHeader(gridLower(idx, width));
+        return { id: idx, label, title: `[${label} ${unitLabel(metric.unit, t)} …]` };
     });
+    return (
+        <div className="obs-mv-bars-scroll">
+            <GroupedBars columns={columns} series={[{ key: '', color: STATUS_BLUE, cells }]} yUnit={t('rs.mv.yUnit')} xUnit={unitLabel(metric.unit, t)} />
+        </div>
+    );
 }
 
 /* ---------------- 顶层路由 ---------------- */

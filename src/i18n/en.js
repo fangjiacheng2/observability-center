@@ -468,4 +468,12 @@ export const en = {
     'rs.mv.unitRound': 'rounds',
     'rs.mv.rootFromSpan': '(span duration fallback)',
     'rs.mv.noRoot': 'No workflow span found in trace; root undetermined.',
+    'rs.mv.wf24hTitle': 'Last 24h · same-type workflow durations',
+    'rs.mv.wf24hLoading': 'Querying the last 24h…',
+    'rs.mv.wf24hEmpty': 'No observations of this type in the last 24h.',
+    'rs.mv.wf24hStats': '{n} executions · avg {avg} ms',
+    'rs.mv.wfStatus.running': 'Running',
+    'rs.mv.wfCnt24hTitle': 'Last 24h · count by type × status',
+    'rs.mv.wfCnt24hEmpty': 'No workflow observations in the last 24h.',
+    'rs.mv.wfCntRowHead': 'Status\\\\Type',
 };

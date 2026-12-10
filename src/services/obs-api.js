@@ -49,7 +49,9 @@ async function request(baseUrl, path, { method = 'GET', body, timeoutMs = 20000,
             }
         }
         if (!res.ok) {
-            const detail = json && (json.message || json.error || json.detail);
+            // 错误体形态多样：{message} / {detail} / {error: "…"} / {error: {code, message}}（本服务 400 即后者）。
+            const raw = json && (json.message || json.error || json.detail);
+            const detail = raw && typeof raw === 'object' ? (raw.message || raw.code || JSON.stringify(raw)) : raw;
             throw new ApiError(detail ? t('rs.api.httpDetail', { status: res.status, detail }) : `HTTP ${res.status}`, { status: res.status, path });
         }
         return json;
@@ -114,5 +116,10 @@ export function createObsClient({ baseUrl = '', timeoutMs = 20000, fetchImpl } =
         getMetrics: (id, query = {}, opts = {}) => request(baseUrl, `/api/v1/observability/workflows/${encodeURIComponent(id)}/metrics`, {
             method: 'POST', timeoutMs, fetchImpl,
             body: { windowMin: 5, step: '15s', ...query }, ...opts }),
+
+        /** Metric 窗口查询（服务级累计指标）：{ scope, window, metric, type, groups, partial, sourceStatus } */
+        getMetricWindow: (query = {}, opts = {}) => request(baseUrl, '/api/v1/observability/metrics/window', {
+            method: 'POST', timeoutMs, fetchImpl,
+            body: query, ...opts }),
     };
 }

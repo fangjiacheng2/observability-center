@@ -468,4 +468,12 @@ export const zh = {
     'rs.mv.unitRound': '轮',
     'rs.mv.rootFromSpan': '（span 时长兜底）',
     'rs.mv.noRoot': 'trace 中未找到 workflow span，无法判定根。',
+    'rs.mv.wf24hTitle': '近 24h · 同类型工作流耗时',
+    'rs.mv.wf24hLoading': '正在查询近 24h…',
+    'rs.mv.wf24hEmpty': '近 24h 无本类型观测。',
+    'rs.mv.wf24hStats': '执行 {n} 次 · 平均 {avg} ms',
+    'rs.mv.wfStatus.running': '运行中',
+    'rs.mv.wfCnt24hTitle': '近 24h · 类型×状态数量分布',
+    'rs.mv.wfCnt24hEmpty': '近 24h 无工作流观测。',
+    'rs.mv.wfCntRowHead': '状态＼类型',
 };
