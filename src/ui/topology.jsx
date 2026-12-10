@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { agentLabel, listSeparator, t } from '../i18n';
 import { fmtMs } from '../lib/format';
 import { deriveAgentTopology, layerGraph } from '../services/agent-topology';
@@ -286,23 +286,9 @@ function textWidth(text, fontSize) {
     return width;
 }
 
-/**
- * 业务观测页 Agent 页签的协作拓扑：节点是 Agent，从左到右按调用方向分层，横向展示。
- * 支持缩放（按钮、Ctrl / ⌘ + 滚轮、适应宽度）、拖动空白处平移、拖动节点调整位置。
- */
-export function AgentTopologyGraph({ biz, spans }) {
+/** 拓扑、各节点的统计和自动布局的位置，只取决于该次执行的 Trace 数据。 */
+function buildAgentGraph(spans, biz) {
     const { nodes, layers, edges, backEdges } = deriveAgentTopology(spans, biz.calls, biz.agents);
-    const svgRef = useRef(null);
-    const canvasRef = useRef(null);
-    const dragRef = useRef(null);
-    const panRef = useRef(null);
-    const anchorRef = useRef(null);
-    const zoomRef = useRef(1);
-    const manualRef = useRef(false);
-    const [dragPos, setDragPos] = useState({});
-    const [zoom, setZoom] = useState(1);
-    const [canvasWidth, setCanvasWidth] = useState(0);
-    const [panning, setPanning] = useState(false);
 
     const owned = {};
     for (const entry of biz.ownedSteps) owned[entry.owner] = (owned[entry.owner] || 0) + entry.owned;
@@ -354,6 +340,28 @@ export function AgentTopologyGraph({ biz, spans }) {
         const offset = (W - 2 - (inRow * AGENT_NODE_W + (inRow - 1) * AGENT_COL_GAP)) / 2;
         autoPos.set(name, { x: 1 + offset + (i % perRow) * (AGENT_NODE_W + AGENT_COL_GAP), y: top + linkedHeight + gap + row * AGENT_ROW_H });
     });
+    return { nodes, edges, isBack, owned, substeps, tokens, sent, received, failed, autoPos, W, H };
+}
+
+/**
+ * 业务观测页 Agent 页签的协作拓扑：节点是 Agent，从左到右按调用方向分层，横向展示。
+ * 支持缩放（按钮、Ctrl / ⌘ + 滚轮、适应宽度）、拖动空白处平移、拖动节点调整位置。
+ */
+export function AgentTopologyGraph({ biz, spans }) {
+    const svgRef = useRef(null);
+    const canvasRef = useRef(null);
+    const dragRef = useRef(null);
+    const panRef = useRef(null);
+    const anchorRef = useRef(null);
+    const zoomRef = useRef(1);
+    const manualRef = useRef(false);
+    const [dragPos, setDragPos] = useState({});
+    const [zoom, setZoom] = useState(1);
+    const [canvasWidth, setCanvasWidth] = useState(0);
+    const [panning, setPanning] = useState(false);
+
+    // 拓扑、节点统计和自动布局只随 Trace 数据变化，拖动节点和缩放时不会重新计算
+    const { nodes, edges, isBack, owned, substeps, tokens, sent, received, failed, autoPos, W, H } = useMemo(() => buildAgentGraph(spans, biz), [spans, biz]);
     const posOf = (name) => dragPos[name] || autoPos.get(name);
 
     // SVG 与卡片同宽，图在其中水平居中；放大到比卡片更宽时，SVG 才随图的宽度变宽
@@ -487,7 +495,7 @@ export function AgentTopologyGraph({ biz, spans }) {
                 <button type="button" className="obs-btn" onClick={fit} title={t('bv.topo.zoomReset')}>{t('bv.topo.zoomReset')}</button>
             </div>
             {nodes.length === 0 ? <div className="obs-sig-none">{t('bv.noData')}</div> : (
-            <div ref={canvasRef} className={`obs-topo-canvas${panning ? ' obs-topo-panning' : ''}`}>
+            <div ref={canvasRef} className={`obs-topo-canvas${panning ? ' obs-topo-panning' : ''}`} style={{ maxHeight: CANVAS_MAX_HEIGHT }}>
                 <svg
                     ref={svgRef}
                     viewBox={`0 0 ${viewW} ${H}`}

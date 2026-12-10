@@ -63,6 +63,8 @@ check('buildListTask: tokenTotal sums the server side only (A2A spans are counte
 check('sumListTokens: non-numeric members are ignored, the client side is left out', sumListTokens({ client: { input: 10 }, server: { output: 2.5 }, partial: true }) === 2.5);
 check('sumListTokens: no numeric data on the server side -> undefined', sumListTokens({ client: {}, server: {}, scope: 'x' }) === undefined && sumListTokens({ client: { input: 10 }, server: {} }) === undefined && sumListTokens(undefined) === undefined);
 check('buildListTask: automated null in API -> undefined (shown as not reported)', buildListTask({ runId: 'r6', automated: null }).automated === undefined);
+check('buildListTask: runId is kept and tells the runs of one workflow apart, so it can key the rows of the execution list',
+    buildListTask({ runId: 'r10', workflowId: 'w' }).runId === 'r10' && buildListTask({ runId: 'r11', workflowId: 'w' }).taskId === 'w');
 
 /* ---------- trace: hierarchy derived WITHOUT parentSpanId (two-level nesting) ---------- */
 const spans = flattenSpans(fx.trace.resourceSpans);

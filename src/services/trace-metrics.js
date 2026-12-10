@@ -71,7 +71,7 @@ const STREAMING_EVENT_SUFFIX = /-event$/;
 const STREAMING_SUFFIX = /-(?:event|end)$/;
 const ATTR_STREAMING_EVENT = 'gen_ai.agent.a2a.streaming-event';
 
-const tagsOf = (span) => span.tags || {};
+export const tagsOf = (span) => span.tags || {};
 /** Span 的父节点标识；__root__ 是建树时给最顶层 Span 的标记，表示没有父节点。 */
 const parentIdOf = (span) => {
     const parentId = span.parentSpanId || span.parentSpanID || '';

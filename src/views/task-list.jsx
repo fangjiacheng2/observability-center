@@ -573,12 +573,13 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                             </div>
                             {rows.map((row) => {
                                 // 自动化取列表接口的 automated；接口没有返回时按全自动显示
+                                // 行以执行 ID 标识（列表接口的 runId 为必填项）：同一工作流的多次执行工作流 ID 相同，不能用它标识行
                                 const steps = rowSteps(row);
                                 const tTokens = rowTokens(row);
                                 const autoCls = row.automated === false ? 'obs-pill-warn' : 'obs-pill-ok';
                                 const autoKey = row.automated === false ? 'common.auto.manual' : 'common.auto.full';
                                 return (
-                                    <div key={row.runId || row.taskId} className={`obs-task-row ${row.status === 'error' ? 'obs-task-row-err' : ''}`} onClick={() => onOpen(row)} role="button" tabIndex={0}
+                                    <div key={row.runId} className={`obs-task-row ${row.status === 'error' ? 'obs-task-row-err' : ''}`} onClick={() => onOpen(row)} role="button" tabIndex={0}
                                         onKeyDown={(e) => { if (e.key === 'Enter') onOpen(row); }}>
                                         <div className="obs-task-title">
                                             <span className="obs-task-name">{workflowTitle(row)}</span>

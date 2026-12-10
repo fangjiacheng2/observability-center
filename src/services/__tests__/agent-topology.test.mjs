@@ -105,5 +105,18 @@ check('a parent chain that runs in a circle does not loop forever', (() => {
     return edgesOf(result).join('; ') === 'Agent A->Agent Z x1';
 })());
 
+check('spans without a tags field neither break the topology nor hide the calls around them', (() => {
+    const bare = [
+        { spanID: 'W', parentSpanId: '', operationName: 'workflow', kind: 'INTERNAL' },
+        { spanID: 'S', parentSpanId: 'W', operationName: 'step.s', kind: 'INTERNAL', tags: { [A + 'workflow.step.owner_agent']: 'Agent A' } },
+        { spanID: 'N', parentSpanId: 'S', operationName: 'substep.n', kind: 'INTERNAL' },
+        { spanID: 'K1', parentSpanId: 'N', operationName: 'SendMessage', kind: 'SERVER' },
+        { spanID: 'K2', parentSpanId: 'N', operationName: 'SendMessage', kind: 'SERVER', tags: { [NAME]: 'Agent B' } },
+    ];
+    const result = deriveAgentTopology(bare, bare.slice(3), ['Agent A', 'Agent B']);
+    return edgesOf(result).join('; ') === 'Agent A->Agent B x1' && result.edges[0].exts.size === 0;
+})());
+check('missing calls are treated as none', deriveAgentTopology([], undefined, ['x']).nodes.join(',') === 'x');
+
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');
 process.exit(failed ? 1 : 0);

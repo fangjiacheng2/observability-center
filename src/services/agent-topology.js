@@ -17,7 +17,7 @@
 
 /** 协作拓扑的分层，以及按 Agent 聚合的调用关系；页面组件见 ui/topology.jsx。 */
 
-import { spanAgentName } from './trace-metrics.js';
+import { spanAgentName, tagsOf } from './trace-metrics.js';
 
 const STEP_NAME = /^(?:a2at\.)?step\./;
 const STEP_OWNER = 'gen_ai.agent.a2at.workflow.step.owner_agent';
@@ -99,7 +99,7 @@ export function deriveAgentTopology(spans, calls, agents) {
         }
     }
     const edgeAgg = new Map();
-    for (const call of calls) {
+    for (const call of calls || []) {
         const receiver = spanAgentName(call);
         if (call.kind !== 'SERVER') continue;
         let caller = '';
@@ -112,7 +112,7 @@ export function deriveAgentTopology(spans, calls, agents) {
                 caller = name;
                 break;
             }
-            if (!owner && STEP_NAME.test(cursor.operationName || '')) owner = cursor.tags[STEP_OWNER] || '';
+            if (!owner && STEP_NAME.test(cursor.operationName || '')) owner = tagsOf(cursor)[STEP_OWNER] || '';
         }
         const from = caller || owner;
         if (!receiver || !from || from === receiver) continue;
@@ -121,7 +121,7 @@ export function deriveAgentTopology(spans, calls, agents) {
         e.count += 1;
         e.totalMs += call.durationMs || 0;
         if (call.status === 'error') e.errors += 1;
-        const ext = call.tags['gen_ai.agent.a2at.extension.name'];
+        const ext = tagsOf(call)['gen_ai.agent.a2at.extension.name'];
         if (ext) e.exts.add(ext);
         edgeAgg.set(key, e);
     }
