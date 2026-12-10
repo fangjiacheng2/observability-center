@@ -420,6 +420,7 @@ function CountBody({ rows, metric, rowLabel, colLabel, filterLabels, roles, setR
     const maxCell = Math.max(1, ...[...cellMap.values()]);
     return (
         <div className="obs-mv-panel">
+            <div className="obs-mv-note">{t('rs.mv.countNote')}</div>
             <div className="obs-mv-filters">
                 {Object.entries(roles).map(([label, role]) => (
                     <label key={label} className="obs-mv-filter">

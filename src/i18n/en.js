@@ -470,6 +470,7 @@ export const en = {
     'rs.mv.noBuckets': 'No bucket data for this run.',
     'rs.mv.emptySlice': 'No observations for the current filter.',
     'rs.mv.gridNote': 'Time buckets merged to the coarsest native grid (min scale); empty buckets omitted',
+    'rs.mv.countNote': 'Row/Column = table axes; Filter locks one value; cell = sum',
     'rs.mv.yUnit': 'count',
     'rs.mv.unitRound': 'rounds',
     'rs.mv.rootFromSpan': '(span duration fallback)',

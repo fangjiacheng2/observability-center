@@ -470,6 +470,7 @@ export const zh = {
     'rs.mv.noBuckets': '本 run 无桶数据。',
     'rs.mv.emptySlice': '当前筛选组合无观测。',
     'rs.mv.gridNote': '时间桶 = native 指数网格归并（min scale）；空桶不画',
+    'rs.mv.countNote': '行列=表格轴，筛选锁定单值；格值=求和',
     'rs.mv.yUnit': '次数',
     'rs.mv.unitRound': '轮',
     'rs.mv.rootFromSpan': '（span 时长兜底）',

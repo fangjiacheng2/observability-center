@@ -2607,7 +2607,7 @@ html.dark .obs-pill-ext {
  * border-collapse 下 sticky th 自身边框会丢失，底边用 inset box-shadow 补。 */
 .obs-mv-table thead th { position: sticky; top: 0; z-index: 1; background: #e0e0e0; box-shadow: inset 0 -1px 0 rgba(127, 127, 127, 0.45); }
 html.dark .obs-mv-table thead th { background: #222223; }
-.obs-mv-rowhead { text-align: left !important; }
+.obs-mv-rowhead { text-align: left !important; white-space: nowrap; }
 .obs-mv-cell { font-variant-numeric: tabular-nums; }
 .obs-mv-zero { color: rgba(127, 127, 127, 0.6); }
 .obs-mv-bars { display: flex; align-items: flex-end; gap: 4px; padding: 20px 4px 0 24px; position: relative; }
