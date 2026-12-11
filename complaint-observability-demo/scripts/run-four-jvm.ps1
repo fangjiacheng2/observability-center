@@ -29,7 +29,7 @@ param(
     [string]$WorkflowEngineVersion = '',
     [string]$ObservabilityVersion = '',
     [string]$ObservabilityIntegrationVersion = '',
-    [int]$TimeoutSeconds = 900,
+    [int]$TimeoutSeconds = 10800,
     [int]$WestPort = 9101,
     [int]$EastPort = 9102,
     [int]$TransportPort = 9103,
