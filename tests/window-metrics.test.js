@@ -110,6 +110,30 @@ test('parseWindowHistogram: 无有效桶 → buckets 为 null（调用方降级�
     assert.equal(r.count, 2);
 });
 
+test('parseWindowHistogram: 混合组——count>0 的组无桶 → 整体降级，不画缺执行的直方图', () => {
+    // 后端桶质量出问题（如边界不兼容）时 count/sum 照常返回、buckets 为 null；
+    // 同类型另一 status 组桶正常。只累加有桶组会让直方图缺 failed 的执行。
+    const res = { groups: [
+        { dimensions: { [TYPE_LABEL]: TYPE, [STATUS_LABEL]: 'completed' }, count: 2, sum: 6183,
+            buckets: [{ lower: '3065.7', upper: '3074.0', boundary: 0, count: 2 }] },
+        { dimensions: { [TYPE_LABEL]: TYPE, [STATUS_LABEL]: 'failed' }, count: 1, sum: 42, buckets: null },
+    ] };
+    const r = parseWindowHistogram(res, { type: TYPE, typeLabel: TYPE_LABEL });
+    assert.equal(r.count, 3);       // count/sum 仍全量（统计行口径）
+    assert.equal(r.sum, 6225);
+    assert.equal(r.buckets, null);  // 有组缺桶 → 降级统计行
+});
+
+test('parseWindowHistogram: count=0 的组无桶不算缺桶（无执行可缺）', () => {
+    const res = { groups: [
+        { dimensions: { [TYPE_LABEL]: TYPE, [STATUS_LABEL]: 'completed' }, count: 2, sum: 6183,
+            buckets: [{ lower: '3065.7', upper: '3074.0', boundary: 0, count: 2 }] },
+        { dimensions: { [TYPE_LABEL]: TYPE, [STATUS_LABEL]: 'failed' }, count: 0, sum: 0, buckets: null },
+    ] };
+    const r = parseWindowHistogram(res, { type: TYPE, typeLabel: TYPE_LABEL });
+    assert.equal(r.buckets?.length, 1); // 正常出直方图
+});
+
 test('parseWindowHistogram: groups / buckets 缺失不抛错（空数组路径）', () => {
     const r = parseWindowHistogram({}, { type: TYPE, typeLabel: TYPE_LABEL });
     assert.deepEqual(r, { from: undefined, to: undefined, count: 0, sum: 0, buckets: null });

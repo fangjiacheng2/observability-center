@@ -406,7 +406,8 @@ export function parseWindowCounts(res, { typeLabel, statusLabel }) {
  * workflow.duration 的 24h 窗口统计：groups 按 typeLabel 过滤、跨组求和。
  * 解析逻辑在 parseWindowHistogram（供单测锚定）。返回
  * { from, to, count, sum, buckets: [{lower, upper, count}, ...] | null }；
- * buckets 为 null = 接口未返回桶（窗口桶差值未覆盖 / 组内桶全无效），调用方降级为统计行。
+ * buckets 为 null = 接口未返回桶（窗口桶差值未覆盖 / 组内桶全无效），或任一
+ * count>0 的组未贡献有效桶（部分缺桶，画直方图会缺执行）——调用方都降级为统计行。
  * 线上桶格式（query-service /metrics/window 实测）：{lower, upper, count} 对象，
  * lower/upper 为字符串数值（全精度 float），boundary 忽略。
  * 60s TTL 缓存：该查询回看 24h + 1h 基线，比 run 快照重，避免逐卡重复打。
@@ -434,16 +435,20 @@ export async function fetchWorkflowWindowHistogram(client, { service, type, type
 
 /** parseWindowHistogram：/metrics/window（histogram 形态）→ 24h 直方图素材。
  *  groups 按 typeLabel === type 过滤同类型组，跨组求和 count / sum、桶按
- *  `${lower}|${upper}` 键归并计数（对象桶 + Number() 收敛字符串数值，非有限值丢弃）。 */
+ *  `${lower}|${upper}` 键归并计数（对象桶 + Number() 收敛字符串数值，非有限值丢弃）。
+ *  count>0 的组若未贡献有效桶（后端桶质量出问题时 count/sum 照常返回），整体降级
+ *  buckets 为 null——避免用部分桶画出缺执行的直方图；count/sum 仍全量供统计行。 */
 export function parseWindowHistogram(res, { type, typeLabel }) {
     const groups = (res?.groups || []).filter((g) => g?.dimensions?.[typeLabel] === type);
     let count = 0;
     let sum = 0;
+    let partial = false; // 有 count>0 的组未贡献有效桶
     const bucketMap = new Map(); // `${lower}|${upper}` → count
     for (const g of groups) {
         if (g.count == null) continue; // overlapping_lifecycles 等无效组
         count += Number(g.count) || 0;
         sum += Number(g.sum) || 0;
+        let contributed = false;
         for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
             const lower = Number(b?.lower);
             const upper = Number(b?.upper);
@@ -451,10 +456,12 @@ export function parseWindowHistogram(res, { type, typeLabel }) {
             if (Number.isFinite(lower) && Number.isFinite(upper) && Number.isFinite(c)) {
                 const k = `${lower}|${upper}`;
                 bucketMap.set(k, (bucketMap.get(k) || 0) + c);
+                if (c > 0) contributed = true;
             }
         }
+        if (Number(g.count) > 0 && !contributed) partial = true;
     }
-    const buckets = bucketMap.size
+    const buckets = bucketMap.size && !partial
         ? [...bucketMap.entries()].map(([k, c]) => { const [lower, upper] = k.split('|').map(Number); return { lower, upper, count: c }; })
         : null;
     return { from: res?.window?.from, to: res?.window?.to, count, sum, buckets };
