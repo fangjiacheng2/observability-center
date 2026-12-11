@@ -26,6 +26,7 @@ const ATTR = {
     extension: 'gen_ai.agent.a2at.extension.name',
     agent: 'gen_ai.agent.name',
     taskType: 'gen_ai.agent.a2at.task.type',
+    taskObject: 'gen_ai.agent.a2at.task.object',
     taskStatus: 'gen_ai.agent.a2at.task.status',
     negotiationId: 'gen_ai.agent.a2at.negotiation.id',
     negotiationResult: 'gen_ai.agent.a2at.negotiation.result',
@@ -288,17 +289,21 @@ export function deriveBusinessMetrics(spans) {
         const tags = tagsOf(span);
         const extension = tags[ATTR.extension];
         const subtree = [span, ...subtreeOf(span)];
+        // 应用写入的终态（task.status、negotiation.result 等）原值；没有写入时为空字符串
+        const rawResult = TERMINAL[extension] ? tags[TERMINAL[extension].attr] : undefined;
         return {
             extension,
             operation: tags[ATTR.operation] || span.operationName,
             agent: tags[ATTR.agent] || '',
             type: tags[ATTR.taskType] || '',
+            object: tags[ATTR.taskObject] || '',
             topic: tags[ATTR.notificationTopic] || '',
             stage: tags[ATTR.authorizationStage] || '',
             authorizationOperation: tags[ATTR.authorizationOperation] || '',
             negotiationId: tags[ATTR.negotiationId] || '',
             round: count(tags[ATTR.negotiationRound]),
             totalRounds: count(tags[ATTR.negotiationTotalRounds]),
+            result: rawResult == null ? '' : String(rawResult).trim().toLowerCase(),
             provider: tags[ATTR.provider] || '',
             model: tags[ATTR.model] || '',
             inTok: count(tags[ATTR.inputTokens]),
@@ -315,9 +320,10 @@ export function deriveBusinessMetrics(spans) {
         const id = message.negotiationId || `span-${messages.indexOf(message)}`;
         let negotiation = negotiations.find((n) => n.id === id);
         if (!negotiation) {
-            negotiation = { id, rounds: 0, failed: false, inTok: 0, outTok: 0 };
+            negotiation = { id, reported: Boolean(message.negotiationId), result: '', rounds: 0, failed: false, inTok: 0, outTok: 0 };
             negotiations.push(negotiation);
         }
+        negotiation.result = negotiation.result || message.result;
         negotiation.rounds = Math.max(negotiation.rounds, message.totalRounds, message.round);
         negotiation.failed = negotiation.failed || message.failed;
         negotiation.inTok += message.inTok;

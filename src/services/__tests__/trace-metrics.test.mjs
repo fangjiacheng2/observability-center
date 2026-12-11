@@ -78,6 +78,14 @@ check('negotiation in progress without an error is not a rejection', msg('C2').f
 check('notification result is read from the span', msg('C4').failed === true && msg('C4').topic === 'topic-1');
 check('authorization without a result attribute falls back to the span status', msg('C5').failed === true && msg('C5').authorizationOperation === 'add');
 check('negotiations are de-duplicated by id and the highest round is kept', m.negotiations.length === 1 && m.negotiations[0].rounds === 2 && m.negotiations[0].inTok === 55, JSON.stringify(m.negotiations));
+check('messages keep task.object and the terminal value the application wrote, empty when it wrote none', (() => {
+    const withObject = span('K9', 'S1', 'SendMessage', 'SERVER', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', [A + 'extension.name']: 'task-t', [A + 'task.type']: 'T9', 'gen_ai.agent.a2at.task.object': 'ticket-42' });
+    const r = deriveBusinessMetrics([...trace, withObject]);
+    const found = r.messages.find((x) => x.startOffsetMs === withObject.startOffsetMs);
+    return msg('C1').result === 'completed' && msg('C1').object === '' && found.object === 'ticket-42' && found.result === ''
+        && msg('C2').result === 'in-progress' && msg('C4').result === 'failed' && msg('C5').result === '';
+})());
+check('a negotiation keeps the result the application wrote and whether its id was reported', m.negotiations[0].result === 'in-progress' && m.negotiations[0].reported === true);
 const input = m.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
 const output = m.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
 check('tokens are the usage of the counted A2A spans', input === 212 && output === 15, `${input} / ${output}`);
