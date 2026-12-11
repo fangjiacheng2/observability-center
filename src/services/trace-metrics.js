@@ -3,11 +3,13 @@
  *
  * 统计规则：
  * - A2A 协议操作由调用方（CLIENT）和接收方（SERVER）各记录一个 Span。以 A2A 协议 Span 为来源的
- *   计数、耗时和 token 求和只取 SERVER 一侧，避免重复计数；只有 CLIENT 一侧的操作按 CLIENT 统计。
+ *   计数和耗时只取 SERVER 一侧，避免重复计数；只有 CLIENT 一侧的操作按 CLIENT 统计。
+ * - token 是两侧之和：发起方和接收方各自记录自己的模型用量，两侧的数值并不相同，不是同一次用量的
+ *   重复记录。因此发起方和接收方 Span 上的用量都计入，子步骤等非协议 Span 上写的用量也计入，流式等子 Span 除外。
  * - 流式 / 订阅调用的 -event、-end Span 是调用 Span 的子 Span，不算独立的调用，随调用归入所属步骤。
  * - 成败优先读取应用写入的终态属性；写入的是运行态时，以 Span 状态是否为 error 判定；
  *   写入了未登记的终态值时按失败计，不计为成功。
- * - 步骤、子步骤的 token 是该 Span 之下（含所有子 Span）按上述规则统计的 token 求和。
+ * - 步骤、子步骤的 token 是该 Span 之下（含所有子 Span）计入的 token 求和。
  *
  * 输入的 Span 列表可以是带 parentSpanId 的扁平列表、带 children 的树，或两者混合：
  * 这里先统一展平、合并两种来源的父子关系，再做统计。
@@ -26,6 +28,7 @@ const ATTR = {
     extension: 'gen_ai.agent.a2at.extension.name',
     agent: 'gen_ai.agent.name',
     taskType: 'gen_ai.agent.a2at.task.type',
+    taskObject: 'gen_ai.agent.a2at.task.object',
     taskStatus: 'gen_ai.agent.a2at.task.status',
     negotiationId: 'gen_ai.agent.a2at.negotiation.id',
     negotiationResult: 'gen_ai.agent.a2at.negotiation.result',
@@ -71,7 +74,7 @@ const STREAMING_EVENT_SUFFIX = /-event$/;
 const STREAMING_SUFFIX = /-(?:event|end)$/;
 const ATTR_STREAMING_EVENT = 'gen_ai.agent.a2a.streaming-event';
 
-const tagsOf = (span) => span.tags || {};
+export const tagsOf = (span) => span.tags || {};
 /** Span 的父节点标识；__root__ 是建树时给最顶层 Span 的标记，表示没有父节点。 */
 const parentIdOf = (span) => {
     const parentId = span.parentSpanId || span.parentSpanID || '';
@@ -101,23 +104,58 @@ export const isStreamingEventSpan = (span) => STREAMING_EVENT_SUFFIX.test(span.o
 export const isStreamingChildSpan = (span) => isStreamingEventSpan(span) || STREAMING_SUFFIX.test(span.operationName || '');
 
 /**
- * 该 Span 是否计入统计，即是否算一次 A2A 调用：它得是 A2A 协议 Span，不是流式等子 Span，
- * 并且取在按规则计入的一侧（只有 CLIENT 一侧的操作按 CLIENT，其余一律只取 SERVER 一侧）。
- * 子 Span 不只靠采集端给出的名称识别：
+ * A2A 调用 Span 的本体：A2A 协议 Span 中去掉流式等子 Span。子 Span 不只靠采集端给出的名称识别：
  * - 名称以 -event / -end 结尾，或带有流式事件属性的 Span 是子 Span；
  * - 同一侧的调用 Span 之下再出现同一侧的协议 Span（如接收方流式调用之下的接收方事件）是子 Span。
  * 两侧不同的嵌套不算子 Span：接收方那一侧的 Span 可以挂在发送方 Span 之下，它们同属一次调用。
  * parent 是该 Span 的父 Span，没有时传 undefined。
  */
-export const isCountedA2aSpan = (span, parent) => {
+const isCallBody = (span, parent) => {
     if (isStreamingChildSpan(span)) return false;
     if (parent && isA2aProtocolSpan(parent) && parent.kind === span.kind) return false;
-    if (!isA2aProtocolSpan(span)) return false;
-    return CLIENT_ONLY_NAMES.has(sideOperationOf(span)) ? span.kind === 'CLIENT' : span.kind === 'SERVER';
+    return isA2aProtocolSpan(span);
+};
+
+/**
+ * 该 Span 是否计入统计，即是否算一次 A2A 调用：它得是 A2A 调用 Span 的本体，
+ * 并且取在按规则计入的一侧（只有 CLIENT 一侧的操作按 CLIENT，其余一律只取 SERVER 一侧）。
+ */
+export const isCountedA2aSpan = (span, parent) => isCallBody(span, parent)
+    && (CLIENT_ONLY_NAMES.has(sideOperationOf(span)) ? span.kind === 'CLIENT' : span.kind === 'SERVER');
+
+/**
+ * 该 Span 上的用量是否计入 token。一次调用的发起方（CLIENT）和接收方（SERVER）各自记录自己的模型用量，两侧都计入；
+ * 不是 A2A 协议 Span 的 Span（如子步骤 Span）写了用量时也计入。流式等子 Span，以及同一侧调用之下的同一侧协议 Span 不计入。
+ */
+export const carriesUsage = (span, parent) => {
+    if (isStreamingChildSpan(span)) return false;
+    if (!isA2aProtocolSpan(span)) return true;
+    if (parent && isA2aProtocolSpan(parent) && parent.kind === span.kind) return false;
+    return span.kind === 'CLIENT' || span.kind === 'SERVER';
 };
 
 /** Span 上的 gen_ai.agent.name。 */
 export const spanAgentName = (span) => (span.tags || {})[ATTR.agent] || '';
+
+/**
+ * 一次 A2A 调用的发起方 Agent。发起方 Span 上的 gen_ai.agent.name 是被调用的 Agent，不是发起方自己，
+ * 所以沿父链向上找正在执行的 Agent：最近的、带 Agent 名的非协议 Span（如子步骤）上的 gen_ai.agent.name，
+ * 没有时取最近的步骤 Span 的 owner_agent。
+ * byId 是 Span ID 到 Span 的映射，parentOf 是 Span ID 到父 Span ID 的映射。
+ */
+export function callerAgentOf(span, byId, parentOf) {
+    let ancestor = byId.get(parentOf.get(span.spanID));
+    const visited = new Set();
+    let owner = '';
+    while (ancestor && !visited.has(ancestor.spanID)) {
+        visited.add(ancestor.spanID);
+        const tags = tagsOf(ancestor);
+        if (!isA2aProtocolSpan(ancestor) && tags[ATTR.agent]) return tags[ATTR.agent];
+        if (!owner && isStep(ancestor)) owner = tags[ATTR.stepOwner] || '';
+        ancestor = byId.get(parentOf.get(ancestor.spanID));
+    }
+    return owner;
+}
 
 const warned = new Set();
 /** 同一条数据问题只提示一次，避免在渲染过程中反复输出。 */
@@ -141,6 +179,28 @@ function addTokens(total, span) {
 }
 
 const hasUsage = (span) => count(tagsOf(span)[ATTR.inputTokens]) > 0 || count(tagsOf(span)[ATTR.outputTokens]) > 0;
+
+/** Span 上是否写有用量属性（不论数值是否为 0）。 */
+const reportsUsage = (span) => tagsOf(span)[ATTR.inputTokens] != null || tagsOf(span)[ATTR.outputTokens] != null;
+
+/** Span 起止时间戳（纳秒）对应的毫秒时刻；没有有效时间戳时为 undefined。 */
+const epochMs = (ns) => (Number.isFinite(ns) && ns > 0 ? ns / 1e6 : undefined);
+
+/** 两个时刻中较早（较晚）的一个，忽略 undefined。 */
+const minTime = (a, b) => (a == null ? b : b == null ? a : Math.min(a, b));
+const maxTime = (a, b) => (a == null ? b : b == null ? a : Math.max(a, b));
+
+/** 该步骤之下出现过的 Agent，去重后负责人排在最前：步骤与嵌套步骤的负责人、子步骤和 A2A 协议 Span 上的 Agent 名。 */
+function agentsOfStep(span, subtree) {
+    const names = [];
+    const add = (name) => { if (name && !names.includes(name)) names.push(name); };
+    add(tagsOf(span)[ATTR.stepOwner]);
+    for (const s of subtree) {
+        if (isStep(s)) add(tagsOf(s)[ATTR.stepOwner]);
+        else if (isSubstep(s) || isA2aProtocolSpan(s)) add(tagsOf(s)[ATTR.agent]);
+    }
+    return names;
+}
 
 /**
  * 判定成败。写入的终态在 failed 里为失败，在 ok 里为成功；
@@ -197,6 +257,8 @@ export function deriveBusinessMetrics(spans) {
     }
     // 判断一个 Span 是否算一次 A2A 调用时带上它的父 Span：同一侧的调用之下是子 Span，不算调用
     const counted = (span) => isCountedA2aSpan(span, byId.get(parentOf.get(span.spanID)));
+    // token 取一次调用两侧的用量，所以发起方和接收方的 Span 都计入，子 Span 同样不计
+    const bearsUsage = (span) => carriesUsage(span, byId.get(parentOf.get(span.spanID)));
 
     const subtreeOf = (span) => {
         const out = [];
@@ -233,6 +295,9 @@ export function deriveBusinessMetrics(spans) {
     const steps = ownSteps.map((span) => {
         const tags = tagsOf(span);
         const subtree = [span, ...subtreeOf(span)];
+        const agents = agentsOfStep(span, subtree);
+        const startMs = epochMs(span.startNs);
+        const endMs = epochMs(span.endNs);
         return {
             name: tags[ATTR.stepName] || span.operationName.replace(STEP_PREFIX, ''),
             owner: tags[ATTR.stepOwner] || '',
@@ -240,7 +305,13 @@ export function deriveBusinessMetrics(spans) {
             automated: typeof tags[ATTR.stepAutomated] === 'boolean' ? tags[ATTR.stepAutomated] : undefined,
             startOffsetMs: span.startOffsetMs || 0,
             durationMs: span.durationMs || 0,
-            tokens: subtree.reduce((total, s) => { if (counted(s)) addTokens(total, s); return total; }, { input: 0, output: 0 }),
+            tokens: subtree.reduce((total, s) => { if (bearsUsage(s)) addTokens(total, s); return total; }, { input: 0, output: 0 }),
+            tokensReported: subtree.some((s) => bearsUsage(s) && reportsUsage(s)),
+            startMs,
+            endMs: endMs != null ? endMs : startMs == null ? undefined : startMs + (span.durationMs || 0),
+            agents,
+            collaboration: agents.length === 1 ? 'single' : agents.length ? 'multi' : 'unknown',
+            calls: subtree.filter(counted).length,
         };
     });
 
@@ -254,110 +325,140 @@ export function deriveBusinessMetrics(spans) {
             automated: typeof tags[ATTR.substepAutomated] === 'boolean' ? tags[ATTR.substepAutomated] : undefined,
             startOffsetMs: span.startOffsetMs || 0,
             durationMs: span.durationMs || 0,
-            tokens: subtree.reduce((total, s) => { if (counted(s)) addTokens(total, s); return total; }, { input: 0, output: 0 }),
+            tokens: subtree.reduce((total, s) => { if (bearsUsage(s)) addTokens(total, s); return total; }, { input: 0, output: 0 }),
+            tokensReported: subtree.some((s) => bearsUsage(s) && reportsUsage(s)),
         };
     });
 
     // A2A 协议调用 Span（不含流式等子 Span）中按规则计入的那些
     const calls = all.filter(counted);
 
-    const messages = calls.filter((s) => tagsOf(s)[ATTR.extension]).map((span) => {
+    // 用量计入 token 的 Span：一次调用的发起方和接收方两侧
+    const usageSpans = all.filter(bearsUsage);
+    // 接收方 Span 对应的发起方 Span。父链上最近的发起方协议 Span 与它操作名相同，就是它（接收方挂在发起方之下）；
+    // 父链上找不到时，取时间上完整包含它的、范围最小的同名发起方 Span
+    const clientPeerOf = (span) => {
+        const operation = operationOf(span);
+        let ancestor = byId.get(parentOf.get(span.spanID));
+        const visited = new Set();
+        while (ancestor && !visited.has(ancestor.spanID)) {
+            if (ancestor.kind === 'CLIENT' && isA2aProtocolSpan(ancestor)) {
+                return operationOf(ancestor) === operation && bearsUsage(ancestor) ? ancestor : null;
+            }
+            visited.add(ancestor.spanID);
+            ancestor = byId.get(parentOf.get(ancestor.spanID));
+        }
+        return usageSpans
+            .filter((candidate) => candidate.kind === 'CLIENT' && operationOf(candidate) === operation
+                && candidate.startNs <= span.startNs && candidate.endNs >= span.endNs)
+            .sort((a, b) => (a.endNs - a.startNs) - (b.endNs - b.startNs))[0] || null;
+    };
+    // 用量归属的 Agent：接收方 Span 取它自己的 gen_ai.agent.name，发起方 Span 取发起方 Agent
+    const usageAgentOf = (span) => (span.kind === 'CLIENT' ? callerAgentOf(span, byId, parentOf) : '') || tagsOf(span)[ATTR.agent] || '';
+
+    // 每一次 A2A 调用的明细；带扩展的调用就是 A2A-T 消息
+    const describeCall = (span) => {
         const tags = tagsOf(span);
-        const extension = tags[ATTR.extension];
+        const extension = tags[ATTR.extension] || '';
         const subtree = [span, ...subtreeOf(span)];
+        // 应用写入的终态（task.status、negotiation.result 等）原值；没有写入时为空字符串
+        const rawResult = TERMINAL[extension] ? tags[TERMINAL[extension].attr] : undefined;
+        // 发起方 Span：请求时间、响应时间和发起方的用量都取自它
+        const peer = span.kind === 'SERVER' ? clientPeerOf(span) : null;
+        const peerTags = peer ? tagsOf(peer) : {};
+        const peerStart = peer ? epochMs(peer.startNs) : undefined;
+        const peerEnd = peer ? epochMs(peer.endNs) : undefined;
         return {
             extension,
             operation: tags[ATTR.operation] || span.operationName,
             agent: tags[ATTR.agent] || '',
             type: tags[ATTR.taskType] || '',
+            object: tags[ATTR.taskObject] || '',
             topic: tags[ATTR.notificationTopic] || '',
             stage: tags[ATTR.authorizationStage] || '',
             authorizationOperation: tags[ATTR.authorizationOperation] || '',
             negotiationId: tags[ATTR.negotiationId] || '',
-            negotiationResult: String(tags[ATTR.negotiationResult] || '').trim().toLowerCase(),
             round: count(tags[ATTR.negotiationRound]),
             totalRounds: count(tags[ATTR.negotiationTotalRounds]),
+            result: rawResult == null ? '' : String(rawResult).trim().toLowerCase(),
             provider: tags[ATTR.provider] || '',
             model: tags[ATTR.model] || '',
-            inTok: count(tags[ATTR.inputTokens]),
-            outTok: count(tags[ATTR.outputTokens]),
+            inTok: count(tags[ATTR.inputTokens]) + count(peerTags[ATTR.inputTokens]),
+            outTok: count(tags[ATTR.outputTokens]) + count(peerTags[ATTR.outputTokens]),
+            tokensReported: reportsUsage(span) || Boolean(peer && reportsUsage(peer)),
+            requester: callerAgentOf(span, byId, parentOf),
+            responder: tags[ATTR.agent] || '',
+            // 请求方和响应方所在的服务的名字；只有发起方一侧的调用，发起方就是消息自己的 Span
+            requesterService: peer ? peer.service || '' : (span.kind === 'CLIENT' ? span.service || '' : ''),
+            responderService: span.kind === 'SERVER' ? span.service || '' : '',
+            requestedAt: peerStart == null ? epochMs(span.startNs) : peerStart,
+            respondedAt: peerEnd == null ? epochMs(span.endNs) : peerEnd,
             failed: TERMINAL[extension] ? outcome(span, extension, subtree, unknownStatuses) === 'failed' : subtree.some((s) => s.status === 'error'),
+            // 调用自己的 Span 是否出错，协议调用表和“调用错误率”按它统计
+            inError: span.status === 'error',
             startOffsetMs: span.startOffsetMs || 0,
-            durationMs: span.durationMs || 0,
+            // 耗时是请求到响应之间的时间；没有找到发起方 Span 时是接收方 Span 的耗时
+            durationMs: peerStart != null && peerEnd != null ? peerEnd - peerStart : (span.durationMs || 0),
         };
-    });
-
-    // Demo prompt generation on the sender is distinct from receiver model usage.
-    const demoClientUsage = (span, extension) => {
-        const parent = byId.get(parentOf.get(span.spanID));
-        const tags = tagsOf(span);
-        return tags[ATTR.extension] === extension && tags[ATTR.provider] === 'demo.mock'
-            && span.kind === 'CLIENT' && isA2aProtocolSpan(span) && !isStreamingChildSpan(span)
-            && !CLIENT_ONLY_NAMES.has(sideOperationOf(span))
-            && !(parent?.kind === 'CLIENT' && isA2aProtocolSpan(parent));
     };
-    const notificationUsage = all.filter((span) => {
-        const tags = tagsOf(span);
-        return demoClientUsage(span, 'notification-t')
-            || (tags[ATTR.extension] === 'notification-t' && tags[ATTR.provider] === 'demo.mock'
-                && span.kind === 'INTERNAL' && isSubstep(span));
-    }).reduce((total, span) => {
-        addTokens(total, span);
-        const topic = tagsOf(span)[ATTR.notificationTopic] || '';
-        const topicUsage = total.byTopic[topic] ||= { input: 0, output: 0 };
-        addTokens(topicUsage, span);
-        return total;
-    }, { input: 0, output: 0, byTopic: {} });
-    const authorizationUsage = all.filter((span) => demoClientUsage(span, 'authorization-t'))
-        .reduce((total, span) => {
-            addTokens(total, span);
-            const operation = tagsOf(span)[ATTR.authorizationOperation] || '';
-            const operationUsage = total.byOperation[operation] ||= { input: 0, output: 0 };
-            addTokens(operationUsage, span);
-            return total;
-        }, { input: 0, output: 0, byOperation: {} });
+    const protocolCalls = calls.map(describeCall);
+    const messages = protocolCalls.filter((call) => call.extension);
 
-    // 协商按 negotiation.id 去重；轮数优先取 total_rounds，没有时取该协商出现过的最大轮次
+    // 协商按 negotiation.id 去重；轮数优先取 total_rounds，没有时取该协商出现过的最大轮次。
+    // result 是判定的结果：应用写入 accepted / rejected / failed 时取它，没有写入而消息出错时为 failed，
+    // 其余为 in-progress（仍在进行，或没有写入结果）；reportedResult 是应用写入的原值，没有写入时为空字符串
+    const newNegotiation = (id, reported) => ({
+        id, reported, result: 'in-progress', reportedResult: '', rounds: 0, failed: false, inTok: 0, outTok: 0, tokensReported: false,
+        requesters: [], responders: [], requesterServices: [], responderServices: [], requestedAt: undefined, respondedAt: undefined,
+    });
+    const settle = (negotiation, result) => {
+        negotiation.result = result;
+        negotiation.failed = result === 'rejected' || result === 'failed';
+    };
     const negotiations = [];
     for (const message of messages.filter((m) => m.extension === 'negotiation-t')) {
         const id = message.negotiationId || `span-${messages.indexOf(message)}`;
         let negotiation = negotiations.find((n) => n.id === id);
         if (!negotiation) {
-            negotiation = { id, rounds: 0, result: 'in-progress', failed: false, inTok: 0, outTok: 0 };
+            negotiation = newNegotiation(id, Boolean(message.negotiationId));
             negotiations.push(negotiation);
         }
+        negotiation.reportedResult = negotiation.reportedResult || message.result;
         negotiation.rounds = Math.max(negotiation.rounds, message.totalRounds, message.round);
-        if (message.negotiationResult === 'accepted' || message.negotiationResult === 'rejected' || message.negotiationResult === 'failed') {
-            negotiation.result = message.negotiationResult;
-        } else if (message.failed) {
-            negotiation.result = 'failed';
-        }
-        negotiation.failed = negotiation.result === 'rejected' || negotiation.result === 'failed';
+        if (['accepted', 'rejected', 'failed'].includes(message.result)) settle(negotiation, message.result);
+        else if (message.failed) settle(negotiation, 'failed');
         negotiation.inTok += message.inTok;
         negotiation.outTok += message.outTok;
+        negotiation.tokensReported = negotiation.tokensReported || message.tokensReported;
+        for (const [list, name] of [[negotiation.requesters, message.requester], [negotiation.responders, message.responder],
+            [negotiation.requesterServices, message.requesterService], [negotiation.responderServices, message.responderService]]) {
+            if (name && !list.includes(name)) list.push(name);
+        }
+        negotiation.requestedAt = minTime(negotiation.requestedAt, message.requestedAt);
+        negotiation.respondedAt = maxTime(negotiation.respondedAt, message.respondedAt);
     }
 
-    // A negotiation result can be emitted after the request span has ended.
+    // 协商结果可能在请求 Span 结束之后才写入：写在带有 negotiation.id 的 INTERNAL Span 上
     for (const span of all) {
         const tags = tagsOf(span);
         if (span.kind !== 'INTERNAL' || tags[ATTR.extension] !== 'negotiation-t' || !tags[ATTR.negotiationId]) continue;
-        let negotiation = negotiations.find((n) => n.id === tags[ATTR.negotiationId]);
         const result = String(tags[ATTR.negotiationResult] || '').trim().toLowerCase();
         if (!['accepted', 'rejected', 'failed'].includes(result)) continue;
+        let negotiation = negotiations.find((n) => n.id === tags[ATTR.negotiationId]);
         if (!negotiation) {
-            negotiation = { id: tags[ATTR.negotiationId], rounds: 0, result: 'in-progress', failed: false, inTok: 0, outTok: 0 };
+            negotiation = newNegotiation(tags[ATTR.negotiationId], true);
             negotiations.push(negotiation);
         }
-        negotiation.result = result;
-        negotiation.failed = result !== 'accepted';
+        negotiation.reportedResult = result;
+        settle(negotiation, result);
         negotiation.rounds = Math.max(negotiation.rounds, count(tags[ATTR.negotiationTotalRounds]));
     }
 
-    // token：所有按规则计入的 A2A 协议 Span 上的用量
-    const tokens = calls.flatMap((span) => {
+    // token：一次调用两侧（发起方和接收方）Span 上各自的用量，发起方的用量归发起方 Agent；子步骤等非协议 Span 上的用量也计入
+    const tokens = usageSpans.flatMap((span) => {
         const tags = tagsOf(span);
         const base = {
-            agent: tags[ATTR.agent] || '',
+            agent: usageAgentOf(span),
             provider: tags[ATTR.provider] || '',
             model: tags[ATTR.model] || '',
             operation: tags[ATTR.operation] || span.operationName,
@@ -370,6 +471,12 @@ export function deriveBusinessMetrics(spans) {
         if (output) out.push({ ...base, tokenType: 'output', tokens: output });
         return out;
     });
+    // 写有用量属性的 Span，按 Agent 归属；用来区分“没有上报 token”和“上报的 token 为 0”
+    const tokenHolders = usageSpans.filter(reportsUsage).map((span) => ({
+        agent: usageAgentOf(span),
+        operation: tagsOf(span)[ATTR.operation] || span.operationName,
+        extension: tagsOf(span)[ATTR.extension] || '',
+    }));
 
     // 各 Agent 负责的步骤：该次执行的全部步骤 Span 按 workflow.step.owner_agent 分组，包含被委派的子工作流里的步骤
     const ownedSteps = new Map();
@@ -395,7 +502,7 @@ export function deriveBusinessMetrics(spans) {
         warnings.push(`${dangling.length} span(s) refer to a parent that is not in the trace`);
     }
     if (all.some(isStep)) {
-        const outside = calls.filter((s) => hasUsage(s) && !nearest(s, (x) => isStep(x) || isWorkflow(x)));
+        const outside = usageSpans.filter((s) => hasUsage(s) && !nearest(s, (x) => isStep(x) || isWorkflow(x)));
         if (outside.length) warnings.push(`${outside.length} A2A call span(s) with usage are not below any step; their tokens are counted for the run but not for a step`);
     }
     const unlistedOperations = [...calls.reduce((map, s) => {
@@ -410,7 +517,7 @@ export function deriveBusinessMetrics(spans) {
     for (const warning of warnings) warnOnce(warning);
 
     return {
-        root, steps, substeps, messages, negotiations, notificationUsage, authorizationUsage, tokens, agents, calls,
+        root, steps, substeps, messages, negotiations, tokens, tokenHolders, agents, calls, protocolCalls,
         ownedSteps: [...ownedSteps.values()], warnings, unlistedOperations, unknownStatuses: [...unknownStatuses],
     };
 }
@@ -434,11 +541,26 @@ export function resolveBusinessMetrics(derived, legacy = {}) {
         else if (tk.tokenType === 'output') total.output += tk.tokens;
         else { total.input += tk.tokens / 2; total.output += tk.tokens / 2; }
     }
+    // 回退数据没有 Span 时间戳：步骤的时刻由执行的开始时间和步骤的时间偏移得出
+    const legacyStart = Date.parse(legacy.startedAt);
+    const legacyTimes = (s) => {
+        const startMs = Number.isFinite(legacyStart) ? legacyStart + (s.startOffsetMs || s.offset || 0) : undefined;
+        return { startMs, endMs: startMs == null ? undefined : startMs + (s.durationMs || 0) };
+    };
+    const useLegacyTokens = !derived.tokenHolders.length;
     return {
         ...derived,
-        steps: derived.steps.length ? derived.steps : items(legacy.steps).map((s) => ({ ...s, tokens: s.tokens || tokensOfAgent[s.owner] || noTokens })),
-        substeps: derived.substeps.length ? derived.substeps : items(legacy.substeps).map((s) => ({ ...s, tokens: s.tokens || tokensOfAgent[s.agent] || noTokens })),
-        tokens: derived.tokens.length ? derived.tokens : legacyTokens,
+        steps: derived.steps.length ? derived.steps : items(legacy.steps).map((s) => ({
+            ...s, tokens: s.tokens || tokensOfAgent[s.owner] || noTokens,
+            tokensReported: Boolean(s.tokens || tokensOfAgent[s.owner]),
+            agents: s.owner ? [s.owner] : [], collaboration: s.owner ? 'single' : 'unknown', calls: 0, ...legacyTimes(s),
+        })),
+        substeps: derived.substeps.length ? derived.substeps : items(legacy.substeps).map((s) => ({
+            ...s, tokens: s.tokens || tokensOfAgent[s.agent] || noTokens, tokensReported: Boolean(s.tokens || tokensOfAgent[s.agent]),
+        })),
+        tokens: useLegacyTokens ? legacyTokens : derived.tokens,
+        // 回退数据的 token 只按 Agent 给出，所以只保留 Agent
+        tokenHolders: useLegacyTokens ? legacyTokens.map((tk) => ({ agent: tk.agent, operation: '', extension: '' })) : derived.tokenHolders,
         agents: derived.agents.length ? derived.agents : items(legacy.agents),
     };
 }

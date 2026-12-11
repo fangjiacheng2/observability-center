@@ -180,9 +180,9 @@ function computeMetrics(tasks) {
     const okCount = tasks.filter((t) => t.status !== 'error').length;
     const errCount = total - okCount;
     const successRate = total ? (okCount / total) * 100 : 0;
-    // 自动化率：只有明确标记为全自动（automated === true）的执行才算自动化；
-    // 「未上报」的执行按未自动化计（与《业务指标视图.md》一致：未传该标记的执行按未自动化计）
-    const automated = tasks.filter((t) => t.automated === true).length;
+    // 自动化率：没有标记为含人工（automated === false）的执行都算自动化；
+    // 「未上报」的执行按全自动计，与执行列表的自动化列一致
+    const automated = tasks.filter((t) => t.automated !== false).length;
     const automationRate = total ? (automated / total) * 100 : 0;
     const durs = tasks.map((t) => t.durationMs || 0).sort((a, b) => a - b);
     const p95 = durs.length ? durs[Math.min(durs.length - 1, Math.floor(durs.length * 0.95))] : 0;
@@ -217,7 +217,7 @@ function sortValue(row, key) {
     }
     if (key === 'duration') return typeof row.durationMs === 'number' ? row.durationMs : null;
     if (key === 'steps') return rowSteps(row);
-    if (key === 'automated') return row.automated === true ? 0 : row.automated === false ? 1 : null;
+    if (key === 'automated') return row.automated === false ? 1 : 0;
     if (key === 'token') return rowTokens(row);
     return null;
 }
@@ -374,12 +374,12 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
 
     const total = cur.total;
 
-    // 状态筛选的三类互斥：成功 / 失败 / 已取消（未上报自动化的执行只归在「全部」里）
+    // 状态筛选的三类互斥：成功 / 失败 / 已取消；自动化筛选分为全自动 / 含人工，未上报的执行按全自动计
     const filtered = tasks.filter((t) => {
         if (statusFilter === 'ok' && (t.status === 'error' || t.status === 'cancelled')) return false;
         if (statusFilter === 'error' && t.status !== 'error') return false;
         if (statusFilter === 'cancelled' && t.status !== 'cancelled') return false;
-        if (autoFilter === 'auto' && t.automated !== true) return false;
+        if (autoFilter === 'auto' && t.automated === false) return false;
         if (autoFilter === 'manual' && t.automated !== false) return false;
         if (typeFilter !== 'all' && t.taskType !== typeFilter) return false;
         return true;
@@ -572,13 +572,14 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                 })}
                             </div>
                             {rows.map((row) => {
-                                // 自动化取列表接口的 automated；接口没有返回时显示「未上报」或 —，不拿其它字段顶替
+                                // 自动化取列表接口的 automated；接口没有返回时按全自动显示
+                                // 行以执行 ID 标识（列表接口的 runId 为必填项）：同一工作流的多次执行工作流 ID 相同，不能用它标识行
                                 const steps = rowSteps(row);
                                 const tTokens = rowTokens(row);
-                                const autoCls = row.automated === true ? 'obs-pill-ok' : row.automated === false ? 'obs-pill-warn' : 'obs-pill-neutral';
-                                const autoKey = row.automated === true ? 'common.auto.full' : row.automated === false ? 'common.auto.manual' : 'common.auto.unreported';
+                                const autoCls = row.automated === false ? 'obs-pill-warn' : 'obs-pill-ok';
+                                const autoKey = row.automated === false ? 'common.auto.manual' : 'common.auto.full';
                                 return (
-                                    <div key={row.taskId} className={`obs-task-row ${row.status === 'error' ? 'obs-task-row-err' : ''}`} onClick={() => onOpen(row)} role="button" tabIndex={0}
+                                    <div key={row.runId} className={`obs-task-row ${row.status === 'error' ? 'obs-task-row-err' : ''}`} onClick={() => onOpen(row)} role="button" tabIndex={0}
                                         onKeyDown={(e) => { if (e.key === 'Enter') onOpen(row); }}>
                                         <div className="obs-task-title">
                                             <span className="obs-task-name">{workflowTitle(row)}</span>
