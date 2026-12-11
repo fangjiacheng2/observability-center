@@ -225,10 +225,62 @@ span 字段（实测）：`traceId` / `spanId` / `flags` / `name` / `kind` /
 | `signals` | Prometheus range 序列数组，信号名对应附录 A 的 Prometheus 序列名 |
 | `charts` | 实测可能为 `null`——图表由前端从 `series` 生成（附录 B） |
 
+## 7. 服务级指标窗口查询接口
+
+`POST <baseUrl>/api/v1/observability/metrics/window`
+
+服务级窗口统计（跨 run：Counter / native Histogram 的窗口增量），窗口边界
+`(from, to]`、最长 24h，服务端向前最多回看约 1h 基线。插件在详情页 workflow 卡
+的「近 24h」区块消费（`obs-api.js` 的 `getMetricWindow` 方法）：60s TTL 缓存、
+失败清键重试、同一 (service, type) 的根卡共享请求。
+
+**请求体**（JSON）：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `service` | string | 否 | 选填：服务名，精确匹配 Prometheus `service_name` 标签（≤200 字符）；**缺省 = 跨全部服务查询**（`dimensions` 会含 `service_name`） |
+| `metric` | string | 是 | 内置别名（插件用 `workflowDuration` / `workflowCount`）或 Prom 实际指标名 |
+| `type` | string | 按情况 | 用实际指标名时必填：`counter` / `histogram` / `gauge` |
+| `from` / `to` | string | 是 | 带时区 ISO 8601；插件传当前时间往前 24h |
+
+**响应**（histogram 形态，2026-12-10 实测）：
+
+```json
+{
+  "scope": "service",
+  "window": { "from": "…", "to": "…", "bounds": "(from,to]" },
+  "metric": "workflowDuration", "type": "histogram",
+  "groups": [ {
+    "dimensions": { "gen_ai_agent_a2at_workflow_type": "…", "gen_ai_agent_a2at_workflow_status": "…", "…": "…" },
+    "count": 2.0, "unit": "ms", "sum": 6183.0, "average": 3091.5,
+    "buckets": [ { "lower": "3065.76…", "upper": "3074.07…", "boundary": 0, "count": 1.0 } ],
+    "quality": { "status": "…", "reasons": [ "…" ] }
+  } ],
+  "partial": true,
+  "sourceStatus": { }
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+| `groups` | 按保留标签分组；histogram 组的 `count` / `sum` 为窗口增量（插件不用服务端算好的 `average`） |
+| `buckets` | **实测可为非 `null`**：`{lower, upper, boundary, count}` 对象数组，`lower` / `upper` 为全精度**字符串数值**；窗口桶差值未覆盖该组时为 `null` |
+| `quality` / `partial` | 服务端交付质量信息（交付证据、采样边界等）；插件当前不消费 |
+
+插件消费约定（`src/services/prom-query.js` 窗口 fetcher，均为实测行为）：
+
+- duration 区块：groups 按根卡的 `gen_ai_agent_a2at_workflow_type` 过滤同类型组，
+  跨组求和 `count` / `sum`、桶按 `lower|upper` 键归并计数；`buckets` 为 `null`
+  或空时降级为「n 次 / 均值」统计行（不算查询失败）；
+- count 区块：按 `workflowCount` 全服务查询，groups 按 (type, status) 聚合，
+  `value` 为 `null` 的组（`overlapping_lifecycles` 等无效组）跳过；
+- 数值与桶边界均经 `Number()` 收敛（字符串数值 → number），非有限值丢弃；
+- 错误体 `{error: {code, message}}` 解包：优先取 `message`，缺省取 `code`。
+
 ## 附录 A：数据信号字典
 
-观测 SDK 暴露的 **18 个 A2A-T 信号**（来源：信号目录 `a2at.yaml` / `workflow.yaml` /
-`agent.yaml`），按详情页维度分组：A2A-T 消息 10 / 协作工作流 4 / Agent 4。
+观测 SDK 暴露的 **17 个 A2A-T 信号**（来源：信号目录 `a2at.yaml` / `workflow.yaml` /
+`agent.yaml`），按详情页维度分组：A2A-T 消息 9 / 协作工作流 4 / Agent 4。
 
 表中「查询服务基名」为接口实际返回的序列名基干：**histogram 型返回
 `<基名>_count` / `<基名>_sum` / `<基名>_bucket` 三件套**（均值 =
@@ -240,7 +292,7 @@ span 字段（实测）：`traceId` / `spanId` / `flags` / `name` / `kind` /
 `src/services/metric-map.js` 的 `NAME_TO_BASE` 为同名映射（供测试与可用性
 检查使用）。
 
-### A.1 A2A-T 消息（10 个）
+### A.1 A2A-T 消息（9 个）
 
 #### gen_ai.client.operation.duration
 
@@ -336,40 +388,33 @@ string，选填）。
 | `notification.topic` | `gen_ai.agent.a2at.notification.topic` | string | 否 | |
 | `notification.result` | `gen_ai.agent.a2at.notification.result` | string | 否 | `sent` / `failed` |
 
-#### gen_ai.agent.a2at.authorization.preauthorize.count
+#### gen_ai.agent.a2at.authorization.count
 
 | 项 | 值 |
 |---|---|
-| 查询服务基名 | `gen_ai_agent_a2at_authorization_preauthorize_count_total` |
+| 查询服务基名 | `gen_ai_agent_a2at_authorization_count_total` |
 | 类型 / 单位 | counter / — |
 
-预授权次数：操作执行前按授权策略完成的预授权检查次数，按策略操作类型
+授权次数：Authorization-T 各阶段的授权次数累计，必填 `authorization.stage`
+（如 `preauthorize` / `execute`）区分预授权与授权执行，按策略操作类型
 （新增 / 修改 / 删除）统计，反映安全管控强度。
 
 | 属性名 | OTel 全名 | 类型 | 必填 | 取值 |
 |---|---|---|---|---|
+| `authorization.stage` | `gen_ai.agent.a2at.authorization.stage` | string | 是 | 如 `preauthorize` / `execute` |
 | `authorization.policy.operation.type` | `gen_ai.agent.a2at.authorization.policy.operation.type` | string | 否 | |
 | `authorization.result` | `gen_ai.agent.a2at.authorization.result` | string | 否 | `allowed` / `denied` / `error` |
 
-#### gen_ai.agent.a2at.authorization.preauthorize.duration
+#### gen_ai.agent.a2at.authorization.duration
 
 | 项 | 值 |
 |---|---|
-| 查询服务基名 | `gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds` |
+| 查询服务基名 | `gen_ai_agent_a2at_authorization_duration_milliseconds` |
 | 类型 / 单位 | histogram / ms |
 
-预授权耗时：单次预授权策略检查的处理时长，反映授权链路对操作时延的额外开销。
-属性同上（`authorization.policy.operation.type` / `authorization.result`）。
-
-#### gen_ai.agent.a2at.authorization.execute.count
-
-| 项 | 值 |
-|---|---|
-| 查询服务基名 | `gen_ai_agent_a2at_authorization_execute_count_total` |
-| 类型 / 单位 | counter / — |
-
-授权执行次数：完成授权后实际执行的操作次数，与预授权次数对比可看出授权通过率。
-属性同上（`authorization.policy.operation.type` / `authorization.result`）。
+授权耗时：单次授权的处理时长分布，按 `authorization.stage` 区分各授权阶段，
+反映授权链路对操作时延的额外开销。属性同上（`authorization.stage` /
+`authorization.policy.operation.type` / `authorization.result`）。
 
 ### A.2 协作工作流（4 个）
 
@@ -524,7 +569,7 @@ Agent 子步骤终态次数，按 Agent 和执行状态统计。属性同上
 四个接口全部成功后由适配层组装为完整任务视图（业务观测的步骤 / Token 亦由此
 派生）；任一失败则详情页显示错误与排查建议。
 
-**Metric 页签的指标取数另走 run 级快照**（API 模式下 18 张指标卡共享）：
+**Metric 页签的指标取数另走 run 级快照**（API 模式下 17 张指标卡共享）：
 
 ```text
 进入 Metric 页签
@@ -536,6 +581,21 @@ Agent 子步骤终态次数，按 Agent 和执行状态统计。属性同上
 详情加载时的 `getMetrics`（`windowMin: 5`）用于派生业务观测数据与图表兜底；
 Metric 页签挂载后改用快照请求（整页 1 个请求取代每卡 1 个，页签切换 / 重选
 同一 run 命中缓存零请求；失败不缓存，重新挂载即重试）。
+
+**详情页 workflow 卡的「近 24h」区块另走服务级窗口查询**（跨 run 统计）：
+
+```text
+详情页 workflow 卡挂载
+  ├─ POST /api/v1/observability/metrics/window
+  │        { service, metric: "workflowDuration", from: now-24h, to: now }
+  │        → duration 卡：同类型直方图（buckets）或次数/均值统计行（降级）
+  └─ POST /api/v1/observability/metrics/window
+           { metric: "workflowCount", from: now-24h, to: now }
+           → count 卡：类型 × 状态热力图
+```
+
+两类窗口查询各自 60s TTL 缓存（run 窗口快照之外的第二条取数链路）；
+失败显示错误行，不静默清零。
 
 ## 前端内部路由清单
 

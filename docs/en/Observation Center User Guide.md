@@ -46,7 +46,7 @@ The Observation Center is **observation only (read-only)**:
 
 - It displays Trace / Log / Metric data returned by the query service plus
   derived statistics;
-- It provides the dictionary of the 18 A2A-T signals (Signal Dictionary tab).
+- It provides the dictionary of the 17 A2A-T signals (Signal Dictionary tab).
 
 It does **not**:
 
@@ -212,10 +212,10 @@ Log tabs:
 | Dimension | Observed objects | Signals |
 |---|---|---|
 | Collaborative Workflow | Workflow and step execution (workflow / step) | 4 |
-| A2A-T Messages | A2A protocol operations and the task-t / negotiation-t / notification-t / authorization-t extensions | 10 |
+| A2A-T Messages | A2A protocol operations and the task-t / negotiation-t / notification-t / authorization-t extensions | 9 |
 | Agent | Agent substeps and model token usage | 4 |
 
-18 A2A-T signals in total; the definition of each signal (OTel name,
+17 A2A-T signals in total; the definition of each signal (OTel name,
 Prometheus series base name, type, unit, meaning, attribute details) is
 available in the detail page's Signal Dictionary tab or in
 [Appendix A of the API Reference](./Observation%20Center%20API%20Reference.md).
@@ -290,7 +290,7 @@ click "»" to expand to about 1/4 width):
 Messages → Agent dimension blocks vertically):
 
 1. **Metric**: a collection-info row at the top (interval / retention / data
-   source), followed by the 18 signal cards (10 message / 4 workflow / 4 agent,
+   source), followed by the 17 signal cards (9 message / 4 workflow / 4 agent,
    grouped by dimension block). Each card shows the metric name / type /
    meaning plus a per-category column chart: duration-shaped cards plot the
    average, count-shaped cards plot grouped totals (failed segments stacked in
@@ -298,6 +298,16 @@ Messages → Agent dimension blocks vertically):
    hovering a bar shows the non-category label values, status splits, and
    count / sum. With mock data, cards show sampled values plus cumulative le
    buckets.
+   The two workflow cards (duration / count) each carry a "last 24h" block
+   (a cross-run service-level window statistic, complementing the per-run
+   values above): the duration card shows a same-type duration histogram,
+   degrading to an "N executions · X ms average" stats line when the interface
+   returns no distribution buckets; the count card shows a type × status
+   heat map (row/column heads are raw metric values; hover for the full
+   values). The current execution is marked in the highlights: the amber bar
+   on the duration card = the bucket this run's duration falls into, and the
+   blue headers on the count card = the type column / status row of this
+   workflow.
 2. **Trace**: the span tree (parent-child nesting + guide lines). Nodes carry
    kind badges (Client / Server / Internal…), inline time bars, duration /
    status, a highlighted spanID badge (click to copy and select the row), and
@@ -309,7 +319,7 @@ Messages → Agent dimension blocks vertically):
    agent / native logs, four groups); the log list and the right-side
    attribute viewer are split into two independently scrolling panes; click a
    log row or its "属性" (attributes) button to view log_attributes chips.
-4. **Signal Dictionary**: definitions and attribute details of all 18 signals
+4. **Signal Dictionary**: definitions and attribute details of all 17 signals
    (OTel name + Prometheus series base name, type / unit, meaning, attribute
    name / OTel full name / type / required / values), grouped by dimension;
    sampled values and charts are on the Metric tab.

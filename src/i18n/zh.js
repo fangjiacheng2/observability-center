@@ -472,7 +472,8 @@ export const zh = {
     'rs.mv.wf24hEmpty': '近 24h 无本类型观测。',
     'rs.mv.wf24hStats': '执行 {n} 次 · 平均 {avg} ms',
     'rs.mv.wfStatus.running': '运行中',
-    'rs.mv.wfCnt24hTitle': '近 24h · 类型×状态数量分布',
+    'rs.mv.wfCnt24hTitle': '近 24h · 所有类型工作流状态数量分布',
     'rs.mv.wfCnt24hEmpty': '近 24h 无工作流观测。',
     'rs.mv.wfCntRowHead': '状态＼类型',
+    'rs.mv.wf24hMark': '本次执行所在桶',
 };

@@ -17,10 +17,11 @@ import {
     bucketHeader,
     displayGrid,
     groupByDim,
+    markColumnIndex,
 } from '../services/prom-query';
 import { rootWorkflowSpans } from '../lib/span';
 import { niceMax, unitLabel, fmtTime } from '../lib/format';
-import { metricDesc, t, workflowTitle } from '../i18n';
+import { metricDesc, t } from '../i18n';
 
 /**
  * 三分类指标视图（docs/指标展示设计.md §4，metric-catalog 的 views spec 驱动）：
@@ -42,10 +43,10 @@ const SERIES_PALETTE = ['#2563eb', '#7c3aed', '#0891b2', '#059669', '#d97706', '
 /** 维度取值（label 缺失 → MISSING，展示为「（无值）」占位，设计 §7）。 */
 const displayValue = (v) => (v === MISSING ? t('rs.mv.noValue') : v);
 
-/** 类目标签截断（同 finalized-metric-cards 口径：len ≤ 9 原样，否则头 2 … 尾 6）。 */
+/** 类目标签截断：len ≤ 22 原样，否则头 6 … 尾 15（保留可辨识的尾部，如 *_WAIMO_Package）。 */
 const truncLabel = (s) => {
     const v = String(s ?? '');
-    return v.length <= 9 ? v : `${v.slice(0, 2)}…${v.slice(-6)}`;
+    return v.length <= 22 ? v : `${v.slice(0, 6)}…${v.slice(-15)}`;
 };
 
 /** 语义色：failedValues 命中 → 红；枚举已知（或无枚举）→ 蓝；枚举外未知值 → 琥珀。 */
@@ -149,13 +150,14 @@ function GridLines({ scaleMax, yUnit }) {
     );
 }
 
-/** 分组柱图（直方图（维度 tab / 筛选 tab）、count 柱状形态共用）。
+/** 分组柱图（直方图（维度 tab / 筛选 tab）、count 柱状形态、24h 窗口直方图共用）。
  *  columns: [{ id, label, labelTitle?, title? }]，series: [{ key, color, cells: Map<id, value> }]，
  *  列的标签 / tooltip 由调用方生成（直方图传桶下界，count 传类目）；
  *  yUnit 顶部 y 轴单位，xUnit 尾部 x 轴单位 chip；series key 为空串时不进 tooltip。
+ *  highlightId（可选）= 命中列 id：该列柱子琥珀色 + 标签加粗（24h 直方图标记本 run 所在桶）。
  *  绘图区最小宽度按「列数 × 单列最小宽」计，单列宽随系列数放大（每系列 12px 柱 + 1px 间距）：
  *  列是 min-width:0 的 flex 项，宽度算少了列会被压到比柱组窄，柱子越列溢出、相邻桶重叠。 */
-function GroupedBars({ columns, series, yUnit, xUnit }) {
+function GroupedBars({ columns, series, yUnit, xUnit, highlightId }) {
     const maxCount = Math.max(1, ...series.flatMap((s) => columns.map((c) => s.cells.get(c.id) || 0)));
     const scaleMax = niceMax(maxCount);
     const colW = Math.max(BAR_COL_MIN, series.length * 13 + 4);
@@ -166,6 +168,7 @@ function GroupedBars({ columns, series, yUnit, xUnit }) {
             <div className="obs-mv-bars">
                 {columns.map((col) => {
                     const tip = series.filter((s) => s.key).map((s) => `${displayValue(s.key)}: ${s.cells.get(col.id) || 0}`).join(' / ');
+                    const hl = highlightId != null && highlightId === col.id;
                     return (
                         <div key={col.id} className="obs-mv-barcol" title={[col.title, tip].filter(Boolean).join(' ')}>
                             <div className="obs-mv-bargroup">
@@ -174,12 +177,12 @@ function GroupedBars({ columns, series, yUnit, xUnit }) {
                                     return (
                                         <div key={s.key} className="obs-mv-barwrap">
                                             {c > 0 && <span className="obs-mv-bar-num">{Math.round(c)}</span>}
-                                            <div className="obs-mv-bar" style={{ height: `${barHeight(c, scaleMax)}px`, background: s.color, opacity: c ? 1 : 0.45 }} />
+                                            <div className="obs-mv-bar" style={{ height: `${barHeight(c, scaleMax)}px`, background: hl ? STATUS_AMBER : s.color, opacity: c ? 1 : 0.45 }} />
                                         </div>
                                     );
                                 })}
                             </div>
-                            <div className="obs-mv-barlabel" title={col.labelTitle}>{col.label}</div>
+                            <div className={hl ? 'obs-mv-barlabel obs-mv-barlabel-hl' : 'obs-mv-barlabel'} title={col.labelTitle}>{col.label}</div>
                         </div>
                     );
                 })}
@@ -451,6 +454,8 @@ function WorkflowBody({ rows, metric, spans }) {
         return ka < kb ? -1 : ka > kb ? 1 : 0;
     });
     // count 卡在根值面板之后追加 24h 热力图区块（卡级，跨全部根/类型）；duration 的 24h 区块在根面板内。
+    // 根的 {type, status} 集合传给热力图做表头高亮（本工作流所在行列）。
+    const rootHighlights = [];
     return (
         <>
             {roots.map((root) => {
@@ -479,6 +484,7 @@ function WorkflowBody({ rows, metric, spans }) {
         const autoVal = pick(WF_AUTO_LABEL);
         const restEntries = dimEntries.filter(([k]) => k !== WF_STATUS_LABEL && k !== WF_AUTO_LABEL);
         const service = candidates[0]?.m?.service_name;
+        rootHighlights.push({ type: rootType, status: statusVal != null ? String(statusVal) : null });
         return (
             <div key={root.spanID} className="obs-mv-panel">
                 <div className="obs-mv-root-head">
@@ -501,19 +507,24 @@ function WorkflowBody({ rows, metric, spans }) {
                         {!dimEntries.length && <div className="obs-mv-attr"><span className="obs-mv-attr-k">{WF_TYPE_LABEL}</span><span className="obs-mv-attr-v">{rootType}</span></div>}
                     </div>
                 )}
-                {isDuration && service && <WorkflowWindow24h metric={metric} service={service} type={rootType} />}
+                {isDuration && service && <WorkflowWindow24h metric={metric} service={service} type={rootType} markValue={Math.round(value)} />}
             </div>
         );
             })}
-            {!isDuration && <WorkflowWindowCounts />}
+            {!isDuration && <WorkflowWindowCounts highlights={rootHighlights} />}
         </>
     );
 }
 
 /** workflow.count 的 24h 窗口热力图（卡级，堆叠在根值面板之后）：类型 × 状态数量分布，
- *  automated / job 聚合掉；无 service 全服务查询。接口尚未放开无 service 查询时显示
- *  错误行（查询失败的退化展示），放开后自动变热力图。 */
-function WorkflowWindowCounts() {
+ *  automated / job 聚合掉；不传 service = 跨全部服务查询（后端已支持）。
+ *  highlights = 根的 {type, status} 集合：命中表头高亮（蓝，同 tab 激活色系）。
+ *  表头词汇口径（刻意与根面板胶囊并存）：胶囊走用户词汇（「成功」，列表页口径，
+ *  见 WF_STATUS_PILLS）；热力图行列头用 Prom label 原始值（completed / 类型串，
+ *  与跨 run 聚合数据层对账口径一致），tooltip 放完整原始值。 */
+function WorkflowWindowCounts({ highlights = [] }) {
+    const hlTypes = new Set(highlights.map((h) => h.type));
+    const hlStatuses = new Set(highlights.map((h) => h.status).filter(Boolean));
     const [state, setState] = useState({ status: 'loading' });
     useEffect(() => {
         let alive = true;
@@ -538,34 +549,36 @@ function WorkflowWindowCounts() {
             {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wfCnt24hEmpty')}</div>}
             {state.status === 'error' && <div className="obs-mv-wf24h-stats obs-wfd-error" role="alert">{t('rs.fmc.error', { message: state.message })}</div>}
             {state.status === 'ok' && (
-                <table className="obs-mv-table">
-                    <thead>
-                        <tr>
-                            <th className="obs-mv-rowhead">{t('rs.mv.wfCntRowHead')}</th>
-                            {state.types.map((ty) => (
-                                <th key={ty} title={ty}>{truncLabel(workflowTitle({ taskType: ty, title: ty }))}</th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {state.statuses.map((st) => (
-                            <tr key={st}>
-                                <td className="obs-mv-rowhead" title={st}>{statusPillText(st)}</td>
-                                {state.types.map((ty) => {
-                                    const v = state.cells.get(`${ty}|${st}`) || 0;
-                                    const alpha = v ? 0.12 + 0.6 * (v / maxCell) : 0;
-                                    return (
-                                        <td key={ty} className="obs-mv-cell"
-                                            title={`${statusPillText(st)} · ${workflowTitle({ taskType: ty, title: ty })} · ${Math.round(v)}`}
-                                            style={{ background: v ? `rgba(37, 99, 235, ${alpha})` : undefined }}>
-                                            {v ? Math.round(v) : <span className="obs-mv-zero">—</span>}
-                                        </td>
-                                    );
-                                })}
+                <div className="obs-mv-table-scroll">
+                    <table className="obs-mv-table">
+                        <thead>
+                            <tr>
+                                <th className="obs-mv-rowhead">{t('rs.mv.wfCntRowHead')}</th>
+                                {state.types.map((ty) => (
+                                    <th key={ty} title={ty} className={hlTypes.has(ty) ? 'obs-mv-th-hl' : undefined}>{truncLabel(ty)}</th>
+                                ))}
                             </tr>
-                        ))}
-                    </tbody>
-                </table>
+                        </thead>
+                        <tbody>
+                            {state.statuses.map((st) => (
+                                <tr key={st}>
+                                    <td className={hlStatuses.has(st) ? 'obs-mv-rowhead obs-mv-th-hl' : 'obs-mv-rowhead'} title={st}>{truncLabel(st)}</td>
+                                    {state.types.map((ty) => {
+                                        const v = state.cells.get(`${ty}|${st}`) || 0;
+                                        const alpha = v ? 0.12 + 0.6 * (v / maxCell) : 0;
+                                        return (
+                                            <td key={ty} className="obs-mv-cell"
+                                                title={`${st} · ${ty} · ${Math.round(v)}`}
+                                                style={{ background: v ? `rgba(37, 99, 235, ${alpha})` : undefined }}>
+                                                {v ? Math.round(v) : <span className="obs-mv-zero">—</span>}
+                                            </td>
+                                        );
+                                    })}
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
             )}
         </div>
     );
@@ -593,7 +606,7 @@ function statsLine(template, n, avg) {
     return parts;
 }
 
-function WorkflowWindow24h({ metric, service, type }) {
+function WorkflowWindow24h({ metric, service, type, markValue }) {
     const [state, setState] = useState({ status: 'loading' });
     useEffect(() => {
         let alive = true;
@@ -617,7 +630,7 @@ function WorkflowWindow24h({ metric, service, type }) {
             {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wf24hEmpty')}</div>}
             {state.status === 'error' && <div className="obs-mv-wf24h-stats obs-wfd-error" role="alert">{t('rs.fmc.error', { message: state.message })}</div>}
             {state.status === 'ok' && (state.buckets && state.buckets.length
-                ? <WindowBars buckets={state.buckets} metric={metric} />
+                ? <WindowBars buckets={state.buckets} metric={metric} markValue={markValue} />
                 : (
                     <div className="obs-mv-wf24h-stats">
                         {statsLine(t('rs.mv.wf24hStats', { n: STATS_NUM, avg: STATS_AVG }), Math.round(state.count), Math.round(state.sum / state.count))}
@@ -629,19 +642,31 @@ function WorkflowWindow24h({ metric, service, type }) {
 
 /** 24h 窗口桶 → 单系列直方图（复用 displayGrid 粗化与 GroupedBars，口径同维度 tab 直方图）。
  *  fetchWorkflowWindowHistogram 返回对象桶（{lower, upper, count}），与 displayGrid 契约一致；
- *  系列 cells 直接用 displayGrid 的归并结果，列 id 与数据 key 同源（同为网格 idx）。 */
-function WindowBars({ buckets, metric }) {
+ *  系列 cells 直接用 displayGrid 的归并结果，列 id 与数据 key 同源（同为网格 idx）。
+ *  markValue = 本 run 的耗时 ms：markColumnIndex（prom-query，桶下界映射，供单测锚定）
+ *  定位列，命中列琥珀柱 + 迷你图例；不在图内不高亮。 */
+function WindowBars({ buckets, metric, markValue }) {
     const { width, cells } = useMemo(() => displayGrid([buckets]), [buckets]);
     const colIdxs = useMemo(() => [...cells.keys()].sort((a, b) => a - b), [cells]);
+    const markIdx = markColumnIndex(buckets, markValue, width);
+    const highlightId = markIdx != null && cells.has(markIdx) ? markIdx : null;
     if (!colIdxs.length) return null;
     const columns = colIdxs.map((idx) => {
         const label = bucketHeader(gridLower(idx, width));
         return { id: idx, label, title: `[${label} ${unitLabel(metric.unit, t)} …]` };
     });
     return (
-        <div className="obs-mv-bars-scroll">
-            <GroupedBars columns={columns} series={[{ key: '', color: STATUS_BLUE, cells }]} yUnit={t('rs.mv.yUnit')} xUnit={unitLabel(metric.unit, t)} />
-        </div>
+        <>
+            <div className="obs-mv-bars-scroll">
+                <GroupedBars columns={columns} series={[{ key: '', color: STATUS_BLUE, cells }]} yUnit={t('rs.mv.yUnit')} xUnit={unitLabel(metric.unit, t)} highlightId={highlightId} />
+            </div>
+            {highlightId != null && (
+                <div className="obs-mv-wf24h-mark">
+                    <span className="obs-mv-dot" style={{ background: STATUS_AMBER }} />
+                    {t('rs.mv.wf24hMark')}
+                </div>
+            )}
+        </>
     );
 }
 

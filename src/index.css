@@ -2597,7 +2597,8 @@ html.dark .obs-pill-ext {
 /* 维度 tab 直方图横向滚动区：绘图区 minWidth 由 GroupedBars 按列数×列宽（含系列占位）计算，柱不压扁、不越列。 */
 .obs-mv-bars-scroll { overflow-x: auto; overflow-y: hidden; }
 .obs-mv-panel { margin-top: 8px; }
-/* workflow.count 24h 热力图表格（行=status，列=type，格=执行次数，背景 alpha 着色）。 */
+/* workflow.count 24h 热力图表格（行=status，列=type，格=执行次数，背景 alpha 着色）；表头截断（hover 全名），过宽横向滚动。 */
+.obs-mv-table-scroll { overflow-x: auto; }
 .obs-mv-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .obs-mv-table th, .obs-mv-table td { border: 1px solid rgba(127, 127, 127, 0.35); padding: 2px 4px; text-align: center; }
 .obs-mv-table th { background: rgba(127, 127, 127, 0.12); font-weight: 500; color: rgba(127, 127, 127, 0.95); border-bottom: 1px solid rgba(127, 127, 127, 0.45); white-space: nowrap; }
@@ -2640,6 +2641,14 @@ html.dark .obs-mv-table th { background: rgba(127, 127, 127, 0.18); }
 .obs-mv-wf24h-stats { font-size: 12px; color: rgba(127, 127, 127, 0.95); }
 /* 降级统计行里的数值强调（正文 12px 常规）。 */
 .obs-mv-wf24h-num { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+/* 24h 直方图命中列的琥珀柱图例说明。 */
+.obs-mv-wf24h-mark { display: flex; align-items: center; gap: 4px; font-size: 11px; color: rgba(127, 127, 127, 0.9); margin-top: 4px; }
+/* 热力图/直方图的本工作流高亮：表头蓝（同 tab 激活色系），命中柱琥珀。
+ * 特异度用 .obs-mv-table .obs-mv-th-hl（0,2,0）：单类会被 .obs-mv-table th（0,1,1）
+ * 的 color/字重/背景压掉（列头实测全灰）；暗色分支再压过 html.dark th（0,2,1）。 */
+.obs-mv-table .obs-mv-th-hl { color: #2563eb; font-weight: 600; border-color: rgba(37, 99, 235, 0.55); background: rgba(37, 99, 235, 0.08); }
+html.dark .obs-mv-table .obs-mv-th-hl { background: rgba(37, 99, 235, 0.2); }
+.obs-mv-barlabel-hl { color: #d97706; font-weight: 600; }
 .obs-mv-attrs { margin-top: 6px; display: flex; flex-direction: column; gap: 2px; }
 .obs-mv-attr { display: flex; gap: 8px; font-size: 13px; }
 .obs-mv-attr-k { color: rgba(127, 127, 127, 0.95); font-family: monospace; }

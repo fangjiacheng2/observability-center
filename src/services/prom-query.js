@@ -354,10 +354,11 @@ const WINDOW_TTL_MS = 60_000;
 const windowCache = new Map(); // service|type → { promise, ts }
 
 /**
- * workflow.count 的 24h 窗口分布：不指定 service（全服务），groups 按 (type, status)
- * 聚合——automated / job 求和掉，value 为 null 的组（overlapping_lifecycles 等）跳过。
- * 返回 { from, to, types, statuses, cells }（cells: Map<'type|status' → count>）。
- * 60s TTL 缓存；接口尚未放开无 service 查询时抛错，调用方显示错误行（放开后自动可用）。
+ * workflow.count 的 24h 窗口分布：不指定 service（跨全部服务，后端已支持，
+ * dimensions 含 service_name 但不消费），groups 按 (type, status) 聚合。
+ * 解析逻辑在 parseWindowCounts（供单测锚定）。返回
+ * { from, to, types, statuses, cells }（cells: Map<'type|status' → count>）。
+ * 60s TTL 缓存；失败清键重试。
  */
 export async function fetchWorkflowWindowCounts(client, { typeLabel, statusLabel, windowMs = 24 * 3600 * 1000 }) {
     const key = 'workflow-count-all';
@@ -369,20 +370,8 @@ export async function fetchWorkflowWindowCounts(client, { typeLabel, statusLabel
     entry.promise = client.getMetricWindow({ metric: 'workflowCount', from: from.toISOString(), to: to.toISOString() })
         .then((res) => {
             if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
-            const types = new Set();
-            const statuses = new Set();
-            const cells = new Map();
-            for (const g of res?.groups || []) {
-                const type = g?.dimensions?.[typeLabel];
-                const status = g?.dimensions?.[statusLabel];
-                if (type == null || status == null || g.value == null) continue;
-                types.add(type);
-                statuses.add(status);
-                const k = `${type}|${status}`;
-                cells.set(k, (cells.get(k) || 0) + Number(g.value));
-            }
-            return { from: res?.window?.from || from.toISOString(), to: res?.window?.to || to.toISOString(),
-                types: [...types].sort(), statuses: [...statuses].sort(), cells };
+            const parsed = parseWindowCounts(res, { typeLabel, statusLabel });
+            return { ...parsed, from: parsed.from || from.toISOString(), to: parsed.to || to.toISOString() };
         })
         .catch((e) => {
             windowCache.delete(key);
@@ -392,10 +381,32 @@ export async function fetchWorkflowWindowCounts(client, { typeLabel, statusLabel
     return entry.promise;
 }
 
+/** parseWindowCounts：/metrics/window（counter 形态）→ 热力图素材。
+ *  groups 按 (typeLabel, statusLabel) 聚合：value 为 null 的组（overlapping_lifecycles 等）
+ *  跳过，非有限值丢弃（不让 NaN 入 cells）；type / status 缺失的组跳过。 */
+export function parseWindowCounts(res, { typeLabel, statusLabel }) {
+    const types = new Set();
+    const statuses = new Set();
+    const cells = new Map();
+    for (const g of res?.groups || []) {
+        const type = g?.dimensions?.[typeLabel];
+        const status = g?.dimensions?.[statusLabel];
+        if (type == null || status == null || g?.value == null) continue;
+        const value = Number(g.value);
+        if (!Number.isFinite(value)) continue;
+        types.add(type);
+        statuses.add(status);
+        const k = `${type}|${status}`;
+        cells.set(k, (cells.get(k) || 0) + value);
+    }
+    return { from: res?.window?.from, to: res?.window?.to, types: [...types].sort(), statuses: [...statuses].sort(), cells };
+}
+
 /**
  * workflow.duration 的 24h 窗口统计：groups 按 typeLabel 过滤、跨组求和。
- * 返回 { from, to, count, sum, buckets: [{lower, upper, count}, ...] | null }；
- * buckets 为 null = 接口未返回桶（未实现窗口差值 / 组内桶全无效），调用方降级为统计行。
+ * 解析逻辑在 parseWindowHistogram（供单测锚定）。返回
+ * { from, to, count, sum, buckets: [{lower, upper, count}, ...] | null }；
+ * buckets 为 null = 接口未返回桶（窗口桶差值未覆盖 / 组内桶全无效），调用方降级为统计行。
  * 线上桶格式（query-service /metrics/window 实测）：{lower, upper, count} 对象，
  * lower/upper 为字符串数值（全精度 float），boundary 忽略。
  * 60s TTL 缓存：该查询回看 24h + 1h 基线，比 run 快照重，避免逐卡重复打。
@@ -410,28 +421,8 @@ export async function fetchWorkflowWindowHistogram(client, { service, type, type
     entry.promise = client.getMetricWindow({ service, metric: 'workflowDuration', from: from.toISOString(), to: to.toISOString() })
         .then((res) => {
             if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
-            const groups = (res?.groups || []).filter((g) => g?.dimensions?.[typeLabel] === type);
-            let count = 0;
-            let sum = 0;
-            const bucketMap = new Map(); // `${lower}|${upper}` → count
-            for (const g of groups) {
-                if (g.count == null) continue; // overlapping_lifecycles 等无效组
-                count += Number(g.count) || 0;
-                sum += Number(g.sum) || 0;
-                for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
-                    const lower = Number(b?.lower);
-                    const upper = Number(b?.upper);
-                    const c = Number(b?.count);
-                    if (Number.isFinite(lower) && Number.isFinite(upper) && Number.isFinite(c)) {
-                        const k = `${lower}|${upper}`;
-                        bucketMap.set(k, (bucketMap.get(k) || 0) + c);
-                    }
-                }
-            }
-            const buckets = bucketMap.size
-                ? [...bucketMap.entries()].map(([k, c]) => { const [lower, upper] = k.split('|').map(Number); return { lower, upper, count: c }; })
-                : null;
-            return { from: res?.window?.from || from.toISOString(), to: res?.window?.to || to.toISOString(), count, sum, buckets };
+            const parsed = parseWindowHistogram(res, { type, typeLabel });
+            return { ...parsed, from: parsed.from || from.toISOString(), to: parsed.to || to.toISOString() };
         })
         .catch((e) => {
             windowCache.delete(key);
@@ -439,6 +430,45 @@ export async function fetchWorkflowWindowHistogram(client, { service, type, type
         });
     windowCache.set(key, entry);
     return entry.promise;
+}
+
+/** parseWindowHistogram：/metrics/window（histogram 形态）→ 24h 直方图素材。
+ *  groups 按 typeLabel === type 过滤同类型组，跨组求和 count / sum、桶按
+ *  `${lower}|${upper}` 键归并计数（对象桶 + Number() 收敛字符串数值，非有限值丢弃）。 */
+export function parseWindowHistogram(res, { type, typeLabel }) {
+    const groups = (res?.groups || []).filter((g) => g?.dimensions?.[typeLabel] === type);
+    let count = 0;
+    let sum = 0;
+    const bucketMap = new Map(); // `${lower}|${upper}` → count
+    for (const g of groups) {
+        if (g.count == null) continue; // overlapping_lifecycles 等无效组
+        count += Number(g.count) || 0;
+        sum += Number(g.sum) || 0;
+        for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
+            const lower = Number(b?.lower);
+            const upper = Number(b?.upper);
+            const c = Number(b?.count);
+            if (Number.isFinite(lower) && Number.isFinite(upper) && Number.isFinite(c)) {
+                const k = `${lower}|${upper}`;
+                bucketMap.set(k, (bucketMap.get(k) || 0) + c);
+            }
+        }
+    }
+    const buckets = bucketMap.size
+        ? [...bucketMap.entries()].map(([k, c]) => { const [lower, upper] = k.split('|').map(Number); return { lower, upper, count: c }; })
+        : null;
+    return { from: res?.window?.from, to: res?.window?.to, count, sum, buckets };
+}
+
+/** 24h 直方图定位本 run 值所在列：先找包含值的桶、再按桶下界映射列 idx
+ *  （与 bucketGridCells 的键同口径）。不能按值直算 floor(log2(v)/width)：
+ *  桶宽 = 网格宽时桶可跨列边界，值直算会落到下一列（实测 174311ms 落在
+ *  [174172,174644) 桶内，直算 idx 比桶下界的 idx 大 1）。
+ *  返回列 idx；不在任何桶内 / width=0 / markValue 非正 → null（调用方再判 cells.has）。 */
+export function markColumnIndex(buckets, markValue, width) {
+    if (!(markValue > 0) || !(width > 0)) return null;
+    const b = (buckets || []).find((x) => x.lower <= markValue && markValue < x.upper);
+    return b ? Math.floor(Math.log2(b.lower) / width) : null;
 }
 
 /* ---------------- 维度视图纯逻辑（三分类 metric-views 共用，供单测锚定） ---------------- */
