@@ -79,6 +79,17 @@ class TaskTCodecTest {
     }
 
     @Test
+    void negotiationAssessmentRecordsSimulatedUsage() {
+        TaskTCodec codec = new TaskTCodec(Path.of("src/main/resources/a2at/demo.env"));
+        codec.beginUsage();
+        assertTrue(codec.assessNegotiation("请提供 VLAN"));
+        Map<String, Object> usage = codec.endUsage();
+        assertTrue(((Number) usage.get("usage.input_tokens")).longValue() > 0);
+        assertTrue(((Number) usage.get("usage.output_tokens")).longValue() > 0);
+        assertEquals(Map.of(), codec.endUsage());
+    }
+
+    @Test
     void observedRequestRetainsActualAplAndProtocolEnvelope() throws Exception {
         TaskTCodec codec = new TaskTCodec(Path.of("src/main/resources/a2at/demo.env"));
         var encoded = codec.encode("诊断企业专线");

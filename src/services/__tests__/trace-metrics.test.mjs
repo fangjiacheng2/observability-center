@@ -78,6 +78,16 @@ check('negotiation in progress without an error is not a rejection', msg('C2').f
 check('notification result is read from the span', msg('C4').failed === true && msg('C4').topic === 'topic-1');
 check('authorization without a result attribute falls back to the span status', msg('C5').failed === true && msg('C5').authorizationOperation === 'add');
 check('negotiations are de-duplicated by id and the highest round is kept', m.negotiations.length === 1 && m.negotiations[0].rounds === 2 && m.negotiations[0].inTok === 55, JSON.stringify(m.negotiations));
+check('in-progress negotiation remains pending', m.negotiations[0].result === 'in-progress');
+for (const result of ['accepted', 'rejected', 'failed']) {
+    const terminal = span('N-' + result, 'S2', 'negotiation.result', 'INTERNAL', { [A + 'extension.name']: 'negotiation-t', [A + 'negotiation.id']: 'n1', [A + 'negotiation.result']: result, [A + 'negotiation.total_rounds']: 1 });
+    const n = deriveBusinessMetrics([...trace, terminal]).negotiations[0];
+    check(`negotiation terminal ${result} overrides the proposal without duplicating usage`, n.result === result && n.failed === (result !== 'accepted') && n.inTok === 55);
+}
+check('transport failure without a receiver span still creates a failed negotiation', (() => {
+    const terminal = span('NF', 'S2', 'negotiation.result', 'INTERNAL', { [A + 'extension.name']: 'negotiation-t', [A + 'negotiation.id']: 'failed-only', [A + 'negotiation.result']: 'failed' });
+    return deriveBusinessMetrics([...trace, terminal]).negotiations.some((n) => n.id === 'failed-only' && n.result === 'failed');
+})());
 const input = m.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
 const output = m.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
 check('tokens are the usage of the counted A2A spans', input === 212 && output === 15, `${input} / ${output}`);
@@ -153,6 +163,37 @@ check('terminal values outside the known lists count as failures and are reporte
     const task9 = r.messages.find((x) => x.startOffsetMs === blockedTask.startOffsetMs);
     return step9.status === 'error' && task9.failed === true && r.unknownStatuses.includes('step: blocked') && r.unknownStatuses.includes('task-t: blocked')
         && r.warnings.some((w) => w.includes('terminal values outside the known lists')) && msg('C2').failed === false;
+})());
+
+
+check('notification usage includes client generation and local stream generation once', (() => {
+    const rows = [
+        span('N-client', '', 'SendMessage', 'CLIENT', { [A + 'extension.name']: 'notification-t', 'gen_ai.provider.name': 'demo.mock', ...usage(12, 3) }),
+        span('N-server', 'N-client', 'SendMessage', 'SERVER', { [A + 'extension.name']: 'notification-t', 'gen_ai.provider.name': 'demo.mock', ...usage(5, 1) }),
+        span('N-local', '', 'substep.notify', 'INTERNAL', { [A + 'extension.name']: 'notification-t', 'gen_ai.provider.name': 'demo.mock', ...usage(7, 2) }),
+        span('N-nested', 'N-client', 'SendMessage', 'CLIENT', { [A + 'extension.name']: 'notification-t', 'gen_ai.provider.name': 'demo.mock', ...usage(99, 99) }),
+        span('N-push', '', 'SendPushNotification', 'CLIENT', { [A + 'extension.name']: 'notification-t', 'gen_ai.provider.name': 'demo.mock', ...usage(6, 1) }),
+        span('N-event', 'N-server', 'SendMessage-event', 'CLIENT', { [A + 'extension.name']: 'notification-t', 'gen_ai.provider.name': 'demo.mock', ...usage(99, 99) }),
+    ];
+    const result = deriveBusinessMetrics(rows);
+    return result.messages.length === 2 && result.messages[0].inTok === 5 && result.messages[1].inTok === 6
+        && result.notificationUsage.input === 19 && result.notificationUsage.output === 5;
+})());
+
+check('authorization usage counts demo sender once and keeps server messages and usage', (() => {
+    const tags = { [A + 'extension.name']: 'authorization-t', [A + 'authorization.policy.operation.type']: 'add' };
+    const rows = [
+        span('A-client', '', 'SendMessage', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(12, 3) }),
+        span('A-server', 'A-client', 'SendMessage', 'SERVER', { ...tags, ...usage(5, 1) }),
+        span('A-nested', 'A-client', 'SendMessage', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(99, 99) }),
+        span('A-event', 'A-client', 'SendMessage-event', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(99, 99) }),
+        span('A-other', '', 'SendMessage', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'other', ...usage(99, 99) }),
+        span('A-push', '', 'SendPushNotification', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(6, 1) }),
+    ];
+    const result = deriveBusinessMetrics(rows);
+    return result.messages.length === 2 && result.messages[0].inTok === 5 && result.messages[1].inTok === 6
+        && result.authorizationUsage.input === 12 && result.authorizationUsage.output === 3
+        && result.authorizationUsage.byOperation.add.input === 12 && result.authorizationUsage.byOperation.add.output === 3;
 })());
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');

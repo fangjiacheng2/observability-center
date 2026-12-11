@@ -96,6 +96,17 @@ final class LocalTaskWorkflowEngineClient implements WorkflowEngineClient {
             if (localAgentName.equals("Transport Complaint Agent")
                     && (skill.equals("Restoration Plan Notification") || skill.equals("Restoration Notification"))) {
                 try (var scope = substep.makeCurrent()) {
+                    // Substep SDK attributes omit usage; retain this local model call on its actual OTel span.
+                    if (metadata.get("demo.prompt_usage") instanceof Map<?, ?> usage) {
+                        var span = io.opentelemetry.api.trace.Span.current();
+                        Object input = usage.get("usage.input_tokens");
+                        Object output = usage.get("usage.output_tokens");
+                        if (input instanceof Number n) span.setAttribute("gen_ai.usage.input_tokens", n.longValue());
+                        if (output instanceof Number n) span.setAttribute("gen_ai.usage.output_tokens", n.longValue());
+                        span.setAttribute("gen_ai.provider.name", "demo.mock");
+                        span.setAttribute("gen_ai.agent.a2at.extension.name", "notification-t");
+                        span.setAttribute("gen_ai.agent.a2at.notification.topic", Case2BusinessScenario.notificationTopic(skill));
+                    }
                     String stage = skill.equals("Restoration Plan Notification") ? "restoration-plan" : "restoration-result";
                     String value = Case2BusinessScenario.responseFor(localAgentName, step, skill);
                     RestorationStreams.emit(runId, stage, value);
