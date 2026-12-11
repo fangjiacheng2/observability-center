@@ -415,7 +415,7 @@ export const en = {
     'rs.d.notTriggered': '— (this signal was not triggered by this task)',
     'rs.d.intro': 'Signal dictionary: definitions and attribute details of all {total} observed signals (from the observability-sdk-java signal catalog a2at.yaml / agent.yaml / workflow.yaml); sampled values and charts are on the Metric tab.',
     'rs.d.sectionTitle': 'Signal dictionary · {label} dimension ({count} signals)',
-    'rs.d.attrDetail': 'Attribute details: name / OTel name / type / required / values',
+    'rs.d.attrDetail': 'Attribute details: name / required / OTel name / type / values',
     'rs.d.definedIn': 'Defined in {source}',
     'rs.d.th.metric': 'Metric / Prometheus series',
     'rs.d.th.type': 'Type · Unit',

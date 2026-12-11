@@ -415,7 +415,7 @@ export const zh = {
     'rs.d.notTriggered': '—（本任务未触发该信号）',
     'rs.d.intro': '数据信号字典：全部 {total} 个观测信号的定义与属性明细（来源 observability-sdk-java 信号目录 a2at.yaml / agent.yaml / workflow.yaml）；采样值与图表见「Metric」页签。',
     'rs.d.sectionTitle': '数据信号字典 · {label}维度（{count} 个信号）',
-    'rs.d.attrDetail': '属性明细：属性名 / OTel 全名 / 类型 / 是否必填 / 取值',
+    'rs.d.attrDetail': '属性明细：属性名 / 是否必填 / OTel 全名 / 类型 / 取值',
     'rs.d.definedIn': '定义于 {source}',
     'rs.d.th.metric': '指标 / Prometheus 序列',
     'rs.d.th.type': '类型 · 单位',

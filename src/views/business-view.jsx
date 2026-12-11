@@ -213,12 +213,14 @@ function A2ATTab({ task, biz }) {
     // 判断类别一律用 key，不能依赖标题文案（标题会随语言变化）
     const groups = [
         { key: 'task', titleKey: 'bv.a2at.group.task', items: of('task-t').map((m) => ({ status: m.failed ? 'failed' : 'completed', type: m.type, inTok: m.inTok, outTok: m.outTok })), fail: (i) => i.status !== 'completed', failLabelKey: 'bv.a2at.failLabel.task', rateLabelKey: 'bv.a2at.rateLabel.task', dim: 'type', dimLabel: 'task.type' },
-        { key: 'negotiation', titleKey: 'bv.a2at.group.negotiation', items: biz.negotiations.map((n) => ({ result: n.failed ? 'rejected' : 'accepted', rounds: n.rounds, inTok: n.inTok, outTok: n.outTok })), fail: (i) => i.result !== 'accepted', failLabelKey: 'bv.a2at.failLabel.negotiation', rateLabelKey: 'bv.a2at.rateLabel.negotiation', dim: 'result', dimLabel: 'negotiation.result' },
+        { key: 'negotiation', titleKey: 'bv.a2at.group.negotiation', items: biz.negotiations.map((n) => ({ result: n.result, rounds: n.rounds, inTok: n.inTok, outTok: n.outTok })), fail: (i) => i.result === 'rejected' || i.result === 'failed', pending: (i) => i.result === 'in-progress', failLabelKey: 'bv.a2at.failLabel.negotiation', rateLabelKey: 'bv.a2at.rateLabel.negotiation', dim: 'result', dimLabel: 'negotiation.result' },
         { key: 'notification', titleKey: 'bv.a2at.group.notification', items: of('notification-t').map((m) => ({ result: m.failed ? 'failed' : 'sent', topic: m.topic, inTok: m.inTok, outTok: m.outTok })), fail: (i) => i.result !== 'sent', failLabelKey: 'bv.a2at.failLabel.notification', rateLabelKey: 'bv.a2at.rateLabel.notification', dim: 'topic', dimLabel: 'notification.topic' },
         { key: 'authorization', titleKey: 'bv.a2at.group.authorization', items: of('authorization-t').map((m) => ({ result: m.failed ? 'denied' : 'allowed', op: m.authorizationOperation, inTok: m.inTok, outTok: m.outTok })), fail: (i) => i.result !== 'allowed', failLabelKey: 'bv.a2at.failLabel.authorization', rateLabelKey: 'bv.a2at.rateLabel.authorization', dim: 'op', dimLabel: 'authorization.policy.operation.type' },
     ];
     const total = groups.reduce((a, g) => a + g.items.length, 0);
     const failedCount = groups.reduce((a, g) => a + g.items.filter(g.fail).length, 0);
+    const pendingCount = groups.reduce((a, g) => a + g.items.filter(g.pending || (() => false)).length, 0);
+    const completedCount = total - pendingCount;
     const rounds = biz.negotiations.reduce((a, n) => a + n.rounds, 0);
 
     // 协议调用：A2A 协议 Span 中按规则计入的那些，不含流式 / 订阅调用的 -event、-end 子 Span
@@ -244,15 +246,15 @@ function A2ATTab({ task, biz }) {
     const pushFailed = pushSpans.filter((s) => s.status === 'error').length;
     const callErrs = serverSpans.filter((s) => s.status === 'error').length;
     const tokens = biz.tokens;
-    const tokIn = tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
-    const tokOut = tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
+    const tokIn = tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0) + biz.notificationUsage.input + biz.authorizationUsage.input;
+    const tokOut = tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0) + biz.notificationUsage.output + biz.authorizationUsage.output;
 
     return (
         <>
         <DimBlock name={t('bv.a2at.title')} note={t('bv.a2at.note')}>
             <div className="obs-biz-kpis">
                 <BizKpi label={t('bv.a2at.messages')} value={total} sub={groups.map((g) => `${t(g.titleKey)} ${g.items.length}`).join(' · ')} />
-                <BizKpi label={t('bv.a2at.messageSuccessRate')} value={total ? `${Math.round(((total - failedCount) / total) * 100)}%` : '—'} cls={failedCount ? 'err' : 'ok'} sub={total ? `${total - failedCount}/${total}` : ''} />
+                <BizKpi label={t('bv.a2at.messageSuccessRate')} value={completedCount ? `${Math.round(((completedCount - failedCount) / completedCount) * 100)}%` : '—'} cls={failedCount ? 'err' : 'ok'} sub={completedCount ? `${completedCount - failedCount}/${completedCount}` : ''} />
                 <BizKpi label={t('bv.a2at.negotiationRounds')} value={rounds} />
                 <BizKpi label={t('bv.a2at.messageTokens')} value={fmtInt(tokIn + tokOut)} sub={t('bv.a2at.messageTokensSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) })} />
             </div>
@@ -262,7 +264,10 @@ function A2ATTab({ task, biz }) {
                 {groups.map((g) => {
                     const gn = g.items.length;
                     const gf = g.items.filter(g.fail).length;
-                    const tok = g.items.reduce((s, i) => s + (i.inTok || 0) + (i.outTok || 0), 0);
+                    const done = gn - g.items.filter(g.pending || (() => false)).length;
+                    const tok = g.items.reduce((s, i) => s + (i.inTok || 0) + (i.outTok || 0), 0)
+                        + (g.key === 'notification' ? biz.notificationUsage.input + biz.notificationUsage.output : 0)
+                        + (g.key === 'authorization' ? biz.authorizationUsage.input + biz.authorizationUsage.output : 0);
                     const tail = [
                         `${t('bv.a2at.tokenUsage')} ${fmtInt(tok)}`,
                         ...(g.key === 'negotiation' ? [`${t('bv.a2at.avgRounds')} ${gn ? (rounds / gn).toFixed(1) : '—'}`] : []),
@@ -274,7 +279,7 @@ function A2ATTab({ task, biz }) {
                             value={gn}
                             sub={(
                                 <span>
-                                    {`${t(g.rateLabelKey)} ${gn ? `${Math.round(((gn - gf) / gn) * 100)}%` : '—'} · ${t(g.failLabelKey)} `}
+                                    {`${t(g.rateLabelKey)} ${done ? `${Math.round(((done - gf) / done) * 100)}%` : '—'} · ${t(g.failLabelKey)} `}
                                     <b style={{ color: gf ? '#dc2626' : '#16a34a' }}>{gf}</b>
                                     {` · ${tail}`}
                                 </span>
@@ -287,12 +292,25 @@ function A2ATTab({ task, biz }) {
                 {groups.map((g) => {
                     const by = {};
                     g.items.forEach((i) => {
-                        const v = by[i[g.dim]] = by[i[g.dim]] || { n: 0, f: 0, tok: 0, rounds: 0 };
+                        const v = by[i[g.dim]] = by[i[g.dim]] || { n: 0, f: 0, pending: 0, tok: 0, rounds: 0 };
                         v.n++;
                         if (g.fail(i)) v.f++;
+                        if (g.pending?.(i)) v.pending++;
                         v.tok += (i.inTok || 0) + (i.outTok || 0);
                         if (i.rounds) v.rounds += i.rounds;
                     });
+                    if (g.key === 'notification') {
+                        for (const [topic, usage] of Object.entries(biz.notificationUsage.byTopic)) {
+                            const row = by[topic] = by[topic] || { n: 0, f: 0, pending: 0, tok: 0, rounds: 0 };
+                            row.tok += usage.input + usage.output;
+                        }
+                    }
+                    if (g.key === 'authorization') {
+                        for (const [operation, usage] of Object.entries(biz.authorizationUsage.byOperation)) {
+                            const row = by[operation] = by[operation] || { n: 0, f: 0, pending: 0, tok: 0, rounds: 0 };
+                            row.tok += usage.input + usage.output;
+                        }
+                    }
                     const isNeg = g.key === 'negotiation';
                     const rows = Object.entries(by).map(([k, v]) => ({ k, ...v }));
                     const cols = [
@@ -300,7 +318,7 @@ function A2ATTab({ task, biz }) {
                         { label: t('bv.a2at.count'), num: true, value: (r) => r.n, render: (r) => r.n },
                         ...(isNeg ? [{ label: t('bv.a2at.negotiationRoundsCol'), num: true, value: (r) => r.rounds, render: (r) => r.rounds }] : []),
                         { label: t(g.failLabelKey), num: true, value: (r) => r.f, render: (r) => r.f },
-                        { label: t(g.rateLabelKey), num: true, value: (r) => r.n ? (r.n - r.f) / r.n : 0, render: (r) => <span style={{ color: r.n ? (r.f ? '#dc2626' : '#16a34a') : '' }}>{r.n ? Math.round(((r.n - r.f) / r.n) * 100) : '—'}% <span className="obs-cell-sub">({r.n - r.f}/{r.n})</span></span> },
+                        { label: t(g.rateLabelKey), num: true, value: (r) => r.n > r.pending ? (r.n - r.pending - r.f) / (r.n - r.pending) : 0, render: (r) => <span style={{ color: r.n > r.pending ? (r.f ? '#dc2626' : '#16a34a') : '' }}>{r.n > r.pending ? `${Math.round(((r.n - r.pending - r.f) / (r.n - r.pending)) * 100)}%` : '—'} <span className="obs-cell-sub">({r.n - r.pending - r.f}/{r.n - r.pending})</span></span> },
                         { label: t('bv.a2at.tokenCol'), num: true, value: (r) => r.tok, render: (r) => fmtInt(r.tok) },
                     ];
                     return (
