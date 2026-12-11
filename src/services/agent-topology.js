@@ -17,10 +17,7 @@
 
 /** 协作拓扑的分层，以及按 Agent 聚合的调用关系；页面组件见 ui/topology.jsx。 */
 
-import { spanAgentName, tagsOf } from './trace-metrics.js';
-
-const STEP_NAME = /^(?:a2at\.)?step\./;
-const STEP_OWNER = 'gen_ai.agent.a2at.workflow.step.owner_agent';
+import { callerAgentOf, spanAgentName, tagsOf } from './trace-metrics.js';
 
 /**
  * 节点分层，并找出其中的回边。返回 { layers, backEdges }。
@@ -77,8 +74,8 @@ export function layerGraph(nodes, edges, order = null) {
 
 /**
  * Agent 之间的调用关系。节点是该次执行参与的 Agent，边是按规则计入的 A2A 调用中调用方与接收方
- * 不是同一个 Agent 的那些。调用方沿 Span 的父链向上找：第一个带 Agent 名且与接收方不同的祖先 Span，
- * 找不到时取最近的步骤 Span 的负责人。只有发起方一侧的调用（如推送通知）没有接收方，不画边。
+ * 不是同一个 Agent 的那些。调用方按 callerAgentOf 的规则沿 Span 的父链查找。
+ * 只有发起方一侧的调用（如推送通知）没有接收方，不画边。
  * spans 是任务的 Trace Span，calls 是其中按规则计入的 A2A 调用，agents 是参与该次执行的 Agent。
  */
 export function deriveAgentTopology(spans, calls, agents) {
@@ -102,19 +99,7 @@ export function deriveAgentTopology(spans, calls, agents) {
     for (const call of calls || []) {
         const receiver = spanAgentName(call);
         if (call.kind !== 'SERVER') continue;
-        let caller = '';
-        let owner = '';
-        const seen = new Set();
-        for (let cursor = byId.get(parentOf.get(call.spanID)); cursor && !seen.has(cursor.spanID); cursor = byId.get(parentOf.get(cursor.spanID))) {
-            seen.add(cursor.spanID);
-            const name = spanAgentName(cursor);
-            if (name && name !== receiver) {
-                caller = name;
-                break;
-            }
-            if (!owner && STEP_NAME.test(cursor.operationName || '')) owner = tagsOf(cursor)[STEP_OWNER] || '';
-        }
-        const from = caller || owner;
+        const from = callerAgentOf(call, byId, parentOf);
         if (!receiver || !from || from === receiver) continue;
         const key = `${from}->${receiver}`;
         const e = edgeAgg.get(key) || { count: 0, totalMs: 0, errors: 0, exts: new Set() };

@@ -535,15 +535,17 @@ function leNumber(le) {
 
 /**
  * 列表接口 tokens 字段求和：{ client: { input, output }, server: { input, output }, scope, partial }。
- * 按文档的计数口径，A2A 协议 Span 只取接收方（SERVER）一侧，所以这里只累加 server 的输入和输出；
- * server 没有任何数值时返回 undefined。
+ * 一次 A2A 调用的发起方（client）和接收方（server）各自记录自己的模型用量，token 是两侧之和，
+ * 所以两侧的输入和输出都累加；两侧都没有任何数值时返回 undefined。
  */
 export function sumListTokens(tokens) {
     if (!tokens || typeof tokens !== 'object') return undefined;
     const values = [];
-    for (const kind of ['input', 'output']) {
-        const v = tokens.server?.[kind];
-        if (typeof v === 'number' && Number.isFinite(v)) values.push(v);
+    for (const side of ['client', 'server']) {
+        for (const kind of ['input', 'output']) {
+            const v = tokens[side]?.[kind];
+            if (typeof v === 'number' && Number.isFinite(v)) values.push(v);
+        }
     }
     return values.length ? values.reduce((a, v) => a + v, 0) : undefined;
 }
@@ -566,7 +568,7 @@ export function buildListTask(it) {
         stepCount: typeof it.stepCount === 'number' ? it.stepCount : undefined,   // 本次执行实际执行的步骤数（来自运行报告）
         steps: Array.isArray(it.steps) ? it.steps : undefined,
         automated: typeof it.automated === 'boolean' ? it.automated : undefined,   // 执行级自动化标记；接口未返回时为 undefined
-        tokenTotal: sumListTokens(it.tokens),                                     // tokens 字段里接收方（server）一侧的输入输出之和；没有数据时为 undefined
+        tokenTotal: sumListTokens(it.tokens),                                     // tokens 字段里发起方和接收方两侧的输入输出之和；没有数据时为 undefined
         _summary: true,
     };
 }

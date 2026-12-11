@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { agentLabel, taskTypeLabel, t, useLocale, workflowTitle } from '../i18n';
+import { agentLabel, listSeparator, taskTypeLabel, t, useLocale, workflowTitle } from '../i18n';
 import { fmtAgo, fmtClockMs, fmtMs, fmtTime } from '../lib/format';
 import { BizKpi, StatusPill } from '../ui/common';
 import { AgentTopologyGraph } from '../ui/topology';
@@ -81,6 +81,11 @@ function AutoBadge({ automated }) {
 }
 
 function fmtInt(n) { return Math.round(n).toLocaleString('zh-CN'); }
+
+/** token 数量：没有上报时显示 —，和上报的 0 区分开。 */
+function fmtTokens(reported, value) {
+    return reported ? fmtInt(value) : '—';
+}
 
 /** token 按提供方 / 模型汇总，来自 A2A 协议 Span 上的 gen_ai.provider.name 与 gen_ai.response.model。 */
 function tokensByProviderModel(tokens) {
@@ -169,7 +174,7 @@ function WorkflowTab({ biz }) {
                 <BizKpi label={t('bv.wf.steps')} value={n} />
                 <BizKpi label={t('bv.wf.failedSteps')} value={failed} cls={failed ? 'err' : 'ok'} />
                 <BizKpi label={t('bv.wf.slowestStep')} value={fmtMs(maxMs)} />
-                <BizKpi label={t('bv.wf.stepTokens')} value={fmtInt(tokAll)} sub={t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) })} />
+                <BizKpi label={t('bv.wf.stepTokens')} value={fmtTokens(biz.tokenHolders.length > 0, tokAll)} sub={biz.tokenHolders.length ? t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) }) : ''} />
                 <BizKpi label={t('bv.wf.stepSuccessRate')} value={n ? `${Math.round(((n - failed) / n) * 100)}%` : '—'} cls={failed ? 'err' : 'ok'} sub={n ? `${n - failed}/${n}` : ''} />
                 <BizKpi label={t('bv.wf.singleAgentSteps')} value={singleAgent} sub={unreported ? t('bv.wf.collabUnreported', { n: unreported }) : ''} />
                 <BizKpi label={t('bv.wf.multiAgentSteps')} value={multiAgent} cls={multiAgent ? 'info' : ''} />
@@ -195,7 +200,9 @@ function WorkflowTab({ biz }) {
                             const sOut = s.tokens.output;
                             return (
                                 <StepRow key={i} s={s} idx={i} bar={tokBar(sIn, sOut, maxTok, s.status === 'error')}
-                                    right={<><b>{fmtInt(tok)}</b> <span className="obs-list-hint">({tokAll ? Math.round(tok / tokAll * 100) : 0}%)</span><div className="obs-cell-sub">{t('bv.inOut', { in: fmtInt(sIn), out: fmtInt(sOut) })}</div></>} />
+                                    right={s.tokensReported ? (
+                                        <><b>{fmtInt(tok)}</b> <span className="obs-list-hint">{`(${tokAll ? Math.round(tok / tokAll * 100) : 0}%)`}</span><div className="obs-cell-sub">{t('bv.inOut', { in: fmtInt(sIn), out: fmtInt(sOut) })}</div></>
+                                    ) : '—'} />
                             );
                         })}
                     </div>
@@ -216,12 +223,12 @@ function WorkflowTab({ biz }) {
                         { label: t('ov.col.startedAt'), num: true, value: (r) => r.startMs || 0, render: (r) => fmtClockMs(r.startMs) },
                         { label: t('bv.wf.collabEndedAt'), num: true, value: (r) => r.endMs || 0, render: (r) => fmtClockMs(r.endMs) },
                         { label: t('ov.col.duration'), num: true, value: (r) => r.durationMs, render: (r) => fmtMs(r.durationMs) },
-                        { label: t('ov.col.token'), num: true, value: stepTokens, render: (r) => (
+                        { label: t('ov.col.token'), num: true, value: stepTokens, render: (r) => (r.tokensReported ? (
                             <>
                                 <b>{fmtInt(stepTokens(r))}</b>
                                 <div className="obs-cell-sub">{t('bv.inOut', { in: fmtInt(r.tokens.input), out: fmtInt(r.tokens.output) })}</div>
                             </>
-                        ) },
+                        ) : '—') },
                         { label: t('ov.col.status'), value: (r) => r.status, render: (r) => <StatusPill status={r.status} /> },
                     ]}
                     rows={steps}
@@ -275,14 +282,21 @@ function metricColumns(dimensions, stats = []) {
             render: (r) => (r.cells[i].value ? r.cells[i].value : r.cells[i].fallback ? <span className="obs-cell-sub">{r.cells[i].fallback}</span> : '—'),
         })),
         ...(stats.includes('rounds') ? [{ label: t('bv.a2at.col.negotiationRounds'), num: true, value: (r) => r.rounds, render: (r) => r.rounds || '—' }] : []),
+        { label: t('bv.a2at.col.requester'), value: (r) => r.requester, render: (r) => (r.requester ? agentLabel(r.requester) : '—') },
+        { label: t('bv.a2at.col.responder'), value: (r) => r.responder, render: (r) => (r.responder ? agentLabel(r.responder) : '—') },
+        { label: t('bv.a2at.col.requestedAt'), num: true, value: (r) => r.requestedAt || 0, render: (r) => fmtClockMs(r.requestedAt) },
+        { label: t('bv.a2at.col.respondedAt'), num: true, value: (r) => r.respondedAt || 0, render: (r) => fmtClockMs(r.respondedAt) },
         { label: t('bv.a2at.col.duration'), num: true, value: (r) => r.durationMs, render: (r) => fmtMs(r.durationMs) },
-        { label: 'token', num: true, value: (r) => r.tokens, render: (r) => fmtInt(r.tokens) },
+        { label: 'token', num: true, value: (r) => r.tokens, render: (r) => fmtTokens(r.tokensReported, r.tokens) },
     ];
 }
 
 /** 每条消息一行，带上它的耗时和 token。 */
 function messageRows(items, dimensions) {
-    return items.map((m) => ({ cells: attributeCells(m, dimensions), durationMs: m.durationMs, tokens: m.inTok + m.outTok }));
+    return items.map((m) => ({
+        cells: attributeCells(m, dimensions), durationMs: m.durationMs, tokens: m.inTok + m.outTok, tokensReported: m.tokensReported,
+        requester: m.requester, responder: m.responder, requestedAt: m.requestedAt, respondedAt: m.respondedAt,
+    }));
 }
 
 function A2ATTab({ task, biz }) {
@@ -295,10 +309,10 @@ function A2ATTab({ task, biz }) {
     // titleKey / failLabelKey / rateLabelKey 是文案键，渲染时再翻译；
     // 判断类别一律用 key，不能依赖标题文案（标题会随语言变化）
     const groups = [
-        { key: 'task', titleKey: 'bv.a2at.group.task', items: of('task-t').map((m) => ({ status: m.failed ? 'failed' : 'completed', type: m.type, inTok: m.inTok, outTok: m.outTok })), fail: (i) => i.status !== 'completed', failLabelKey: 'bv.a2at.failLabel.task', rateLabelKey: 'bv.a2at.rateLabel.task', dim: 'type', dimLabel: 'task.type' },
-        { key: 'negotiation', titleKey: 'bv.a2at.group.negotiation', items: biz.negotiations.map((n) => ({ result: n.failed ? 'rejected' : 'accepted', rounds: n.rounds, inTok: n.inTok, outTok: n.outTok })), fail: (i) => i.result !== 'accepted', failLabelKey: 'bv.a2at.failLabel.negotiation', rateLabelKey: 'bv.a2at.rateLabel.negotiation', dim: 'result', dimLabel: 'negotiation.result' },
-        { key: 'notification', titleKey: 'bv.a2at.group.notification', items: of('notification-t').map((m) => ({ result: m.failed ? 'failed' : 'sent', topic: m.topic, inTok: m.inTok, outTok: m.outTok })), fail: (i) => i.result !== 'sent', failLabelKey: 'bv.a2at.failLabel.notification', rateLabelKey: 'bv.a2at.rateLabel.notification', dim: 'topic', dimLabel: 'notification.topic' },
-        { key: 'authorization', titleKey: 'bv.a2at.group.authorization', items: of('authorization-t').map((m) => ({ result: m.failed ? 'denied' : 'allowed', op: m.authorizationOperation, inTok: m.inTok, outTok: m.outTok })), fail: (i) => i.result !== 'allowed', failLabelKey: 'bv.a2at.failLabel.authorization', rateLabelKey: 'bv.a2at.rateLabel.authorization', dim: 'op', dimLabel: 'authorization.policy.operation.type' },
+        { key: 'task', titleKey: 'bv.a2at.group.task', items: of('task-t').map((m) => ({ status: m.failed ? 'failed' : 'completed', type: m.type, inTok: m.inTok, outTok: m.outTok, tokensReported: m.tokensReported })), fail: (i) => i.status !== 'completed', failLabelKey: 'bv.a2at.failLabel.task', rateLabelKey: 'bv.a2at.rateLabel.task', dim: 'type', dimLabel: 'task.type' },
+        { key: 'negotiation', titleKey: 'bv.a2at.group.negotiation', items: biz.negotiations.map((n) => ({ result: n.failed ? 'rejected' : 'accepted', rounds: n.rounds, inTok: n.inTok, outTok: n.outTok, tokensReported: n.tokensReported })), fail: (i) => i.result !== 'accepted', failLabelKey: 'bv.a2at.failLabel.negotiation', rateLabelKey: 'bv.a2at.rateLabel.negotiation', dim: 'result', dimLabel: 'negotiation.result' },
+        { key: 'notification', titleKey: 'bv.a2at.group.notification', items: of('notification-t').map((m) => ({ result: m.failed ? 'failed' : 'sent', topic: m.topic, inTok: m.inTok, outTok: m.outTok, tokensReported: m.tokensReported })), fail: (i) => i.result !== 'sent', failLabelKey: 'bv.a2at.failLabel.notification', rateLabelKey: 'bv.a2at.rateLabel.notification', dim: 'topic', dimLabel: 'notification.topic' },
+        { key: 'authorization', titleKey: 'bv.a2at.group.authorization', items: of('authorization-t').map((m) => ({ result: m.failed ? 'denied' : 'allowed', op: m.authorizationOperation, inTok: m.inTok, outTok: m.outTok, tokensReported: m.tokensReported })), fail: (i) => i.result !== 'allowed', failLabelKey: 'bv.a2at.failLabel.authorization', rateLabelKey: 'bv.a2at.rateLabel.authorization', dim: 'op', dimLabel: 'authorization.policy.operation.type' },
     ];
     // 消息数和消息成功率按消息条数计算，与页头一致；协商数是另一个指标，按 negotiation.id 去重
     const extensions = [...new Set(messages.map((m) => m.extension))];
@@ -312,6 +326,11 @@ function A2ATTab({ task, biz }) {
         rounds: n.rounds,
         durationMs: negotiationMessages.filter((m) => m.negotiationId && m.negotiationId === n.id).reduce((a, m) => a + m.durationMs, 0),
         tokens: n.inTok + n.outTok,
+        tokensReported: n.tokensReported,
+        requester: n.requesters.join(listSeparator()),
+        responder: n.responders.join(listSeparator()),
+        requestedAt: n.requestedAt,
+        respondedAt: n.respondedAt,
     }));
 
     // 协议调用：A2A 协议 Span 中按规则计入的那些，不含流式 / 订阅调用的 -event、-end 子 Span
@@ -347,7 +366,7 @@ function A2ATTab({ task, biz }) {
                 <BizKpi label={t('bv.a2at.messages')} value={messages.length} sub={extensions.map((ext) => `${ext} ${of(ext).length}`).join(' · ')} />
                 <BizKpi label={t('bv.a2at.messageSuccessRate')} value={messages.length ? `${Math.round(((messages.length - failedMessages) / messages.length) * 100)}%` : '—'} cls={failedMessages ? 'err' : 'ok'} sub={messages.length ? `${messages.length - failedMessages}/${messages.length}` : ''} />
                 <BizKpi label={t('bv.a2at.negotiationRounds')} value={rounds} />
-                <BizKpi label={t('bv.a2at.messageTokens')} value={fmtInt(tokIn + tokOut)} sub={t('bv.a2at.messageTokensSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) })} />
+                <BizKpi label={t('bv.a2at.messageTokens')} value={fmtTokens(messages.some((m) => m.tokensReported), tokIn + tokOut)} sub={messages.some((m) => m.tokensReported) ? t('bv.a2at.messageTokensSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) }) : ''} />
             </div>
             {/* 四类 A2A-T 扩展：数量作为卡片数值，成功率、失败数、token（协商另加平均轮数）作为数值下方的一行小字；
                 失败数只显示数量本身，为 0 时是绿色，不为 0 时是红色 */}
@@ -358,7 +377,7 @@ function A2ATTab({ task, biz }) {
                     const tok = g.items.reduce((s, i) => s + (i.inTok || 0) + (i.outTok || 0), 0);
                     const negotiationMessages = g.key === 'negotiation' ? of('negotiation-t').length : 0;
                     const tail = [
-                        `${t('bv.a2at.tokenUsage')} ${fmtInt(tok)}`,
+                        `${t('bv.a2at.tokenUsage')} ${fmtTokens(g.items.some((i) => i.tokensReported), tok)}`,
                         ...(g.key === 'negotiation' ? [`${t('bv.a2at.avgRounds')} ${gn ? (rounds / gn).toFixed(1) : '—'}`] : []),
                         ...(g.key === 'negotiation' && negotiationMessages !== gn ? [t('bv.a2at.messageCount', { n: negotiationMessages })] : []),
                     ].join(' · ');
@@ -402,7 +421,7 @@ function A2ATTab({ task, biz }) {
                 <BizKpi label={t('bv.proto.streamingEvents')} value={streamEventSpans.length} />
                 <BizKpi label={t('bv.proto.firstEventLatency')} value={streamFirstLatency != null ? fmtMs(streamFirstLatency) : '—'} sub={streamFirstLatency != null ? t('bv.proto.firstEventLatencySub') : t('bv.proto.noStreaming')} />
                 <BizKpi label={t('bv.proto.pushNotifications')} value={pushSpans.length} sub={pushFailed ? t('bv.proto.pushFailedSub', { n: pushFailed }) : ''} />
-                <BizKpi label={t('bv.proto.callTokens')} value={fmtInt(tokIn + tokOut)} sub={t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) })} />
+                <BizKpi label={t('bv.proto.callTokens')} value={fmtTokens(biz.tokenHolders.length > 0, tokIn + tokOut)} sub={biz.tokenHolders.length ? t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) }) : ''} />
             </div>
             <div className="obs-biz-grid">
                 <Panel title={t('bv.proto.byOperation')}>
@@ -439,7 +458,8 @@ function AgentTab({ biz, task }) {
     // 表格的行与页头的“参与 Agent 数”一致，只列有名字的 Agent；没有写名字的步骤、子步骤、调用和 token 不归到任何一行，
     // 数量记在 unattributed 里，指标卡片仍显示整次执行的合计
     const agentMap = {};
-    const agentOf = (name) => agentMap[name] || (agentMap[name] = { name, substeps: [], owned: 0, ownedFailed: 0, inTok: 0, outTok: 0, calls: [], _tokens: [] });
+    const tokenAgents = new Set(biz.tokenHolders.map((holder) => holder.agent));
+    const agentOf = (name) => agentMap[name] || (agentMap[name] = { name, substeps: [], owned: 0, ownedFailed: 0, inTok: 0, outTok: 0, calls: [], _tokens: [], tokensReported: tokenAgents.has(name) });
     for (const name of biz.agents) agentOf(name);
     const unattributed = { steps: 0, substeps: 0, calls: 0, tokens: 0 };
     for (const s of biz.substeps) {
@@ -495,7 +515,7 @@ function AgentTab({ biz, task }) {
             <BizKpi label={t('bv.agent.failedSubstepsTotal')} value={biz.substeps.filter((s) => s.status === 'error').length} />
             <BizKpi label={t('bv.agent.ownedStepsTotal')} value={biz.ownedSteps.reduce((a, entry) => a + entry.owned, 0)} />
             <BizKpi label={t('bv.agent.a2aCallsTotal')} value={biz.calls.length} />
-            <BizKpi label={t('bv.agent.tokensTotal')} value={fmtInt(biz.tokens.reduce((a, tk) => a + tk.tokens, 0))} sub={unattributed.tokens ? t('bv.agent.unattributedTokens', { n: fmtInt(unattributed.tokens) }) : ''} />
+            <BizKpi label={t('bv.agent.tokensTotal')} value={fmtTokens(biz.tokenHolders.length > 0, biz.tokens.reduce((a, tk) => a + tk.tokens, 0))} sub={unattributed.tokens ? t('bv.agent.unattributedTokens', { n: fmtInt(unattributed.tokens) }) : ''} />
         </div>
         <Panel title={t('bv.agent.allPanel')} note={t('bv.agent.clickRowHint')}>
             <SortableTable
@@ -507,7 +527,7 @@ function AgentTab({ biz, task }) {
                     { label: t('bv.agent.substepDurationTotal'), num: true, value: (r) => r.total, render: (r) => <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: '160px' }}><span className="obs-bar-track"><span className={`obs-bar ${r.fail ? 'obs-bar-err' : ''} obs-bar-in`} style={{ width: `${(r.total / maxTotal * 100).toFixed(0)}%`, background: r.fail ? '#dc2626' : '#2563eb' }} /></span><span className="obs-list-hint" style={{ whiteSpace: 'nowrap' }}>{fmtMs(r.total)}</span></div> },
                     { label: t('bv.agent.ownedSteps'), num: true, value: (r) => r.a.owned, render: (r) => `${r.a.owned}${r.a.ownedFailed ? ` <span className="obs-pill obs-pill-err">${t('common.nFailed', { n: r.a.ownedFailed })}</span>` : ''}` },
                     { label: t('bv.agent.a2aCalls'), num: true, value: (r) => r.a.calls.length, render: (r) => r.a.calls.length },
-                    { label: 'token', num: true, value: (r) => r.a.inTok + r.a.outTok, render: (r) => fmtInt(r.a.inTok + r.a.outTok) },
+                    { label: 'token', num: true, value: (r) => r.a.inTok + r.a.outTok, render: (r) => fmtTokens(r.a.tokensReported, r.a.inTok + r.a.outTok) },
                 ]}
                 rows={agents.map((a) => {
                     const sub = a.substeps.length;
@@ -555,7 +575,7 @@ function AgentDetail({ agent }) {
             <div className="obs-biz-kpis">
                 <BizKpi label={t('bv.agent.substeps')} value={sub} />
                 <BizKpi label={t('bv.agent.substepSuccessRate')} value={sub ? `${Math.round(((sub - fail) / sub) * 100)}%` : '—'} cls={fail ? 'err' : 'ok'} sub={sub ? `${sub - fail}/${sub}` : ''} />
-                <BizKpi label={t('bv.agent.substepTokens')} value={fmtInt(tokAll)} sub={t('bv.kpi.tokenSub', { input: fmtInt(agent.inTok), output: fmtInt(agent.outTok) })} />
+                <BizKpi label={t('bv.agent.substepTokens')} value={fmtTokens(agent.tokensReported, tokAll)} sub={agent.tokensReported ? t('bv.kpi.tokenSub', { input: fmtInt(agent.inTok), output: fmtInt(agent.outTok) }) : ''} />
                 <BizKpi label={t('bv.agent.ownedSteps')} value={agent.ownedFailed ? t('bv.agent.ownedStepsValue', { owned: agent.owned, failed: agent.ownedFailed }) : `${agent.owned}`} />
                 <BizKpi label={t('bv.agent.a2aCalls')} value={agent.calls.length} />
             </div>
@@ -585,7 +605,9 @@ function AgentDetail({ agent }) {
                                 return (
                                     <StepRow key={i} s={{ ...s, owner: s.agent, startOffsetMs: s.startOffsetMs }} idx={i}
                                         bar={tokBar(sIn, sOut, maxTok, s.status === 'error')}
-                                        right={<><b>{fmtInt(sTok)}</b> <span className="obs-list-hint">({tokAll ? Math.round(sTok / tokAll * 100) : 0}%)</span><div className="obs-cell-sub">{t('bv.inOut', { in: fmtInt(sIn), out: fmtInt(sOut) })}</div></>} />
+                                        right={s.tokensReported ? (
+                                            <><b>{fmtInt(sTok)}</b> <span className="obs-list-hint">{`(${tokAll ? Math.round(sTok / tokAll * 100) : 0}%)`}</span><div className="obs-cell-sub">{t('bv.inOut', { in: fmtInt(sIn), out: fmtInt(sOut) })}</div></>
+                                        ) : '—'} />
                                 );
                             })}
                         </div>
@@ -689,7 +711,7 @@ export function BusinessObservationView({ task, onBack, loading = false, error =
                 <BizKpi label={t('bv.kpi.manualSteps')} value={manualSteps.length ? t('bv.kpi.manualStepsValue', { n: manualSteps.length }) : t('bv.kpi.manualStepsNone')} cls={manualSteps.length ? 'warn' : ''} sub={manualSteps.length ? manualSteps.map((s) => s.name).join(locale === 'zh' ? '、' : ', ') : t('bv.kpi.manualStepsNoneSub')} />
                 <BizKpi label={t('bv.kpi.a2atMessages')} value={a2atMessages} />
                 <BizKpi label={t('bv.kpi.agents')} value={biz.agents.length} />
-                <BizKpi label={t('bv.kpi.tokenUsage')} value={fmtInt(tokenTotal)} sub={t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) })} />
+                <BizKpi label={t('bv.kpi.tokenUsage')} value={fmtTokens(biz.tokenHolders.length > 0, tokenTotal)} sub={biz.tokenHolders.length ? t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) }) : ''} />
             </div>
 
             <div className="obs-dim-tabs">

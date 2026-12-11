@@ -59,9 +59,10 @@ check('buildListTask: no step data -> stepCount undefined', listedWithoutSteps.s
 const listTokens = { client: { input: 30471, output: 448 }, server: { input: 39490, output: 488 }, scope: 'observed_trace_spans', partial: true };
 const listedFull = buildListTask({ runId: 'r7', workflowId: 'w7', workflowType: 'T', status: 'success', automated: true, tokens: listTokens });
 check('buildListTask: automated passed through from the list API', listedFull.automated === true);
-check('buildListTask: tokenTotal sums the server side only (A2A spans are counted on the receiving side)', listedFull.tokenTotal === 39978, String(listedFull.tokenTotal));
-check('sumListTokens: non-numeric members are ignored, the client side is left out', sumListTokens({ client: { input: 10 }, server: { output: 2.5 }, partial: true }) === 2.5);
-check('sumListTokens: no numeric data on the server side -> undefined', sumListTokens({ client: {}, server: {}, scope: 'x' }) === undefined && sumListTokens({ client: { input: 10 }, server: {} }) === undefined && sumListTokens(undefined) === undefined);
+check('buildListTask: tokenTotal sums both sides of the A2A calls, the sending and the receiving side', listedFull.tokenTotal === 70897, String(listedFull.tokenTotal));
+check('sumListTokens: non-numeric members are ignored, both sides are summed', sumListTokens({ client: { input: 10 }, server: { output: 2.5 }, partial: true }) === 12.5);
+check('sumListTokens: no numeric data on either side -> undefined', sumListTokens({ client: {}, server: {}, scope: 'x' }) === undefined && sumListTokens({ client: { input: 'many' }, server: {} }) === undefined && sumListTokens(undefined) === undefined);
+check('sumListTokens: the sending side alone is enough', sumListTokens({ client: { input: 10 }, server: {} }) === 10);
 check('buildListTask: automated null in API -> undefined (shown as not reported)', buildListTask({ runId: 'r6', automated: null }).automated === undefined);
 check('buildListTask: runId is kept and tells the runs of one workflow apart, so it can key the rows of the execution list',
     buildListTask({ runId: 'r10', workflowId: 'w' }).runId === 'r10' && buildListTask({ runId: 'r11', workflowId: 'w' }).taskId === 'w');

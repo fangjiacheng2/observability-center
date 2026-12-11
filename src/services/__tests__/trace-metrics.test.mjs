@@ -61,14 +61,14 @@ const bySpanId = Object.fromEntries(trace.map((s) => [s.spanID, s]));
 check('a child span is not a call even when its name was normalised to the name of the parent call',
     !isCountedA2aSpan(bySpanId.E2, bySpanId.ST) && !isCountedA2aSpan(bySpanId.EN2, bySpanId.ST) && isCountedA2aSpan(bySpanId.ST, bySpanId.S2));
 check('the receiving side nested below the sending side is still a call of its own', isCountedA2aSpan(bySpanId.C6, bySpanId.C6c) && !isCountedA2aSpan(bySpanId.C6c, bySpanId.S3));
-check('the usage of such child spans is not added to the step or to the run', m.steps[1].tokens.input === 112 && m.steps[1].tokens.output === 5, JSON.stringify(m.steps[1].tokens));
+check('the usage of such child spans is not added to the step or to the run; the usage of the sending side is', m.steps[1].tokens.input === 1111 && m.steps[1].tokens.output === 104, JSON.stringify(m.steps[1].tokens));
 check('streaming events are recognised by their name or by the streaming event attribute', isStreamingEventSpan(bySpanId.E1) && isStreamingEventSpan(bySpanId.E2) && !isStreamingEventSpan(bySpanId.EN) && !isStreamingEventSpan(bySpanId.EN2));
 check('steps are the step spans under the root workflow', m.steps.map((s) => s.name).join(',') === 's1,s2');
 check('step status: terminal attribute is read first', m.steps[0].status === 'completed' && m.steps[0].automated === true);
 check('step status without a terminal attribute falls back to the span status of its children', m.steps[1].status === 'error' && m.steps[1].automated === undefined);
-check('step tokens cover the A2A spans below the step on the SERVER side', m.steps[0].tokens.input === 100 && m.steps[0].tokens.output === 10, JSON.stringify(m.steps[0].tokens));
-check('step tokens leave out child events and the CLIENT side, and include the delegated workflow below the step', m.steps[1].tokens.input === 112 && m.steps[1].tokens.output === 5, JSON.stringify(m.steps[1].tokens));
-check('substeps come from the substep spans with their agent, status and tokens', m.substeps.length === 1 && m.substeps[0].agent === 'Agent A' && m.substeps[0].name === 'u1' && m.substeps[0].status === 'error' && m.substeps[0].tokens.input === 100, JSON.stringify(m.substeps));
+check('step tokens cover both sides of the A2A calls below the step', m.steps[0].tokens.input === 107 && m.steps[0].tokens.output === 11, JSON.stringify(m.steps[0].tokens));
+check('step tokens leave out child events and include the sending side and the delegated workflow below the step', m.steps[1].tokens.input === 1111 && m.steps[1].tokens.output === 104, JSON.stringify(m.steps[1].tokens));
+check('substeps come from the substep spans with their agent, status and tokens', m.substeps.length === 1 && m.substeps[0].agent === 'Agent A' && m.substeps[0].name === 'u1' && m.substeps[0].status === 'error' && m.substeps[0].tokens.input === 107, JSON.stringify(m.substeps));
 check('messages are the counted A2A spans that carry an extension', m.messages.length === 7);
 const byId = Object.fromEntries(m.messages.map((x) => [x.operation + x.extension + x.inTok, x]));
 const msg = (id) => m.messages.find((x) => x.startOffsetMs === trace.find((s) => s.spanID === id).startOffsetMs);
@@ -88,7 +88,7 @@ check('messages keep task.object and the terminal value the application wrote, e
 check('a negotiation keeps the result the application wrote and whether its id was reported', m.negotiations[0].result === 'in-progress' && m.negotiations[0].reported === true);
 const input = m.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
 const output = m.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
-check('tokens are the usage of the counted A2A spans', input === 212 && output === 15, `${input} / ${output}`);
+check('tokens are the usage of both sides of every A2A call', input === 1218 && output === 115, `${input} / ${output}`);
 check('participating agents: agent names of substeps and A2A spans plus step owners', m.agents.join(',') === 'Agent A,Agent B,Agent C', m.agents.join(','));
 check('owned steps count every step span of the execution by owner, including delegated workflows', m.ownedSteps.length === 3 && m.ownedSteps.find((o) => o.owner === 'Agent C').owned === 1, JSON.stringify(m.ownedSteps));
 check('a step is completed by a single agent when no agent but its owner appears below it', m.steps[0].collaboration === 'single' && m.steps[0].agents.join(',') === 'Agent A', JSON.stringify(m.steps[0].agents));
@@ -118,13 +118,14 @@ check('businessMetrics falls back to the task fields when the trace has no such 
     };
     const b = businessMetrics(task);
     return b.steps.length === 1 && b.steps[0].tokens.input === 8 && b.substeps[0].tokens.output === 2 && b.tokens.length === 2 && b.agents[0] === 'o1'
+        && b.steps[0].tokensReported === true && b.tokenHolders.length === 2
         && b.steps[0].collaboration === 'single' && b.steps[0].agents[0] === 'o1'
         && b.steps[0].startMs === Date.parse(task.startedAt) + 1500 && b.steps[0].endMs === Date.parse(task.startedAt) + 4000;
 })());
 check('businessMetrics prefers the trace over the task fields', (() => {
     const task = { steps: [{ name: 'legacy' }], tokens: [{ agent: 'x', tokenType: 'input', tokens: 1 }], trace: { spans: trace } };
     const b = businessMetrics(task);
-    return b.steps.length === 2 && b.steps[0].name !== 'legacy' && b.tokens.length === 10;
+    return b.steps.length === 2 && b.steps[0].name !== 'legacy' && b.tokens.length === 14 && b.tokenHolders.length === 9;
 })());
 
 /* ---------- input shapes and degraded data ---------- */
@@ -135,7 +136,7 @@ const inputTotal = (r) => r.tokens.filter((tk) => tk.tokenType === 'input').redu
 check('mixed input: spans inside children arrays and spans that only carry a parent id are both linked', (() => {
     const mixed = trace.map((s) => ({ ...s, children: s.spanID === 'S2' ? [trace.find((x) => x.spanID === 'C2')] : undefined }));
     const r = deriveBusinessMetrics(mixed);
-    return r.calls.length === 10 && r.steps[1].tokens.input === 112 && sameMetrics(r, m);
+    return r.calls.length === 10 && r.steps[1].tokens.input === 1111 && sameMetrics(r, m);
 })());
 check('tree input: a list that only holds the root, with the rest in children, gives the same metrics', (() => {
     const nodes = new Map(trace.map((s) => [s.spanID, { ...s, parentSpanId: '', children: [] }]));
@@ -170,7 +171,7 @@ check('a parent id that is not in the trace is reported once, while the span is 
 check('A2A operations outside the name list are counted by their operation attribute and reported', (() => {
     const extra = span('GT', 'S1', 'GetTask', 'SERVER', { 'gen_ai.agent.a2a.operation.name': 'GetTask', ...usage(11, 1) });
     const r = deriveBusinessMetrics([...trace, extra]);
-    return r.calls.length === 11 && inputTotal(r) === 212 + 11 && r.unlistedOperations.length === 1 && r.unlistedOperations[0].operation === 'GetTask'
+    return r.calls.length === 11 && inputTotal(r) === 1218 + 11 && r.unlistedOperations.length === 1 && r.unlistedOperations[0].operation === 'GetTask'
         && r.warnings.some((w) => w.includes('A2A operations outside the known list'));
 })());
 check('terminal values outside the known lists count as failures and are reported; running states still fall back to the span status', (() => {
@@ -181,6 +182,66 @@ check('terminal values outside the known lists count as failures and are reporte
     const task9 = r.messages.find((x) => x.startOffsetMs === blockedTask.startOffsetMs);
     return step9.status === 'error' && task9.failed === true && r.unknownStatuses.includes('step: blocked') && r.unknownStatuses.includes('task-t: blocked')
         && r.warnings.some((w) => w.includes('terminal values outside the known lists')) && msg('C2').failed === false;
+})());
+
+/* ---------- token: both sides of a call ---------- */
+check('a message carries the usage of both sides of its call: the sending side is the CLIENT span it hangs below', (() => {
+    const operation = { 'gen_ai.agent.a2a.operation.name': 'SendMessage', [A + 'extension.name']: 'task-t' };
+    const sending = span('K1c', 'S1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', ...usage(7, 1) });
+    const receiving = span('K1', 'K1c', 'SendMessage', 'SERVER', { ...operation, ...usage(100, 10) });
+    const r = deriveBusinessMetrics([...trace, sending, receiving]);
+    const message = r.messages.find((x) => x.startOffsetMs === receiving.startOffsetMs);
+    return message.inTok === 107 && message.outTok === 11 && message.tokensReported === true && r.tokenHolders.length === 11;
+})());
+check('a sending side that cannot be matched to the call adds to the run but to no message', msg('C1').inTok === 100 && msg('C2').inTok === 50 && m.tokens.length === 14);
+check('a sending side is also matched by time when the trace has no parent link for it', (() => {
+    const operation = { 'gen_ai.agent.a2a.operation.name': 'SendMessage' };
+    const extra = { [A + 'extension.name']: 'task-t' };
+    const sending = { ...span('X', 'S2', 'SendMessage', 'CLIENT', operation), startNs: 1000, endNs: 2000, tags: { ...operation, ...usage(10, 20) } };
+    const inside = { ...span('Y1', 'S2', 'SendMessage', 'SERVER', { ...operation, ...extra }), startNs: 1200, endNs: 1800 };
+    const across = { ...span('Y2', 'S2', 'SendMessage', 'SERVER', { ...operation, ...extra }), startNs: 1200, endNs: 2500 };
+    const r = deriveBusinessMetrics([...trace, sending, inside, across]);
+    const message = (s) => r.messages.find((x) => x.startOffsetMs === s.startOffsetMs);
+    return message(inside).inTok === 10 && message(inside).outTok === 20 && message(across).inTok === 0 && message(across).tokensReported === false;
+})());
+check('a call without usage attributes is told apart from one that reports zero', (() => {
+    const attributes = { 'gen_ai.agent.a2a.operation.name': 'SendMessage', [A + 'extension.name']: 'task-t' };
+    const none = span('N1', 'S2', 'SendMessage', 'SERVER', attributes);
+    const zero = span('Z1', 'S2', 'SendMessage', 'SERVER', { ...attributes, ...usage(0, 0) });
+    const bareStep = span('S8', 'W0', 'step.s8', 'INTERNAL', { [A + 'workflow.step.name']: 's8' });
+    const r = deriveBusinessMetrics([...trace, none, zero, bareStep]);
+    const message = (s) => r.messages.find((x) => x.startOffsetMs === s.startOffsetMs);
+    return message(none).tokensReported === false && message(zero).tokensReported === true && message(zero).inTok === 0
+        && r.steps.find((s) => s.name === 's8').tokensReported === false && m.steps[0].tokensReported === true && m.tokenHolders.length === 9;
+})());
+
+/* ---------- requester, responder and the times of the request and the response ---------- */
+check('a message names its requester and responder and the times of the request and the response', (() => {
+    const operation = { 'gen_ai.agent.a2a.operation.name': 'SendMessage', [A + 'extension.name']: 'task-t' };
+    const sending = { ...span('K1c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': 'Agent B' }), startNs: 1e6, endNs: 5e6 };
+    const receiving = { ...span('K1', 'K1c', 'SendMessage', 'SERVER', { ...operation, 'gen_ai.agent.name': 'Agent B' }), startNs: 2e6, endNs: 4e6 };
+    const r = deriveBusinessMetrics([...trace, sending, receiving]);
+    const message = r.messages.find((x) => x.startOffsetMs === receiving.startOffsetMs);
+    return message.requester === 'Agent A' && message.responder === 'Agent B' && message.requestedAt === 1 && message.respondedAt === 5
+        && message.durationMs === 4;
+})());
+check('without a sending span the request and the response times are those of the receiving span', (() => {
+    const receiving = trace.find((s) => s.spanID === 'C2');
+    return msg('C2').requester === 'Agent B' && msg('C2').responder === '' && msg('C2').requestedAt === receiving.startNs / 1e6
+        && msg('C2').respondedAt === receiving.endNs / 1e6 && msg('C2').durationMs === 10;
+})());
+check('a negotiation lists its requesters and responders and spans its messages in time', (() => {
+    const first = trace.find((s) => s.spanID === 'C2');
+    const last = trace.find((s) => s.spanID === 'C3');
+    const negotiation = m.negotiations[0];
+    return negotiation.requesters.join(',') === 'Agent B' && negotiation.responders.length === 0
+        && negotiation.requestedAt === first.startNs / 1e6 && negotiation.respondedAt === last.endNs / 1e6;
+})());
+check('the usage of the sending side belongs to the agent that made the call, not to the agent it called', (() => {
+    const sending = { ...span('K2c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': 'Agent Z', ...usage(5, 5) }) };
+    const r = deriveBusinessMetrics([...trace, sending]);
+    return r.tokens.filter((tk) => tk.tokens === 5 && tk.agent === 'Agent A').length === 2
+        && r.tokenHolders.filter((holder) => holder.agent === 'Agent Z').length === 0;
 })());
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');
