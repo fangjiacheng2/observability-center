@@ -85,7 +85,17 @@ check('messages keep task.object and the terminal value the application wrote, e
     return msg('C1').result === 'completed' && msg('C1').object === '' && found.object === 'ticket-42' && found.result === ''
         && msg('C2').result === 'in-progress' && msg('C4').result === 'failed' && msg('C5').result === '';
 })());
-check('a negotiation keeps the result the application wrote and whether its id was reported', m.negotiations[0].result === 'in-progress' && m.negotiations[0].reported === true);
+check('a negotiation keeps the result the application wrote and whether its id was reported', m.negotiations[0].reportedResult === 'in-progress' && m.negotiations[0].reported === true);
+check('a negotiation that is still in progress is neither a success nor a failure', m.negotiations[0].result === 'in-progress' && m.negotiations[0].failed === false);
+for (const result of ['accepted', 'rejected', 'failed']) {
+    const terminal = span('N-' + result, 'S2', 'negotiation.result', 'INTERNAL', { [A + 'extension.name']: 'negotiation-t', [A + 'negotiation.id']: 'n1', [A + 'negotiation.result']: result, [A + 'negotiation.total_rounds']: 1 });
+    const n = deriveBusinessMetrics([...trace, terminal]).negotiations[0];
+    check(`negotiation terminal ${result} overrides the proposal without duplicating usage`, n.result === result && n.failed === (result !== 'accepted') && n.inTok === 55);
+}
+check('transport failure without a receiver span still creates a failed negotiation', (() => {
+    const terminal = span('NF', 'S2', 'negotiation.result', 'INTERNAL', { [A + 'extension.name']: 'negotiation-t', [A + 'negotiation.id']: 'failed-only', [A + 'negotiation.result']: 'failed' });
+    return deriveBusinessMetrics([...trace, terminal]).negotiations.some((n) => n.id === 'failed-only' && n.result === 'failed');
+})());
 const input = m.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
 const output = m.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
 check('tokens are the usage of both sides of every A2A call', input === 1218 && output === 115, `${input} / ${output}`);
@@ -242,6 +252,40 @@ check('the usage of the sending side belongs to the agent that made the call, no
     const r = deriveBusinessMetrics([...trace, sending]);
     return r.tokens.filter((tk) => tk.tokens === 5 && tk.agent === 'Agent A').length === 2
         && r.tokenHolders.filter((holder) => holder.agent === 'Agent Z').length === 0;
+})());
+
+
+/* ---------- usage outside of a protocol span ---------- */
+check('notification usage counts both sides of the call, the usage on the substep span and the push once; child spans are left out', (() => {
+    const demo = { [A + 'extension.name']: 'notification-t', 'gen_ai.provider.name': 'demo.mock' };
+    const rows = [
+        span('N-client', '', 'SendMessage', 'CLIENT', { ...demo, ...usage(12, 3) }),
+        span('N-server', 'N-client', 'SendMessage', 'SERVER', { ...demo, ...usage(5, 1) }),
+        span('N-local', '', 'substep.notify', 'INTERNAL', { ...demo, 'gen_ai.agent.name': 'Agent N', ...usage(7, 2) }),
+        span('N-nested', 'N-client', 'SendMessage', 'CLIENT', { ...demo, ...usage(99, 99) }),
+        span('N-push', '', 'SendPushNotification', 'CLIENT', { ...demo, ...usage(6, 1) }),
+        span('N-event', 'N-server', 'SendMessage-event', 'CLIENT', { ...demo, ...usage(99, 99) }),
+    ];
+    const r = deriveBusinessMetrics(rows);
+    const input = r.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
+    const output = r.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
+    return r.messages.length === 2 && r.messages[0].inTok === 17 && r.messages[1].inTok === 6 && input === 30 && output === 7
+        && r.tokens.some((tk) => tk.agent === 'Agent N' && tk.tokens === 7);
+})());
+check('authorization usage counts both sides of the call and a sending side that has no receiving span', (() => {
+    const tags = { [A + 'extension.name']: 'authorization-t', [A + 'authorization.policy.operation.type']: 'add' };
+    const rows = [
+        span('A-client', '', 'SendMessage', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(12, 3) }),
+        span('A-server', 'A-client', 'SendMessage', 'SERVER', { ...tags, ...usage(5, 1) }),
+        span('A-nested', 'A-client', 'SendMessage', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(99, 99) }),
+        span('A-event', 'A-client', 'SendMessage-event', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(99, 99) }),
+        span('A-other', '', 'SendMessage', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'other', ...usage(99, 99) }),
+        span('A-push', '', 'SendPushNotification', 'CLIENT', { ...tags, 'gen_ai.provider.name': 'demo.mock', ...usage(6, 1) }),
+    ];
+    const r = deriveBusinessMetrics(rows);
+    const input = r.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
+    const output = r.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
+    return r.messages.length === 2 && r.messages[0].inTok === 17 && r.messages[1].inTok === 6 && input === 122 && output === 104;
 })());
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');

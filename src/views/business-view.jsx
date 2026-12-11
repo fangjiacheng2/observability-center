@@ -310,19 +310,23 @@ function A2ATTab({ task, biz }) {
     // 判断类别一律用 key，不能依赖标题文案（标题会随语言变化）
     const groups = [
         { key: 'task', titleKey: 'bv.a2at.group.task', items: of('task-t').map((m) => ({ status: m.failed ? 'failed' : 'completed', type: m.type, inTok: m.inTok, outTok: m.outTok, tokensReported: m.tokensReported })), fail: (i) => i.status !== 'completed', failLabelKey: 'bv.a2at.failLabel.task', rateLabelKey: 'bv.a2at.rateLabel.task', dim: 'type', dimLabel: 'task.type' },
-        { key: 'negotiation', titleKey: 'bv.a2at.group.negotiation', items: biz.negotiations.map((n) => ({ result: n.failed ? 'rejected' : 'accepted', rounds: n.rounds, inTok: n.inTok, outTok: n.outTok, tokensReported: n.tokensReported })), fail: (i) => i.result !== 'accepted', failLabelKey: 'bv.a2at.failLabel.negotiation', rateLabelKey: 'bv.a2at.rateLabel.negotiation', dim: 'result', dimLabel: 'negotiation.result' },
+        { key: 'negotiation', titleKey: 'bv.a2at.group.negotiation', items: biz.negotiations.map((n) => ({ result: n.result, rounds: n.rounds, inTok: n.inTok, outTok: n.outTok, tokensReported: n.tokensReported })), fail: (i) => i.result === 'rejected' || i.result === 'failed', pending: (i) => i.result === 'in-progress', failLabelKey: 'bv.a2at.failLabel.negotiation', rateLabelKey: 'bv.a2at.rateLabel.negotiation', dim: 'result', dimLabel: 'negotiation.result' },
         { key: 'notification', titleKey: 'bv.a2at.group.notification', items: of('notification-t').map((m) => ({ result: m.failed ? 'failed' : 'sent', topic: m.topic, inTok: m.inTok, outTok: m.outTok, tokensReported: m.tokensReported })), fail: (i) => i.result !== 'sent', failLabelKey: 'bv.a2at.failLabel.notification', rateLabelKey: 'bv.a2at.rateLabel.notification', dim: 'topic', dimLabel: 'notification.topic' },
         { key: 'authorization', titleKey: 'bv.a2at.group.authorization', items: of('authorization-t').map((m) => ({ result: m.failed ? 'denied' : 'allowed', op: m.authorizationOperation, inTok: m.inTok, outTok: m.outTok, tokensReported: m.tokensReported })), fail: (i) => i.result !== 'allowed', failLabelKey: 'bv.a2at.failLabel.authorization', rateLabelKey: 'bv.a2at.rateLabel.authorization', dim: 'op', dimLabel: 'authorization.policy.operation.type' },
     ];
-    // 消息数和消息成功率按消息条数计算，与页头一致；协商数是另一个指标，按 negotiation.id 去重
+    // 消息数和消息成功率按消息条数计算，与页头一致；协商数是另一个指标，按 negotiation.id 去重。
+    // 成功率只统计已有结果的协商：仍在进行中的协商，它的消息不计入分母
     const extensions = [...new Set(messages.map((m) => m.extension))];
     const failedMessages = messages.filter((m) => m.failed).length;
+    const pendingNegotiationIds = new Set(biz.negotiations.filter((n) => n.result === 'in-progress').map((n) => n.id));
+    const pendingMessages = of('negotiation-t').filter((m) => pendingNegotiationIds.has(m.negotiationId || `span-${messages.indexOf(m)}`)).length;
+    const settledMessages = messages.length - pendingMessages;
     const rounds = biz.negotiations.reduce((a, n) => a + n.rounds, 0);
-    // 协商表每行一次协商：ID 和结果是应用写入的原值；没有写入 ID 时显示为 —，没有写入结果时显示按 Span 状态得出的结果；
+    // 协商表每行一次协商：ID 和结果是应用写入的原值；没有写入 ID 或结果时显示为 —，只有消息出错而应用没有写入结果时显示浅色的 failed；
     // 耗时和 token 是这次协商各条消息的合计
     const negotiationMessages = of('negotiation-t');
     const negotiationRows = biz.negotiations.map((n) => ({
-        cells: [{ value: n.reported ? n.id : '', fallback: '' }, { value: n.result, fallback: n.result ? '' : (n.failed ? 'rejected' : 'accepted') }],
+        cells: [{ value: n.reported ? n.id : '', fallback: '' }, { value: n.reportedResult, fallback: n.result === 'failed' ? 'failed' : '' }],
         rounds: n.rounds,
         durationMs: negotiationMessages.filter((m) => m.negotiationId && m.negotiationId === n.id).reduce((a, m) => a + m.durationMs, 0),
         tokens: n.inTok + n.outTok,
@@ -364,7 +368,7 @@ function A2ATTab({ task, biz }) {
         <DimBlock name={t('bv.a2at.title')} note={t('bv.a2at.note')}>
             <div className="obs-biz-kpis">
                 <BizKpi label={t('bv.a2at.messages')} value={messages.length} sub={extensions.map((ext) => `${ext} ${of(ext).length}`).join(' · ')} />
-                <BizKpi label={t('bv.a2at.messageSuccessRate')} value={messages.length ? `${Math.round(((messages.length - failedMessages) / messages.length) * 100)}%` : '—'} cls={failedMessages ? 'err' : 'ok'} sub={messages.length ? `${messages.length - failedMessages}/${messages.length}` : ''} />
+                <BizKpi label={t('bv.a2at.messageSuccessRate')} value={settledMessages ? `${Math.round(((settledMessages - failedMessages) / settledMessages) * 100)}%` : '—'} cls={failedMessages ? 'err' : 'ok'} sub={settledMessages ? `${settledMessages - failedMessages}/${settledMessages}` : ''} />
                 <BizKpi label={t('bv.a2at.negotiationRounds')} value={rounds} />
                 <BizKpi label={t('bv.a2at.messageTokens')} value={fmtTokens(messages.some((m) => m.tokensReported), tokIn + tokOut)} sub={messages.some((m) => m.tokensReported) ? t('bv.a2at.messageTokensSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) }) : ''} />
             </div>
@@ -374,6 +378,7 @@ function A2ATTab({ task, biz }) {
                 {groups.map((g) => {
                     const gn = g.items.length;
                     const gf = g.items.filter(g.fail).length;
+                    const done = gn - g.items.filter(g.pending || (() => false)).length;
                     const tok = g.items.reduce((s, i) => s + (i.inTok || 0) + (i.outTok || 0), 0);
                     const negotiationMessages = g.key === 'negotiation' ? of('negotiation-t').length : 0;
                     const tail = [
@@ -388,7 +393,7 @@ function A2ATTab({ task, biz }) {
                             value={gn}
                             sub={(
                                 <span>
-                                    {`${t(g.rateLabelKey)} ${gn ? `${Math.round(((gn - gf) / gn) * 100)}%` : '—'} · ${t(g.failLabelKey)} `}
+                                    {`${t(g.rateLabelKey)} ${done ? `${Math.round(((done - gf) / done) * 100)}%` : '—'} · ${t(g.failLabelKey)} `}
                                     <b style={{ color: gf ? '#dc2626' : '#16a34a' }}>{gf}</b>
                                     {` · ${tail}`}
                                 </span>

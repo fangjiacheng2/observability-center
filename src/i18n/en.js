@@ -335,9 +335,8 @@ export const en = {
     'metricDesc.gen_ai.agent.a2at.substep.count': 'Number of agent substep outcomes, counted by agent and execution status.',
     'metricDesc.gen_ai.client.inference.usage.input_tokens': 'Input tokens of model calls; recorded only when the real model reports usage.',
     'metricDesc.gen_ai.client.inference.usage.output_tokens': 'Output tokens of model calls; recorded only when the real model reports usage.',
-    'metricDesc.gen_ai.agent.a2at.authorization.preauthorize.count': 'Pre-authorizations: the number of pre-authorization checks completed under the authorization policy before an operation, counted by policy operation type (add / modify / delete); reflects the strength of security control.',
-    'metricDesc.gen_ai.agent.a2at.authorization.preauthorize.duration': 'Pre-authorization duration: the processing time of a single pre-authorization policy check; reflects the extra latency the authorization chain adds to an operation.',
-    'metricDesc.gen_ai.agent.a2at.authorization.execute.count': 'Authorization executions: the number of operations actually executed after authorization; compared with pre-authorizations it shows the authorization pass rate.',
+    'metricDesc.gen_ai.agent.a2at.authorization.count': 'Authorization count by stage, operation type, and result.',
+    'metricDesc.gen_ai.agent.a2at.authorization.duration': 'Authorization duration by stage, operation type, and result.',
 
     /* ── Raw signals page ── */
     'rs.back': '‹ Back to list',
@@ -457,7 +456,7 @@ export const en = {
     'rs.d.notTriggered': '— (this signal was not triggered by this task)',
     'rs.d.intro': 'Signal dictionary: definitions and attribute details of all {total} observed signals (from the observability-sdk-java signal catalog a2at.yaml / agent.yaml / workflow.yaml); sampled values and charts are on the Metric tab.',
     'rs.d.sectionTitle': 'Signal dictionary · {label} dimension ({count} signals)',
-    'rs.d.attrDetail': 'Attribute details: name / OTel name / type / required / values',
+    'rs.d.attrDetail': 'Attribute details: name / required / OTel name / type / values',
     'rs.d.definedIn': 'Defined in {source}',
     'rs.d.th.metric': 'Metric / Prometheus series',
     'rs.d.th.type': 'Type · Unit',

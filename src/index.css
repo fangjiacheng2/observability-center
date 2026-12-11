@@ -1260,6 +1260,13 @@ html.dark .obs-biz-head-name:hover { border-color: #3b82f6; color: #93c5fd; back
 /* ---------- 指标字典（详情页维度页签内） ---------- */
 .obs-dict-panel { padding-bottom: 6px; }
 
+.obs-ops-table.obs-dict-table { table-layout: fixed; }
+.obs-ops-table.obs-dict-table th:nth-child(1) { width: 33.3%; }
+.obs-ops-table.obs-dict-table th:nth-child(2) { width: 33.3%; text-align: center; }
+.obs-ops-table.obs-dict-table th:nth-child(3) { width: 33.4%; }
+.obs-ops-table.obs-dict-table td:nth-child(2) { text-align: center; }
+.obs-ops-table.obs-dict-table td { overflow-wrap: anywhere; }
+
 .obs-dict-group { margin-bottom: 12px; }
 
 .obs-dict-group:last-child { margin-bottom: 2px; }
@@ -2044,7 +2051,7 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
 
 .obs-topo-svg-wrap { width: 100%; overflow-x: auto; }
 
-.obs-topo-svg { width: 100%; min-width: 520px; height: auto; display: block; }
+.obs-topo-svg { width: 100%; min-width: 320px; height: auto; display: block; }
 
 .obs-topo-node-name { font-size: 16px; font-weight: 700; fill: currentColor; }
 

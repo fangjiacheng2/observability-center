@@ -92,25 +92,18 @@ export default {
     },
 
     // ---- authorization-t 授权扩展 ----
-    'gen_ai.agent.a2at.authorization.preauthorize.count': {
-        desc: '预授权次数：操作执行前按授权策略完成的预授权检查次数，按策略操作类型（新增/修改/删除）统计，反映安全管控强度。',
+    'gen_ai.agent.a2at.authorization.count': {
+        desc: '授权次数：按授权阶段、操作类型和结果统计授权次数。',
         card: {
-            category: ['gen_ai_agent_a2at_authorization_policy_operation_type', 'service_name'],
-            caption: '预授权次数 · 次',
+            category: ['gen_ai_agent_a2at_authorization_stage', 'service_name'],
+            caption: '授权次数 · 次',
         },
     },
-    'gen_ai.agent.a2at.authorization.preauthorize.duration': {
-        desc: '预授权耗时：单次预授权策略检查的处理时长，反映授权链路对操作时延的额外开销。',
+    'gen_ai.agent.a2at.authorization.duration': {
+        desc: '授权耗时：按授权阶段、操作类型和结果统计授权处理时长。',
         card: {
-            category: ['gen_ai_agent_a2at_authorization_policy_operation_type', 'service_name'],
-            caption: '预授权耗时 · ms',
-        },
-    },
-    'gen_ai.agent.a2at.authorization.execute.count': {
-        desc: '授权执行次数：完成授权后实际执行的操作次数，与预授权次数对比可看出授权通过率。',
-        card: {
-            category: ['gen_ai_agent_a2at_authorization_policy_operation_type', 'service_name'],
-            caption: '授权执行次数 · 次',
+            category: ['gen_ai_agent_a2at_authorization_stage', 'service_name'],
+            caption: '授权耗时 · ms',
         },
     },
 

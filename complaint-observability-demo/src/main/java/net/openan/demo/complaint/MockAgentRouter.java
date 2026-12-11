@@ -188,6 +188,16 @@ final class MockAgentRouter {
       try { compliance = taskT.validate(prompt); }
       finally { server.attributes(taskT.endUsage()); }
     }
+    if ("negotiation-t".equals(metadata.get("demo.extension.name"))) {
+      boolean matched;
+      taskT.beginUsage();
+      try (var scope = server.makeCurrent()) { matched = taskT.assessNegotiation(prompt); }
+      finally { server.attributes(taskT.endUsage()); }
+      if (!matched) {
+        server.error();
+        return failure(agentName, step, skill, runId, started, "negotiation.invalid", "Negotiation request rejected");
+      }
+    }
     if (compliance != null && !compliance.success()) {
       String detail =
           compliance.failure() == null
@@ -272,13 +282,11 @@ final class MockAgentRouter {
                 observe.metric("substep.count", 1, substepMetric);
                 if (skill.equals("Network Operation Authorization") || skill.equals("Network Operation Authorization Request")) {
                     String authorizationResult = success ? "allowed" : "authorization.denied".equals(result.getFailureCode()) ? "denied" : "error";
-                    Map<String, Object> authMetric = Map.of("authorization.policy.operation.type", "add", "authorization.result", authorizationResult);
-                    if (skill.equals("Network Operation Authorization")) {
-                        observe.metric("authorization.preauthorize.count", 1, authMetric);
-                        observe.metric("authorization.preauthorize.duration", (System.nanoTime() - started) / 1_000_000.0, authMetric);
-                    } else {
-                        observe.metric("authorization.execute.count", 1, authMetric);
-                    }
+                    Map<String, Object> authMetric = Map.of(
+                            "authorization.stage", skill.endsWith("Request") ? "execute" : "preauthorize",
+                            "authorization.policy.operation.type", "add", "authorization.result", authorizationResult);
+                    observe.metric("authorization.count", 1, authMetric);
+                    observe.metric("authorization.duration", (System.nanoTime() - started) / 1_000_000.0, authMetric);
                 }
                 if (skill.contains("Notification") || skill.equals("Restoration Result Reply")) {
                     observe.metric("notification.count", 1, Map.of("notification.topic", notificationTopic(skill), "notification.result", success ? "sent" : "failed"));
@@ -513,6 +521,7 @@ final class MockAgentRouter {
                     List.of(new TextPart(requestText)), metadata,
                     Set.of("https://projects.tmforum.org/a2aproject/telecommunication/extensions/Negotiation-T/NL/v1"))).join();
         } catch (CompletionException error) {
+            recordNegotiationResult(parent, proposal, "failed");
             return SendMessageResult.builder().taskState("TASK_STATE_FAILED").failureCode("negotiation.transport").failureMessage(error.toString()).build();
         }
         if (result != null && result.getFailureCode() == null && "TASK_STATE_COMPLETED".equals(result.getTaskState())
@@ -523,6 +532,7 @@ final class MockAgentRouter {
             accepted.put("negotiation.max_rounds", 3L);
             accepted.put("negotiation.performative", "accept");
             accepted.put("negotiation.result", "accepted");
+            recordNegotiationResult(parent, accepted, "accepted");
             observe.log("message", LogSeverity.INFO, "West received diagnosis details: " + result.getText(), accepted, parent);
             observe.metric("negotiation.rounds", 1, Map.of("negotiation.id", negotiationId, "negotiation.result", "accepted"));
             observe.metric("negotiation.count", 1, Map.of("negotiation.result", "accepted"));
@@ -532,11 +542,22 @@ final class MockAgentRouter {
             rejected.put("negotiation.max_rounds", 3L);
             rejected.put("negotiation.performative", "reject");
             rejected.put("negotiation.result", "rejected");
+            recordNegotiationResult(parent, rejected, "rejected");
             observe.log("message", LogSeverity.WARN, "West rejected incomplete diagnosis details", rejected, parent);
             observe.metric("negotiation.rounds", 1, Map.of("negotiation.id", negotiationId, "negotiation.result", "rejected"));
             observe.metric("negotiation.count", 1, Map.of("negotiation.result", "rejected"));
         }
         return result == null ? SendMessageResult.builder().taskState("TASK_STATE_FAILED").failureCode("negotiation.empty").failureMessage("Transport returned no negotiation response").build() : result;
+    }
+
+    private void recordNegotiationResult(ObservationSpan parent, Map<String, Object> attributes, String result) {
+        try (var scope = parent.makeCurrent()) {
+            var span = io.opentelemetry.api.trace.Span.current();
+            span.setAttribute("gen_ai.agent.a2at.extension.name", "negotiation-t");
+            span.setAttribute("gen_ai.agent.a2at.negotiation.id", String.valueOf(attributes.get("negotiation.id")));
+            span.setAttribute("gen_ai.agent.a2at.negotiation.result", result);
+            span.setAttribute("gen_ai.agent.a2at.negotiation.total_rounds", 1L);
+        }
     }
 
     private SendMessageResult processDiagnosis(

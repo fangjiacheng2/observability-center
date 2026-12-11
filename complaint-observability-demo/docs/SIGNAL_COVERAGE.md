@@ -39,8 +39,8 @@ WAIMO 发往 Transport、Transport 发往 OMC 的 HTTP 请求都传递 `tracepar
 | Task-T 耗时 | `gen_ai_agent_a2at_task_duration_milliseconds_{bucket,count,sum}` | 同上 | `gen_ai_agent_a2at_task_type`、`gen_ai_agent_a2at_task_object`、`gen_ai_agent_a2at_task_status`、`service_name` |
 | Agent 子步骤耗时 | `gen_ai_agent_a2at_substep_duration_milliseconds_{bucket,count,sum}` | 每一次 MockAgent 任务 | `gen_ai_agent_name`、`gen_ai_agent_a2at_substep_status`、`service_name` |
 | A2A 客户端调用耗时 | `gen_ai_client_operation_duration_seconds_{bucket,count,sum}` | 跨 JVM 的 A2A `SendMessage` 调用 | `gen_ai_agent_a2a_operation_name`、`service_name` |
-| 授权预校验次数 | `gen_ai_agent_a2at_authorization_preauthorize_count_total` | 网络操作授权 | `gen_ai_agent_a2at_authorization_policy_operation_type`、`gen_ai_agent_a2at_authorization_result`、`service_name` |
-| 授权预校验耗时 | `gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds_{bucket,count,sum}` | 网络操作授权 | `gen_ai_agent_a2at_authorization_policy_operation_type`、`gen_ai_agent_a2at_authorization_result`、`service_name` |
+| 授权次数 | `gen_ai_agent_a2at_authorization_count_total` | 网络操作授权 | `gen_ai_agent_a2at_authorization_stage`、`gen_ai_agent_a2at_authorization_policy_operation_type`、`gen_ai_agent_a2at_authorization_result`、`service_name` |
+| 授权耗时 | `gen_ai_agent_a2at_authorization_duration_milliseconds` | 网络操作授权 | `gen_ai_agent_a2at_authorization_stage`、`gen_ai_agent_a2at_authorization_policy_operation_type`、`gen_ai_agent_a2at_authorization_result`、`service_name` |
 | 通知次数 | `gen_ai_agent_a2at_notification_count_total` | 恢复流中的方案/结果上报，以及验证结果回复 | `gen_ai_agent_a2at_notification_topic`、`gen_ai_agent_a2at_notification_result`、`service_name` |
 
 ### Log

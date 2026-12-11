@@ -40,8 +40,18 @@ export function LogRow({ log, onSelect, selected }) {
  * 从 Trace 的 span 详情跳转过来时，上游传入按 spanID 过滤后的日志与对应空态文案。
  */
 
+/** 日志的维度归属：未标注 category 的日志归入 message 维度。 */
+export function categoryOf(log) {
+    return log.category || 'message';
+}
+
+/** 按维度过滤日志列表。 */
+export function logsForDim(logs, key) {
+    return (logs || []).filter((l) => categoryOf(l) === key);
+}
+
 export function LogList({ logs, category, onSelect, sel, emptyText = t('rs.log.noLogs') }) {
-    const rows = (logs || []).filter((l) => (l.category || 'message') === category);
+    const rows = logsForDim(logs, category);
     return (
         <div className="obs-logs">
             {rows.length ? rows.map((log, i) => (

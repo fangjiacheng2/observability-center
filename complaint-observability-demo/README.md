@@ -4,6 +4,10 @@
 
 现有 20 个场景：企业专线投诉和 19 个 benchmark 场景。benchmark 场景各选取一条可结束的固定路径；业务任务、Agent、技能和工作流 ID 来自原 PSOP，处理结果和模型用量是模拟数据。超过四个业务角色时，部分角色共用进程，业务记录保留原角色名。它不操作真实网络，也不适合用来评估真实性能或模型费用。
 
+企业专线投诉中的协商请求由接收端执行一次模拟模型判断，通知的提示词生成用量记录在发送端或本地流处理步骤，授权的提示词生成用量记录在发送端。Token 数根据模拟输入输出估算，不代表真实模型调用或计费。业务视图的扩展统计包含这些通知和授权用量；消息数仍按接收端协议 Span 统计。
+
+协商请求 Span 保留发起时的 `in-progress`；结果写入发起方子步骤 Span，Portal 按协商 ID 汇总终态。未收到终态时显示 `in-progress`，不计入成功率。当前 demo 只模拟一轮协商。
+
 ```text
 运行脚本 → 4 个 Java Agent / Workflow Engine → OTLP Collector → Trace / Log / Metric 存储
                    └→ artifacts/<run-id>.json → Query Service → Portal
@@ -102,6 +106,8 @@ export DEMO_LLM_DELAY_MS=0         # 快速回归；unset DEMO_LLM_DELAY_MS 恢�
 四进程的任务通信超时为 300 秒，脚本等待报告的默认超时为 900 秒；Windows 单场景脚本可用 `-TimeoutSeconds` 覆盖，Linux 使用 `TIMEOUT_SECONDS`。批量运行会顺序执行所有场景，默认耗时较长。
 
 ## 生成数据
+
+授权指标使用 `authorization.count` 和 `authorization.duration`，以 `authorization.stage` 区分 `preauthorize` 与 `execute`。运行时需要包含 observability-sdk-java PR #73 的 SDK；旧版 SDK 不识别这些指标名称。
 
 ### 单次运行一个场景
 

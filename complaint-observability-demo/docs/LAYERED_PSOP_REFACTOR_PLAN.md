@@ -62,9 +62,8 @@ flowchart TD
 | `gen_ai_agent_a2at_task_count_total` | 部分 | 每个 Task-T 请求记录 | 成功主路径至少 5 次逻辑任务；每个 `task.type` 的 counter 增量为 `1`。 |
 | `gen_ai_agent_a2at_task_duration_milliseconds` | 部分 | 每个 Task-T 请求记录 | 与 task count 一一对应；`count` 至少为 5，具体耗时由运行产生。 |
 | `gen_ai_client_operation_duration_seconds` | 缺失 | 每次 A2A client 操作记录 | 至少覆盖 WAIMO→Transport、Transport→West、Transport→East、Transport→Selected OMC 四类调用；成功样本的 `count` 至少为 4。 |
-| `gen_ai_agent_a2at_authorization_preauthorize_count_total` | 缺失 | 授权校验记录 | 成功路径增加 `1`；拒绝路径增加 `1` 且进入授权请求。 |
-| `gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds` | 缺失 | 授权校验耗时记录 | 成功、拒绝路径各有一个 `count=1` 样本。 |
-| `gen_ai_agent_a2at_authorization_execute_count_total` | 缺失 | 授权请求完成时记录 | 成功路径为 `0`（预授权已通过）；拒绝并补授权成功路径为 `1`。 |
+| `gen_ai_agent_a2at_authorization_count_total` | 缺失 | 按 `authorization.stage` 记录授权次数 | 预授权与授权请求分别使用 `preauthorize` 和 `execute`。 |
+| `gen_ai_agent_a2at_authorization_duration_milliseconds` | 缺失 | 按 `authorization.stage` 记录授权耗时 | 两个阶段分别记录耗时样本。 |
 | `gen_ai_agent_a2at_notification_count_total` | 缺失 | 根因、修复方案、修复结果、验证结果上报记录 | 成功路径至少 4 个样本，按 `notification.topic` 分组，每组增量 `1`。 |
 | `gen_ai_agent_a2at_negotiation_count_total` | 缺失 | 本故事线不制造协商 | 保持无样本；只有引入真实协商时才增加。 |
 | `gen_ai_client_token_usage_total` | 缺失 | MockAgent 无模型调用 | 保持无样本；切换真实 LLM Agent 后按 input/output token 上报。 |

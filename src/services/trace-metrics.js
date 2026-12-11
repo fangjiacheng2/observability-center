@@ -5,7 +5,7 @@
  * - A2A 协议操作由调用方（CLIENT）和接收方（SERVER）各记录一个 Span。以 A2A 协议 Span 为来源的
  *   计数和耗时只取 SERVER 一侧，避免重复计数；只有 CLIENT 一侧的操作按 CLIENT 统计。
  * - token 是两侧之和：发起方和接收方各自记录自己的模型用量，两侧的数值并不相同，不是同一次用量的
- *   重复记录。因此发起方和接收方 Span 上的用量都计入，流式等子 Span 除外。
+ *   重复记录。因此发起方和接收方 Span 上的用量都计入，子步骤等非协议 Span 上写的用量也计入，流式等子 Span 除外。
  * - 流式 / 订阅调用的 -event、-end Span 是调用 Span 的子 Span，不算独立的调用，随调用归入所属步骤。
  * - 成败优先读取应用写入的终态属性；写入的是运行态时，以 Span 状态是否为 error 判定；
  *   写入了未登记的终态值时按失败计，不计为成功。
@@ -60,7 +60,7 @@ const TERMINAL = {
     step: { attr: ATTR.stepStatus, failed: ['failed'], ok: ['success', 'completed'] },
     substep: { attr: ATTR.substepStatus, failed: ['failed'], ok: ['success', 'completed'] },
     'task-t': { attr: ATTR.taskStatus, failed: ['failed', 'cancelled'], ok: ['completed'] },
-    'negotiation-t': { attr: ATTR.negotiationResult, failed: ['rejected'], ok: ['accepted'] },
+    'negotiation-t': { attr: ATTR.negotiationResult, failed: ['rejected', 'failed'], ok: ['accepted'] },
     'notification-t': { attr: ATTR.notificationResult, failed: ['failed'], ok: ['sent'] },
     'authorization-t': { attr: ATTR.authorizationResult, failed: ['denied', 'error'], ok: ['allowed'] },
 };
@@ -123,8 +123,16 @@ const isCallBody = (span, parent) => {
 export const isCountedA2aSpan = (span, parent) => isCallBody(span, parent)
     && (CLIENT_ONLY_NAMES.has(sideOperationOf(span)) ? span.kind === 'CLIENT' : span.kind === 'SERVER');
 
-/** 该 Span 上的用量是否计入 token：一次调用的发起方（CLIENT）和接收方（SERVER）两侧都计入。 */
-export const carriesUsage = (span, parent) => isCallBody(span, parent) && (span.kind === 'CLIENT' || span.kind === 'SERVER');
+/**
+ * 该 Span 上的用量是否计入 token。一次调用的发起方（CLIENT）和接收方（SERVER）各自记录自己的模型用量，两侧都计入；
+ * 不是 A2A 协议 Span 的 Span（如子步骤 Span）写了用量时也计入。流式等子 Span，以及同一侧调用之下的同一侧协议 Span 不计入。
+ */
+export const carriesUsage = (span, parent) => {
+    if (isStreamingChildSpan(span)) return false;
+    if (!isA2aProtocolSpan(span)) return true;
+    if (parent && isA2aProtocolSpan(parent) && parent.kind === span.kind) return false;
+    return span.kind === 'CLIENT' || span.kind === 'SERVER';
+};
 
 /** Span 上的 gen_ai.agent.name。 */
 export const spanAgentName = (span) => (span.tags || {})[ATTR.agent] || '';
@@ -388,19 +396,29 @@ export function deriveBusinessMetrics(spans) {
         };
     });
 
-    // 协商按 negotiation.id 去重；轮数优先取 total_rounds，没有时取该协商出现过的最大轮次
+    // 协商按 negotiation.id 去重；轮数优先取 total_rounds，没有时取该协商出现过的最大轮次。
+    // result 是判定的结果：应用写入 accepted / rejected / failed 时取它，没有写入而消息出错时为 failed，
+    // 其余为 in-progress（仍在进行，或没有写入结果）；reportedResult 是应用写入的原值，没有写入时为空字符串
+    const newNegotiation = (id, reported) => ({
+        id, reported, result: 'in-progress', reportedResult: '', rounds: 0, failed: false, inTok: 0, outTok: 0, tokensReported: false,
+        requesters: [], responders: [], requestedAt: undefined, respondedAt: undefined,
+    });
+    const settle = (negotiation, result) => {
+        negotiation.result = result;
+        negotiation.failed = result === 'rejected' || result === 'failed';
+    };
     const negotiations = [];
     for (const message of messages.filter((m) => m.extension === 'negotiation-t')) {
         const id = message.negotiationId || `span-${messages.indexOf(message)}`;
         let negotiation = negotiations.find((n) => n.id === id);
         if (!negotiation) {
-            negotiation = { id, reported: Boolean(message.negotiationId), result: '', rounds: 0, failed: false, inTok: 0, outTok: 0, tokensReported: false,
-                requesters: [], responders: [], requestedAt: undefined, respondedAt: undefined };
+            negotiation = newNegotiation(id, Boolean(message.negotiationId));
             negotiations.push(negotiation);
         }
-        negotiation.result = negotiation.result || message.result;
+        negotiation.reportedResult = negotiation.reportedResult || message.result;
         negotiation.rounds = Math.max(negotiation.rounds, message.totalRounds, message.round);
-        negotiation.failed = negotiation.failed || message.failed;
+        if (['accepted', 'rejected', 'failed'].includes(message.result)) settle(negotiation, message.result);
+        else if (message.failed) settle(negotiation, 'failed');
         negotiation.inTok += message.inTok;
         negotiation.outTok += message.outTok;
         negotiation.tokensReported = negotiation.tokensReported || message.tokensReported;
@@ -411,7 +429,23 @@ export function deriveBusinessMetrics(spans) {
         negotiation.respondedAt = maxTime(negotiation.respondedAt, message.respondedAt);
     }
 
-    // token：一次调用两侧（发起方和接收方）Span 上各自的用量，发起方的用量归发起方 Agent
+    // 协商结果可能在请求 Span 结束之后才写入：写在带有 negotiation.id 的 INTERNAL Span 上
+    for (const span of all) {
+        const tags = tagsOf(span);
+        if (span.kind !== 'INTERNAL' || tags[ATTR.extension] !== 'negotiation-t' || !tags[ATTR.negotiationId]) continue;
+        const result = String(tags[ATTR.negotiationResult] || '').trim().toLowerCase();
+        if (!['accepted', 'rejected', 'failed'].includes(result)) continue;
+        let negotiation = negotiations.find((n) => n.id === tags[ATTR.negotiationId]);
+        if (!negotiation) {
+            negotiation = newNegotiation(tags[ATTR.negotiationId], true);
+            negotiations.push(negotiation);
+        }
+        negotiation.reportedResult = result;
+        settle(negotiation, result);
+        negotiation.rounds = Math.max(negotiation.rounds, count(tags[ATTR.negotiationTotalRounds]));
+    }
+
+    // token：一次调用两侧（发起方和接收方）Span 上各自的用量，发起方的用量归发起方 Agent；子步骤等非协议 Span 上的用量也计入
     const tokens = usageSpans.flatMap((span) => {
         const tags = tagsOf(span);
         const base = {
