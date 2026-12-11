@@ -246,12 +246,14 @@ function buildSignals(task, spans, opts) {
         push('gen_ai.client.token.usage', 'gen_ai_client_token_usage_total', 'counter', 'token',
             tk.tokens, { 'gen_ai.agent.name': tk.agent, 'gen_ai.request.model': tk.model, 'gen_ai.token.type': tk.tokenType });
     }
-    push('gen_ai.agent.a2at.authorization.preauthorize.count', 'gen_ai_agent_a2at_authorization_preauthorize_count_total', 'counter', '',
-        opts.preauth, { 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
-    push('gen_ai.agent.a2at.authorization.preauthorize.duration', 'gen_ai_agent_a2at_authorization_preauthorize_duration', 'histogram', 'ms',
-        18 + Math.floor(Math.random() * 40), { 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
-    push('gen_ai.agent.a2at.authorization.execute.count', 'gen_ai_agent_a2at_authorization_execute_count_total', 'counter', '',
-        1, { 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
+    push('gen_ai.agent.a2at.authorization.count', 'gen_ai_agent_a2at_authorization_count_total', 'counter', '',
+        opts.preauth, { 'gen_ai.agent.a2at.authorization.stage': 'preauthorize', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
+    push('gen_ai.agent.a2at.authorization.duration', 'gen_ai_agent_a2at_authorization_duration_milliseconds', 'histogram', 'ms',
+        18 + Math.floor(Math.random() * 40), { 'gen_ai.agent.a2at.authorization.stage': 'preauthorize', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
+    push('gen_ai.agent.a2at.authorization.count', 'gen_ai_agent_a2at_authorization_count_total', 'counter', '',
+        1, { 'gen_ai.agent.a2at.authorization.stage': 'execute', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
+    push('gen_ai.agent.a2at.authorization.duration', 'gen_ai_agent_a2at_authorization_duration_milliseconds', 'histogram', 'ms',
+        18 + Math.floor(Math.random() * 40), { 'gen_ai.agent.a2at.authorization.stage': 'execute', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
     return S;
 }
 
@@ -479,9 +481,8 @@ function buildCharts(tasksAll) {
         NEG_ROUNDS: 'gen_ai.agent.a2at.negotiation.rounds',
         NEG_COUNT: 'gen_ai.agent.a2at.negotiation.count',
         NOTI_COUNT: 'gen_ai.agent.a2at.notification.count',
-        AUTH_PRE_CNT: 'gen_ai.agent.a2at.authorization.preauthorize.count',
-        AUTH_PRE_DUR: 'gen_ai.agent.a2at.authorization.preauthorize.duration',
-        AUTH_EXE_CNT: 'gen_ai.agent.a2at.authorization.execute.count',
+        AUTH_PRE_CNT: 'gen_ai.agent.a2at.authorization.count',
+        AUTH_PRE_DUR: 'gen_ai.agent.a2at.authorization.duration',
         TOKEN: 'gen_ai.client.token.usage',
     };
     const LABELS = {
@@ -489,14 +490,14 @@ function buildCharts(tasksAll) {
         [M.WF_COUNT]: '工作流计数（累计）', [M.STEP_DUR]: '工作流步骤耗时均值', [M.SUB_DUR]: '子步骤耗时均值',
         [M.OP_DUR]: 'A2A 协议操作耗时均值', [M.STREAM_DUR]: '流式传输耗时均值', [M.NEG_ROUNDS]: '谈判轮次',
         [M.NEG_COUNT]: '谈判计数（累计）', [M.NOTI_COUNT]: '通知计数（累计）',
-        [M.AUTH_PRE_CNT]: '预授权次数（累计）', [M.AUTH_PRE_DUR]: '预授权耗时均值',
-        [M.AUTH_EXE_CNT]: '授权执行次数（累计）', [M.TOKEN]: 'Token 用量（累计）',
+        [M.AUTH_PRE_CNT]: '授权次数（累计）', [M.AUTH_PRE_DUR]: '授权耗时均值',
+        [M.TOKEN]: 'Token 用量（累计）',
     };
     const UNITS = {
         [M.TASK_COUNT]: '', [M.TASK_DUR]: 'ms', [M.WF_DUR]: 'ms', [M.WF_COUNT]: '',
         [M.STEP_DUR]: 'ms', [M.SUB_DUR]: 'ms', [M.OP_DUR]: 's', [M.STREAM_DUR]: 's',
         [M.NEG_ROUNDS]: '{round}', [M.NEG_COUNT]: '', [M.NOTI_COUNT]: '',
-        [M.AUTH_PRE_CNT]: '', [M.AUTH_PRE_DUR]: 'ms', [M.AUTH_EXE_CNT]: '', [M.TOKEN]: 'token',
+        [M.AUTH_PRE_CNT]: '', [M.AUTH_PRE_DUR]: 'ms', [M.TOKEN]: 'token',
     };
     const COLORS = ['#2563eb', '#059669', '#f46800', '#7c3aed', '#ec4899'];
     const PROM_NAMES = {
@@ -511,9 +512,8 @@ function buildCharts(tasksAll) {
         [M.NEG_ROUNDS]: 'gen_ai_agent_a2at_negotiation_rounds_avg',
         [M.NEG_COUNT]: 'gen_ai_agent_a2at_negotiation_count_total',
         [M.NOTI_COUNT]: 'gen_ai_agent_a2at_notification_count_total',
-        [M.AUTH_PRE_CNT]: 'gen_ai_agent_a2at_authorization_preauthorize_count_total',
-        [M.AUTH_PRE_DUR]: 'gen_ai_agent_a2at_authorization_preauthorize_duration_avg',
-        [M.AUTH_EXE_CNT]: 'gen_ai_agent_a2at_authorization_execute_count_total',
+        [M.AUTH_PRE_CNT]: 'gen_ai_agent_a2at_authorization_count_total',
+        [M.AUTH_PRE_DUR]: 'gen_ai_agent_a2at_authorization_duration_avg',
         [M.TOKEN]: 'gen_ai_client_token_usage_total',
     };
     const PROM_MULTI = {
@@ -522,8 +522,8 @@ function buildCharts(tasksAll) {
     };
 
     const sigVal = (tk, metric) => {
-        const s = tk.signals.find((x) => x.metric === metric);
-        return s && s.samples.length ? s.samples[0].value : null;
+        const matches = tk.signals.filter((x) => x.metric === metric && x.samples.length);
+        return matches.length ? (metric === M.AUTH_PRE_CNT ? matches.reduce((sum, s) => sum + s.samples[0].value, 0) : matches[0].samples[0].value) : null;
     };
     const startMs = (tk) => new Date(tk.startedAt).getTime();
     const avg = (vals) => (vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null);
@@ -552,7 +552,6 @@ function buildCharts(tasksAll) {
         upd(M.NEG_COUNT, t, S.filter((tk) => tk.negotiation).length);
         upd(M.NOTI_COUNT, t, S.reduce((a, tk) => a + (sigVal(tk, M.NOTI_COUNT) || 0), 0));
         upd(M.AUTH_PRE_CNT, t, S.reduce((a, tk) => a + (sigVal(tk, M.AUTH_PRE_CNT) || 0), 0));
-        upd(M.AUTH_EXE_CNT, t, S.reduce((a, tk) => a + (sigVal(tk, M.AUTH_EXE_CNT) || 0), 0));
         updM(M.TOKEN, 'input', t, S.reduce((a, tk) => a + tk.tokens.filter((x) => x.tokenType === 'input').reduce((s, x) => s + x.tokens, 0), 0));
         updM(M.TOKEN, 'output', t, S.reduce((a, tk) => a + tk.tokens.filter((x) => x.tokenType === 'output').reduce((s, x) => s + x.tokens, 0), 0));
 
@@ -594,7 +593,7 @@ function buildCharts(tasksAll) {
         [M.OP_DUR]: { unit: 's', label: '操作耗时分布', buckets: hist(tasksAll.flatMap((t) => t.metrics.operations.map((o) => o.avgDurationS)), [0.25, 0.5, 1, 2, 5]) },
         [M.STREAM_DUR]: { unit: 's', label: '流式耗时分布', buckets: hist(tasksAll.flatMap((t) => t.trace.spans.filter((s) => s.operationName === 'SendStreamingMessage-event').map((s) => s.durationMs / 1000)), [0.05, 0.1, 0.15, 0.2]) },
         [M.NEG_ROUNDS]: { unit: '{round}', label: '谈判轮次分布', buckets: hist(tasksAll.filter((t) => t.negotiation).map((t) => t.negotiation.rounds), [2, 3, 4]) },
-        [M.AUTH_PRE_DUR]: { unit: 'ms', label: '预授权耗时分布', buckets: hist(tasksAll.map((t) => sigVal(t, M.AUTH_PRE_DUR)).filter((v) => v != null), [25, 35, 45, 55]) },
+        [M.AUTH_PRE_DUR]: { unit: 'ms', label: '授权耗时分布', buckets: hist(tasksAll.map((t) => sigVal(t, M.AUTH_PRE_DUR)).filter((v) => v != null), [25, 35, 45, 55]) },
     };
 
     return { intervalSec: INTERVAL, windowMin: WINDOW_MIN, storage: 'Prometheus OTLP → Thanos Query（保留 48h）', lines, histograms };

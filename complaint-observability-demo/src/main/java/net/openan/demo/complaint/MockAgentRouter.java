@@ -272,13 +272,11 @@ final class MockAgentRouter {
                 observe.metric("substep.count", 1, substepMetric);
                 if (skill.equals("Network Operation Authorization") || skill.equals("Network Operation Authorization Request")) {
                     String authorizationResult = success ? "allowed" : "authorization.denied".equals(result.getFailureCode()) ? "denied" : "error";
-                    Map<String, Object> authMetric = Map.of("authorization.policy.operation.type", "add", "authorization.result", authorizationResult);
-                    if (skill.equals("Network Operation Authorization")) {
-                        observe.metric("authorization.preauthorize.count", 1, authMetric);
-                        observe.metric("authorization.preauthorize.duration", (System.nanoTime() - started) / 1_000_000.0, authMetric);
-                    } else {
-                        observe.metric("authorization.execute.count", 1, authMetric);
-                    }
+                    Map<String, Object> authMetric = Map.of(
+                            "authorization.stage", skill.endsWith("Request") ? "execute" : "preauthorize",
+                            "authorization.policy.operation.type", "add", "authorization.result", authorizationResult);
+                    observe.metric("authorization.count", 1, authMetric);
+                    observe.metric("authorization.duration", (System.nanoTime() - started) / 1_000_000.0, authMetric);
                 }
                 if (skill.contains("Notification") || skill.equals("Restoration Result Reply")) {
                     observe.metric("notification.count", 1, Map.of("notification.topic", notificationTopic(skill), "notification.result", success ? "sent" : "failed"));

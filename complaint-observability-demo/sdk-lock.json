@@ -25,7 +25,7 @@
   },
   "observability-sdk-java": {
     "repository": "https://github.com/project-openan/observability-sdk-java.git",
-    "commit": "70e035c4daacd48982384604b97fc6bb43668054",
+    "commit": "33ccbd121f032ccf008c3ebafad4d405fe9303eb",
     "mavenCoordinate": "net.openan:observability-sdk:0.1.0-SNAPSHOT",
     "note": "Build and install this SDK commit before running the demo; its metric and step attribute definitions are required."
   },

@@ -103,6 +103,8 @@ export DEMO_LLM_DELAY_MS=0         # 快速回归；unset DEMO_LLM_DELAY_MS 恢�
 
 ## 生成数据
 
+授权指标使用 `authorization.count` 和 `authorization.duration`，以 `authorization.stage` 区分 `preauthorize` 与 `execute`。运行时需要包含 observability-sdk-java PR #73 的 SDK；旧版 SDK 不识别这些指标名称。
+
 ### 单次运行一个场景
 
 Windows 示例运行个人业务投诉场景 `ig1504a`，启用遥测并写入本地 Collector：

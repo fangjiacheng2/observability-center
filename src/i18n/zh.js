@@ -294,9 +294,8 @@ export const zh = {
     'metricDesc.gen_ai.agent.a2at.substep.count': 'Agent 子步骤终态次数，按 Agent 和执行状态统计。',
     'metricDesc.gen_ai.client.inference.usage.input_tokens': '模型调用输入 token 数；仅真实模型返回用量时记录。',
     'metricDesc.gen_ai.client.inference.usage.output_tokens': '模型调用输出 token 数；仅真实模型返回用量时记录。',
-    'metricDesc.gen_ai.agent.a2at.authorization.preauthorize.count': '预授权次数：操作执行前按授权策略完成的预授权检查次数，按策略操作类型（新增/修改/删除）统计，反映安全管控强度。',
-    'metricDesc.gen_ai.agent.a2at.authorization.preauthorize.duration': '预授权耗时：单次预授权策略检查的处理时长，反映授权链路对操作时延的额外开销。',
-    'metricDesc.gen_ai.agent.a2at.authorization.execute.count': '授权执行次数：完成授权后实际执行的操作次数，与预授权次数对比可看出授权通过率。',
+    'metricDesc.gen_ai.agent.a2at.authorization.count': '授权次数：按授权阶段、操作类型和结果统计授权次数。',
+    'metricDesc.gen_ai.agent.a2at.authorization.duration': '授权耗时：按授权阶段、操作类型和结果统计授权处理时长。',
 
     /* ── 原始信号页面 ── */
     'rs.back': '‹ 返回列表',
