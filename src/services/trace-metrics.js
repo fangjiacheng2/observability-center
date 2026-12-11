@@ -356,9 +356,10 @@ export function deriveBusinessMetrics(spans) {
     // 用量归属的 Agent：接收方 Span 取它自己的 gen_ai.agent.name，发起方 Span 取发起方 Agent
     const usageAgentOf = (span) => (span.kind === 'CLIENT' ? callerAgentOf(span, byId, parentOf) : '') || tagsOf(span)[ATTR.agent] || '';
 
-    const messages = calls.filter((s) => tagsOf(s)[ATTR.extension]).map((span) => {
+    // 每一次 A2A 调用的明细；带扩展的调用就是 A2A-T 消息
+    const describeCall = (span) => {
         const tags = tagsOf(span);
-        const extension = tags[ATTR.extension];
+        const extension = tags[ATTR.extension] || '';
         const subtree = [span, ...subtreeOf(span)];
         // 应用写入的终态（task.status、negotiation.result 等）原值；没有写入时为空字符串
         const rawResult = TERMINAL[extension] ? tags[TERMINAL[extension].attr] : undefined;
@@ -387,21 +388,28 @@ export function deriveBusinessMetrics(spans) {
             tokensReported: reportsUsage(span) || Boolean(peer && reportsUsage(peer)),
             requester: callerAgentOf(span, byId, parentOf),
             responder: tags[ATTR.agent] || '',
+            // 请求方和响应方所在的服务的名字；只有发起方一侧的调用，发起方就是消息自己的 Span
+            requesterService: peer ? peer.service || '' : (span.kind === 'CLIENT' ? span.service || '' : ''),
+            responderService: span.kind === 'SERVER' ? span.service || '' : '',
             requestedAt: peerStart == null ? epochMs(span.startNs) : peerStart,
             respondedAt: peerEnd == null ? epochMs(span.endNs) : peerEnd,
             failed: TERMINAL[extension] ? outcome(span, extension, subtree, unknownStatuses) === 'failed' : subtree.some((s) => s.status === 'error'),
+            // 调用自己的 Span 是否出错，协议调用表和“调用错误率”按它统计
+            inError: span.status === 'error',
             startOffsetMs: span.startOffsetMs || 0,
             // 耗时是请求到响应之间的时间；没有找到发起方 Span 时是接收方 Span 的耗时
             durationMs: peerStart != null && peerEnd != null ? peerEnd - peerStart : (span.durationMs || 0),
         };
-    });
+    };
+    const protocolCalls = calls.map(describeCall);
+    const messages = protocolCalls.filter((call) => call.extension);
 
     // 协商按 negotiation.id 去重；轮数优先取 total_rounds，没有时取该协商出现过的最大轮次。
     // result 是判定的结果：应用写入 accepted / rejected / failed 时取它，没有写入而消息出错时为 failed，
     // 其余为 in-progress（仍在进行，或没有写入结果）；reportedResult 是应用写入的原值，没有写入时为空字符串
     const newNegotiation = (id, reported) => ({
         id, reported, result: 'in-progress', reportedResult: '', rounds: 0, failed: false, inTok: 0, outTok: 0, tokensReported: false,
-        requesters: [], responders: [], requestedAt: undefined, respondedAt: undefined,
+        requesters: [], responders: [], requesterServices: [], responderServices: [], requestedAt: undefined, respondedAt: undefined,
     });
     const settle = (negotiation, result) => {
         negotiation.result = result;
@@ -422,7 +430,8 @@ export function deriveBusinessMetrics(spans) {
         negotiation.inTok += message.inTok;
         negotiation.outTok += message.outTok;
         negotiation.tokensReported = negotiation.tokensReported || message.tokensReported;
-        for (const [list, name] of [[negotiation.requesters, message.requester], [negotiation.responders, message.responder]]) {
+        for (const [list, name] of [[negotiation.requesters, message.requester], [negotiation.responders, message.responder],
+            [negotiation.requesterServices, message.requesterService], [negotiation.responderServices, message.responderService]]) {
             if (name && !list.includes(name)) list.push(name);
         }
         negotiation.requestedAt = minTime(negotiation.requestedAt, message.requestedAt);
@@ -508,7 +517,7 @@ export function deriveBusinessMetrics(spans) {
     for (const warning of warnings) warnOnce(warning);
 
     return {
-        root, steps, substeps, messages, negotiations, tokens, tokenHolders, agents, calls,
+        root, steps, substeps, messages, negotiations, tokens, tokenHolders, agents, calls, protocolCalls,
         ownedSteps: [...ownedSteps.values()], warnings, unlistedOperations, unknownStatuses: [...unknownStatuses],
     };
 }

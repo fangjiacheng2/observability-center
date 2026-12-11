@@ -228,23 +228,25 @@ check('a call without usage attributes is told apart from one that reports zero'
 /* ---------- requester, responder and the times of the request and the response ---------- */
 check('a message names its requester and responder and the times of the request and the response', (() => {
     const operation = { 'gen_ai.agent.a2a.operation.name': 'SendMessage', [A + 'extension.name']: 'task-t' };
-    const sending = { ...span('K1c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': 'Agent B' }), startNs: 1e6, endNs: 5e6 };
-    const receiving = { ...span('K1', 'K1c', 'SendMessage', 'SERVER', { ...operation, 'gen_ai.agent.name': 'Agent B' }), startNs: 2e6, endNs: 4e6 };
+    const sending = { ...span('K1c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': 'Agent B' }), startNs: 1e6, endNs: 5e6, service: 'caller-service' };
+    const receiving = { ...span('K1', 'K1c', 'SendMessage', 'SERVER', { ...operation, 'gen_ai.agent.name': 'Agent B' }), startNs: 2e6, endNs: 4e6, service: 'receiver-service' };
     const r = deriveBusinessMetrics([...trace, sending, receiving]);
     const message = r.messages.find((x) => x.startOffsetMs === receiving.startOffsetMs);
     return message.requester === 'Agent A' && message.responder === 'Agent B' && message.requestedAt === 1 && message.respondedAt === 5
-        && message.durationMs === 4;
+        && message.durationMs === 4 && message.requesterService === 'caller-service' && message.responderService === 'receiver-service';
 })());
-check('without a sending span the request and the response times are those of the receiving span', (() => {
+check('without a sending span the request and the response times are those of the receiving span, and the requester service is unknown', (() => {
     const receiving = trace.find((s) => s.spanID === 'C2');
     return msg('C2').requester === 'Agent B' && msg('C2').responder === '' && msg('C2').requestedAt === receiving.startNs / 1e6
-        && msg('C2').respondedAt === receiving.endNs / 1e6 && msg('C2').durationMs === 10;
+        && msg('C2').respondedAt === receiving.endNs / 1e6 && msg('C2').durationMs === 10
+        && msg('C2').requesterService === '' && msg('C2').responderService === 'svc';
 })());
 check('a negotiation lists its requesters and responders and spans its messages in time', (() => {
     const first = trace.find((s) => s.spanID === 'C2');
     const last = trace.find((s) => s.spanID === 'C3');
     const negotiation = m.negotiations[0];
     return negotiation.requesters.join(',') === 'Agent B' && negotiation.responders.length === 0
+        && negotiation.requesterServices.length === 0 && negotiation.responderServices.join(',') === 'svc'
         && negotiation.requestedAt === first.startNs / 1e6 && negotiation.respondedAt === last.endNs / 1e6;
 })());
 check('the usage of the sending side belongs to the agent that made the call, not to the agent it called', (() => {
@@ -269,7 +271,8 @@ check('notification usage counts both sides of the call, the usage on the subste
     const r = deriveBusinessMetrics(rows);
     const input = r.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
     const output = r.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
-    return r.messages.length === 2 && r.messages[0].inTok === 17 && r.messages[1].inTok === 6 && input === 30 && output === 7
+    return r.messages.length === 2 && r.messages[0].inTok === 17 && r.messages[1].inTok === 6
+        && r.messages[1].requesterService === 'svc' && r.messages[1].responderService === '' && input === 30 && output === 7
         && r.tokens.some((tk) => tk.agent === 'Agent N' && tk.tokens === 7);
 })());
 check('authorization usage counts both sides of the call and a sending side that has no receiving span', (() => {
@@ -286,6 +289,16 @@ check('authorization usage counts both sides of the call and a sending side that
     const input = r.tokens.filter((tk) => tk.tokenType === 'input').reduce((a, tk) => a + tk.tokens, 0);
     const output = r.tokens.filter((tk) => tk.tokenType === 'output').reduce((a, tk) => a + tk.tokens, 0);
     return r.messages.length === 2 && r.messages[0].inTok === 17 && r.messages[1].inTok === 6 && input === 122 && output === 104;
+})());
+
+/* ---------- protocol calls: every counted call with its details ---------- */
+check('protocol calls list every counted call, including those without an extension', (() => {
+    const failing = { ...span('PC', 'S2', 'SendMessage', 'SERVER', { 'gen_ai.agent.a2a.operation.name': 'SendMessage' }), status: 'error' };
+    const r = deriveBusinessMetrics([...trace, failing]);
+    return r.protocolCalls.length === r.calls.length && r.protocolCalls.length === 11
+        && r.messages.length === r.protocolCalls.filter((call) => call.extension).length
+        && r.protocolCalls.slice(0, 10).filter((call) => call.inError).length === 1 && r.protocolCalls[10].inError === true
+        && r.protocolCalls[10].extension === '' && r.protocolCalls[10].operation === 'SendMessage' && r.protocolCalls[10].responderService === 'svc';
 })());
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');

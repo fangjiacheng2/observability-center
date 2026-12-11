@@ -273,17 +273,14 @@ function attributeCells(message, dimensions) {
     });
 }
 
-/** 属性列在前，之后是 stats 里的轮数列，最后是耗时和 token。 */
-function metricColumns(dimensions, stats = []) {
+/** 内容可能很长的属性列：最多显示两行，其余用省略号代替，完整内容在鼠标悬停时显示。 */
+const CLAMPED_ATTRIBUTES = new Set(['bv.a2at.col.object']);
+
+/** 一次调用的请求方、响应方、请求和响应的时刻、耗时和 token；A2A-T 指标和协议调用的表格共用这几列。 */
+function callColumns() {
     return [
-        ...dimensions.map((labelKey, i) => ({
-            label: t(labelKey),
-            value: (r) => r.cells[i].value || r.cells[i].fallback,
-            render: (r) => (r.cells[i].value ? r.cells[i].value : r.cells[i].fallback ? <span className="obs-cell-sub">{r.cells[i].fallback}</span> : '—'),
-        })),
-        ...(stats.includes('rounds') ? [{ label: t('bv.a2at.col.negotiationRounds'), num: true, value: (r) => r.rounds, render: (r) => r.rounds || '—' }] : []),
-        { label: t('bv.a2at.col.requester'), value: (r) => r.requester, render: (r) => (r.requester ? agentLabel(r.requester) : '—') },
-        { label: t('bv.a2at.col.responder'), value: (r) => r.responder, render: (r) => (r.responder ? agentLabel(r.responder) : '—') },
+        { label: t('bv.a2at.col.requester'), value: (r) => r.requesterService, render: (r) => r.requesterService || '—' },
+        { label: t('bv.a2at.col.responder'), value: (r) => r.responderService, render: (r) => r.responderService || '—' },
         { label: t('bv.a2at.col.requestedAt'), num: true, value: (r) => r.requestedAt || 0, render: (r) => fmtClockMs(r.requestedAt) },
         { label: t('bv.a2at.col.respondedAt'), num: true, value: (r) => r.respondedAt || 0, render: (r) => fmtClockMs(r.respondedAt) },
         { label: t('bv.a2at.col.duration'), num: true, value: (r) => r.durationMs, render: (r) => fmtMs(r.durationMs) },
@@ -291,12 +288,34 @@ function metricColumns(dimensions, stats = []) {
     ];
 }
 
+/** 一次调用的明细行里，与协议操作和扩展无关的那些值。 */
+function callFields(call) {
+    return {
+        durationMs: call.durationMs, tokens: call.inTok + call.outTok, tokensReported: call.tokensReported,
+        requesterService: call.requesterService, responderService: call.responderService, requestedAt: call.requestedAt, respondedAt: call.respondedAt,
+    };
+}
+
+/** 属性列在前，之后是 stats 里的轮数列，最后是一次调用的请求、响应、耗时和 token。 */
+function metricColumns(dimensions, stats = []) {
+    const attributeCell = (cell, labelKey) => {
+        if (!cell.value) return cell.fallback ? <span className="obs-cell-sub">{cell.fallback}</span> : '—';
+        return CLAMPED_ATTRIBUTES.has(labelKey) ? <span className="obs-cell-clamp" title={cell.value}>{cell.value}</span> : cell.value;
+    };
+    return [
+        ...dimensions.map((labelKey, i) => ({
+            label: t(labelKey),
+            value: (r) => r.cells[i].value || r.cells[i].fallback,
+            render: (r) => attributeCell(r.cells[i], labelKey),
+        })),
+        ...(stats.includes('rounds') ? [{ label: t('bv.a2at.col.negotiationRounds'), num: true, value: (r) => r.rounds, render: (r) => r.rounds || '—' }] : []),
+        ...callColumns(),
+    ];
+}
+
 /** 每条消息一行，带上它的耗时和 token。 */
 function messageRows(items, dimensions) {
-    return items.map((m) => ({
-        cells: attributeCells(m, dimensions), durationMs: m.durationMs, tokens: m.inTok + m.outTok, tokensReported: m.tokensReported,
-        requester: m.requester, responder: m.responder, requestedAt: m.requestedAt, respondedAt: m.respondedAt,
-    }));
+    return items.map((m) => ({ cells: attributeCells(m, dimensions), ...callFields(m) }));
 }
 
 function A2ATTab({ task, biz }) {
@@ -323,7 +342,7 @@ function A2ATTab({ task, biz }) {
     const settledMessages = messages.length - pendingMessages;
     const rounds = biz.negotiations.reduce((a, n) => a + n.rounds, 0);
     // 协商表每行一次协商：ID 和结果是应用写入的原值；没有写入 ID 或结果时显示为 —，只有消息出错而应用没有写入结果时显示浅色的 failed；
-    // 耗时和 token 是这次协商各条消息的合计
+    // 耗时和 token 是这次协商各条消息的合计，请求方和响应方是各条消息所在服务的去重列表
     const negotiationMessages = of('negotiation-t');
     const negotiationRows = biz.negotiations.map((n) => ({
         cells: [{ value: n.reported ? n.id : '', fallback: '' }, { value: n.reportedResult, fallback: n.result === 'failed' ? 'failed' : '' }],
@@ -333,21 +352,14 @@ function A2ATTab({ task, biz }) {
         tokensReported: n.tokensReported,
         requester: n.requesters.join(listSeparator()),
         responder: n.responders.join(listSeparator()),
+        requesterService: n.requesterServices.join(listSeparator()),
+        responderService: n.responderServices.join(listSeparator()),
         requestedAt: n.requestedAt,
         respondedAt: n.respondedAt,
     }));
 
     // 协议调用：A2A 协议 Span 中按规则计入的那些，不含流式 / 订阅调用的 -event、-end 子 Span
     const calls = biz.calls;
-    const opMap = {};
-    for (const s of calls) {
-        const op = s.tags?.['gen_ai.agent.a2a.operation.name'] || s.operationName;
-        if (!opMap[op]) opMap[op] = { n: 0, err: 0, ms: 0, max: 0 };
-        opMap[op].n++;
-        if (s.status === 'error') opMap[op].err++;
-        opMap[op].ms += s.durationMs;
-        opMap[op].max = Math.max(opMap[op].max, s.durationMs);
-    }
     const serverSpans = calls;
     // 流式事件：SERVER 一侧的流式事件 Span（名称以 -event 结尾或带有流式事件属性）
     const streamEventSpans = spans.filter((s) => s.kind === 'SERVER' && isStreamingEventSpan(s));
@@ -412,7 +424,9 @@ function A2ATTab({ task, biz }) {
                     ].map((section) => (
                         <div key={section.group} className="obs-biz-subcard">
                             <div className="obs-section-title">{t('bv.a2at.metricsSection', { group: section.group, metrics: section.metrics })}</div>
-                            <SortableTable columns={section.columns} rows={section.rows} />
+                            <div className="obs-table-scroll">
+                                <SortableTable columns={section.columns} rows={section.rows} />
+                            </div>
                         </div>
                     ))}
                 </div>
@@ -428,26 +442,29 @@ function A2ATTab({ task, biz }) {
                 <BizKpi label={t('bv.proto.pushNotifications')} value={pushSpans.length} sub={pushFailed ? t('bv.proto.pushFailedSub', { n: pushFailed }) : ''} />
                 <BizKpi label={t('bv.proto.callTokens')} value={fmtTokens(biz.tokenHolders.length > 0, tokIn + tokOut)} sub={biz.tokenHolders.length ? t('bv.kpi.tokenSub', { input: fmtInt(tokIn), output: fmtInt(tokOut) }) : ''} />
             </div>
-            <div className="obs-biz-grid">
-                <Panel title={t('bv.proto.byOperation')}>
-                    <SortableTable columns={[
-                        { label: t('bv.proto.operation'), value: (r) => r.op, render: (r) => <span className="obs-prom-mono">{r.op}</span> },
-                        { label: t('bv.proto.callCount'), num: true, value: (r) => r.n, render: (r) => r.n },
-                        { label: t('bv.proto.avgDuration'), num: true, value: (r) => r.ms / r.n, render: (r) => fmtMs(r.ms / r.n) },
-                        { label: t('bv.proto.maxDuration'), num: true, value: (r) => r.max, render: (r) => fmtMs(r.max) },
-                        { label: t('bv.proto.errorCount'), num: true, value: (r) => r.err, render: (r) => r.err },
-                        { label: t('bv.proto.errorRate'), num: true, value: (r) => r.err / r.n, render: (r) => <span style={{ color: r.err ? '#dc2626' : '#16a34a' }}>{(r.err / r.n * 100).toFixed(0)}%</span> },
-                    ]} rows={Object.entries(opMap).map(([op, o]) => ({ op, ...o }))} emptyText={t('bv.proto.noSpanData')} />
-                </Panel>
-                <Panel title={t('bv.proto.tokensByModel')}>
-                    <SortableTable columns={[
-                        { label: 'provider / model', value: (r) => r.k, render: (r) => <span className="obs-prom-mono">{r.k}</span> },
-                        { label: t('common.input'), num: true, value: (r) => r.in, render: (r) => fmtInt(r.in) },
-                        { label: t('common.output'), num: true, value: (r) => r.out, render: (r) => fmtInt(r.out) },
-                        { label: t('common.total'), num: true, value: (r) => r.in + r.out, render: (r) => fmtInt(r.in + r.out) },
-                    ]} rows={tokensByProviderModel(tokens)} emptyText={t('bv.proto.noTokenData')} />
-                </Panel>
-            </div>
+            <Panel title={t('bv.proto.messageDetails')}>
+                <div className="obs-table-scroll">
+                <SortableTable
+                    columns={[
+                        { label: t('bv.proto.operation'), value: (r) => r.operation, render: (r) => <span className="obs-prom-mono">{r.operation}</span> },
+                        { label: t('bv.a2at.col.extension'), value: (r) => r.extension, render: (r) => <span className="obs-prom-mono">{r.extension}</span> },
+                        { label: t('ov.col.status'), value: (r) => r.inError, render: (r) => <StatusPill status={r.inError ? 'error' : 'ok'} /> },
+                        ...callColumns(),
+                    ]}
+                    // 只列带 A2A-T 扩展的调用，不带扩展的协议调用不在这张表里
+                    rows={biz.messages.map((call) => ({ operation: call.operation, extension: call.extension, inError: call.inError, ...callFields(call) }))}
+                    emptyText={t('bv.noData')}
+                />
+                </div>
+            </Panel>
+            <Panel title={t('bv.proto.tokensByModel')}>
+                <SortableTable columns={[
+                    { label: 'provider / model', value: (r) => r.k, render: (r) => <span className="obs-prom-mono">{r.k}</span> },
+                    { label: t('common.input'), num: true, value: (r) => r.in, render: (r) => fmtInt(r.in) },
+                    { label: t('common.output'), num: true, value: (r) => r.out, render: (r) => fmtInt(r.out) },
+                    { label: t('common.total'), num: true, value: (r) => r.in + r.out, render: (r) => fmtInt(r.in + r.out) },
+                ]} rows={tokensByProviderModel(tokens)} emptyText={t('bv.proto.noTokenData')} />
+            </Panel>
         </DimBlock>
         </>
     );
