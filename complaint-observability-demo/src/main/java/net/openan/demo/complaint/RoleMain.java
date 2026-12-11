@@ -66,8 +66,15 @@ public final class RoleMain {
         }
         validateCase(caseName);
         if (System.getenv("DEMO_LLM_DELAY_MS") == null || System.getenv("DEMO_LLM_DELAY_MS").isBlank()) {
-            System.setProperty("demo.llm.delay.ms", Long.toString(defaultDelayMillis(loadWorkflow())));
+            System.setProperty("demo.llm.delay.ms", "10000");
         }
+        String scaleValue = System.getenv("DEMO_DURATION_SCALE");
+        double scale = scaleValue == null || scaleValue.isBlank() ? 1 : Double.parseDouble(scaleValue);
+        if (!Double.isFinite(scale) || scale < 0 || scale > 1) {
+            throw new IllegalArgumentException("DEMO_DURATION_SCALE must be between 0 and 1");
+        }
+        System.setProperty("demo.business.delay.ms", Long.toString((long) (businessDelayMillis(loadWorkflow(), scenario) * scale)));
+        System.setProperty("demo.manual.delay.ms", Long.toString((long) (5_400_000 * scale)));
         String runId = property("demo.run.id", "multiprocess-" + System.currentTimeMillis());
         String bindHost = property("demo.bind.host", "127.0.0.1");
         int port = integerProperty("demo.port", spec.defaultPort());
@@ -318,9 +325,11 @@ public final class RoleMain {
         }
     }
 
-    static long defaultDelayMillis(Workflow workflow) {
+    static long businessDelayMillis(Workflow workflow, String scenario) {
         long taskSteps = workflow.getSteps().stream().filter(step -> !step.getSubtasks().isEmpty()).count();
-        return Math.min(30000, Math.max(10000, 60000 / Math.max(1, taskSteps)));
+        // The complaint path includes a nested transport workflow with about 17 sequential calls.
+        long calls = scenario.equals("complaint") ? 17 : Math.max(1, taskSteps);
+        return Math.max(0, 1_800_000 / calls - 10_000);
     }
 
     private static AgentCard card(RoleSpec role, String propertyName) {
@@ -332,7 +341,7 @@ public final class RoleMain {
         return WorkflowEngineClientConfig.builder()
                 .sslVerify(false)
                 .preferredProtocol("HTTP+JSON")
-                .sendTimeoutSeconds(300)
+                .sendTimeoutSeconds(9000)
                 .taskPollIntervalMillis(200)
                 .build();
     }

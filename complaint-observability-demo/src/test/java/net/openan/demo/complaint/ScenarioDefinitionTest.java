@@ -112,10 +112,15 @@ class ScenarioDefinitionTest {
     }
 
     @Test
-    void shorterWorkflowsUseLongerSimulatedGenerationDelay() throws Exception {
-        assertEquals(30000, RoleMain.defaultDelayMillis(load("/scenario/ig1523e.json")));
-        assertEquals(20000, RoleMain.defaultDelayMillis(load("/scenario/ig1503a.json")));
-        assertEquals(10000, RoleMain.defaultDelayMillis(load("/scenario/ig1504a.json")));
+    void businessDelayTargetsThirtyMinutesAcrossSteps() throws Exception {
+        assertEquals(890000, RoleMain.businessDelayMillis(load("/scenario/ig1523e.json"), "ig1523e"));
+        assertEquals(590000, RoleMain.businessDelayMillis(load("/scenario/ig1503a.json"), "ig1503a"));
+        assertEquals(247142, RoleMain.businessDelayMillis(load("/scenario/ig1504a.json"), "ig1504a"));
+        assertEquals(95882, RoleMain.businessDelayMillis(load("/scenario/ig1504a.json"), "complaint"));
+        assertEquals(5_800_000, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step4", 400_000, 5_400_000));
+        assertEquals(400_000, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step3", 400_000, 5_400_000));
+        assertEquals(400_000, ComplaintControlPoint.businessWaitMillis("ig1504a", "step4", 400_000, 5_400_000));
+        assertEquals(0, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step4", 0, 0));
     }
 
     private Workflow load(String resource) throws Exception {
