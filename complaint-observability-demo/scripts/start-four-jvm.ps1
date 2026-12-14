@@ -21,7 +21,7 @@
 param(
     [ValidateSet('success', 'authorization-denied', 'diagnosis-failed')]
     [string]$Case = 'success',
-    [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance')]
+    [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a')]
     [string]$Scenario = 'complaint',
     [string]$RunId = "four-jvm-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())",
     [switch]$EnableTelemetry,

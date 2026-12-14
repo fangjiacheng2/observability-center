@@ -70,7 +70,7 @@ export function SpanTree({ task, onSelectSpan, sel }) {
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); onSelectSpan?.(s); } }}
                 >
                 <div className="obs-tree-row-inner">
-                    <div className="obs-tree-main" style={{ marginLeft: depth * 16 }}>
+                    <div className="obs-tree-main" style={{ marginLeft: depth * 10 }}>
                         {kids.length > 0 && (
                             <button
                                 type="button"
@@ -85,6 +85,9 @@ export function SpanTree({ task, onSelectSpan, sel }) {
                         <KindBadge kind={s.kind} />
                         <span className="obs-tree-op">{s.operationName}</span>
                         <span className="obs-wf-service">{agentLabel(s.service)}</span>
+                        {s.tags?.['gen_ai.agent.a2at.extension.name'] && (
+                            <span className="obs-pill-ext">{s.tags['gen_ai.agent.a2at.extension.name']}</span>
+                        )}
                         {hasTokens && (
                             <span className="obs-pill obs-pill-token" title={`Input: ${tokenInput ?? '—'} / Output: ${tokenOutput ?? '—'}`}>
                                 Token {(tokenInput != null || tokenOutput != null) ? tokenTotal : '—'}

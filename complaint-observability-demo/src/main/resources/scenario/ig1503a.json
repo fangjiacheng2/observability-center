@@ -1,0 +1,86 @@
+{
+  "id": "fe019498-2325-489c-ab03-56c91538498f",
+  "name": "IG1503A_AN_L4_Individual_Services_Service_Assurance_Solution_Package",
+  "description": "感知网络KPI/QoE指标，分析不良QoE并诊断生成优化方案，决策并关联根因推荐，最终执行闭环纠正动作",
+  "created_at": "2026-05-19T19:59:39.484357",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "7573afac-f05b-44b1-abad-cacc0871a012",
+          "description": "识别不良QoE并关联相关KPI和故障信息",
+          "agent": "Service Assurance Agent",
+          "skill": "Service Quality and Performance Assurance",
+          "status": "pending"
+        },
+        {
+          "task_id": "ed9df34c-4694-4647-9db1-0b4791345ac0",
+          "description": "执行自动诊断并生成潜在的优化方案",
+          "agent": "Service Assurance Agent",
+          "skill": "Service Quality and Performance Assurance",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "94b49406-9b37-404e-be11-c1a4e12fbd3a",
+          "description": "将优化建议、关联KPI、根因信息报告给Ticket management并更新工单状态",
+          "agent": "ServiceOperationAgent",
+          "skill": "Ticket Management and Dispatch",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "d57ed629-774b-4dd0-943b-b9c791010024",
+          "description": "在网元上执行推荐的优化方案",
+          "agent": "Network Change Agent",
+          "skill": "Single-domain Network Change Automation",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "9abca7a3-c333-45fb-aad4-486658e5499f",
+  "user_intent": null,
+  "tags": []
+}

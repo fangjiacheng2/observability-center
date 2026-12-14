@@ -84,6 +84,45 @@ class ScenarioDefinitionTest {
         }
     }
 
+    @Test
+    void allRemainingBenchmarkDefinitionsLoad() throws Exception {
+        List<String> scenarios = List.of("ig1501", "ig1501b", "ig1501c", "ig1502a", "ig1503a", "ig1503d",
+                "ig1504a", "ig1504b", "ig1505g", "ig1521c", "ig1523a", "ig1523b", "ig1523d",
+                "ig1523e", "ig1524b", "ig1525e", "ig1526a");
+        var ids = new java.util.HashSet<String>();
+        for (String scenario : scenarios) {
+            Workflow workflow = load("/scenario/" + scenario + ".json");
+            assertTrue(ids.add(workflow.getId()), scenario + " has a duplicate workflow ID");
+            assertTrue(!workflow.getSteps().isEmpty(), scenario + " has no steps");
+        }
+        String previous = System.getProperty("demo.scenario");
+        try {
+            ComplaintControlPoint control = new ComplaintControlPoint(null, "run");
+            for (String scenario : scenarios) {
+                System.setProperty("demo.scenario", scenario);
+                assertEquals(true, control.workflowAutomated(true).orElseThrow(), scenario);
+                assertEquals(true, control.stepAutomated("step1", true).orElseThrow(), scenario);
+                assertTrue(control.workflowAutomated(false).isEmpty(), scenario);
+                assertTrue(control.stepAutomated("step1", false).isEmpty(), scenario);
+            }
+        } finally {
+            if (previous == null) System.clearProperty("demo.scenario");
+            else System.setProperty("demo.scenario", previous);
+        }
+    }
+
+    @Test
+    void businessDelayTargetsThirtyMinutesAcrossSteps() throws Exception {
+        assertEquals(890000, RoleMain.businessDelayMillis(load("/scenario/ig1523e.json"), "ig1523e"));
+        assertEquals(590000, RoleMain.businessDelayMillis(load("/scenario/ig1503a.json"), "ig1503a"));
+        assertEquals(247142, RoleMain.businessDelayMillis(load("/scenario/ig1504a.json"), "ig1504a"));
+        assertEquals(95882, RoleMain.businessDelayMillis(load("/scenario/ig1504a.json"), "complaint"));
+        assertEquals(5_800_000, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step4", 400_000, 5_400_000));
+        assertEquals(400_000, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step3", 400_000, 5_400_000));
+        assertEquals(400_000, ComplaintControlPoint.businessWaitMillis("ig1504a", "step4", 400_000, 5_400_000));
+        assertEquals(0, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step4", 0, 0));
+    }
+
     private Workflow load(String resource) throws Exception {
         try (InputStream input = getClass().getResourceAsStream(resource)) {
             Map<String, Object> raw = JSON.readValue(input, new TypeReference<>() {

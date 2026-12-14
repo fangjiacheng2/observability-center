@@ -43,6 +43,7 @@ final class TaskTCodec {
     private final DefaultServerPromptComplianceOrchestrator server;
     private final TemplateUri template;
     private final RoleBoundNegotiationOrchestrator negotiation;
+    private final LLMClient llm;
     private final ThreadLocal<long[]> scopedUsage = new ThreadLocal<>();
 
     void beginUsage() { scopedUsage.set(new long[3]); }
@@ -62,12 +63,16 @@ final class TaskTCodec {
     TaskTCodec(Path envPath, Observability observe, String agentName) {
         Path resolved = envPath.toAbsolutePath().normalize();
         A2ATConfig config = A2ATConfig.resolvePromptResourceLocalRootDir(A2ATConfig.load(resolved), resolved);
-        StaticLlmClient mock = new StaticLlmClient((input, output) -> {
+        java.util.function.BiConsumer<Long, Long> recordUsage = (input, output) -> {
             long[] usage = scopedUsage.get();
             if (usage != null) { usage[0] += input; usage[1] += output; usage[2]++; }
-        });
-        LLMClient llm = observe == null ? mock : new ObservedLlmClient(
+        };
+        StaticLlmClient mock = new StaticLlmClient(recordUsage);
+        StaticLlmClient validationMock = new StaticLlmClient(recordUsage, 0);
+        llm = observe == null ? mock : new ObservedLlmClient(
                 mock, observe, "demo.mock", "chat", "text", agentName, "demo-static-model");
+        LLMClient validationLlm = observe == null ? validationMock : new ObservedLlmClient(
+                validationMock, observe, "demo.mock", "chat", "text", agentName, "demo-static-model");
         client = DefaultA2ATClientBuilder.builder()
                 .envPath(resolved)
                 .config(config)
@@ -76,7 +81,7 @@ final class TaskTCodec {
         server = DefaultA2ATServerBuilder.builder()
                 .envPath(resolved)
                 .config(config)
-                .llmClient(llm)
+                .llmClient(validationLlm)
                 .buildPromptComplianceOrchestrator();
         negotiation = DefaultA2ATClientBuilder.builder()
                 .envPath(resolved)
@@ -109,6 +114,18 @@ final class TaskTCodec {
 
     Map<String, Object> startInformationNegotiation(String request, Map<String, Object> facts) {
         return negotiation.startNegotiation(NegotiationType.INFORMATION, request, facts);
+    }
+
+    boolean assessNegotiation(String prompt) {
+        var response = llm.structured(
+                java.util.List.of(Map.of("role", "user", "content", prompt)),
+                Map.of("type", "object", "properties", Map.of("matched", Map.of("type", "boolean"))),
+                null, null);
+        try {
+            return new com.fasterxml.jackson.databind.ObjectMapper().readTree(response.content()).path("matched").asBoolean(false);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException error) {
+            throw new IllegalStateException("Invalid simulated negotiation response", error);
+        }
     }
 
     PromptComplianceResult validate(String prompt) {

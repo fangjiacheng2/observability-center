@@ -8,7 +8,10 @@
  *      ——指标清单、类型、单位、属性、双语含义的唯一事实源；
  *   2. src/metric-catalog.overlay.js——插件侧展示覆盖层（desc 文案 / card 差异项）。
  *
- * 产物：src/metric-catalog.generated.js（纯数据、提交 git、diff 即 review）。
+ * 产物：src/metric-catalog.generated.js（纯数据、提交 git、diff 即 review）：
+ *   - METRIC_GROUPS 指标目录 + 卡片展示 spec；
+ *   - ATTR_ORDER 属性展示顺序（source 分组 openan → a2a → gen_ai，组内 yaml 声明序），
+ *     详情页属性表排序用。
  *
  * 推导规则（yaml 没写的展示语义，按约定推导默认值，overlay 覆盖差异项）：
  *   dim        信号文件 → 页签（workflow.yaml→workflow、a2at.yaml→message、agent.yaml→agent）
@@ -52,6 +55,9 @@ const FILES = [
     { file: 'a2at.yaml', dim: 'message' },
     { file: 'agent.yaml', dim: 'agent' },
 ];
+
+/** 属性展示顺序的 source 分组（ATTR_ORDER：openan 最前、a2a 居中、gen_ai 最后）。 */
+const SOURCE_RANK = { openan: 0, a2a: 1, gen_ai: 2 };
 
 /** 展示分组名（沿用旧手工目录；未知 extension / protocol / signal 走兜底命名）。 */
 const GROUP_NAMES = {
@@ -134,6 +140,7 @@ function checkAttrTables(file, zh, en) {
     for (const k of zhKeys) {
         if (zh.attributes[k]?.otel_name !== en.attributes[k]?.otel_name) fail(`${file}: 属性 ${k} zh/en otel_name 不一致`);
         if (zh.attributes[k]?.type !== en.attributes[k]?.type) fail(`${file}: 属性 ${k} zh/en type 不一致`);
+        if (zh.attributes[k]?.source !== en.attributes[k]?.source) fail(`${file}: 属性 ${k} zh/en source 不一致`);
     }
 }
 
@@ -181,11 +188,20 @@ const groups = [];
 const groupByName = new Map();
 const byName = new Map();
 const promSeen = new Map();
+const attrByName = new Map(); // otel_name → source（跨文件同名取首现，用于 ATTR_ORDER）
 
 for (const { file, dim } of FILES) {
     const zh = YAML.parse(readFileSync(join(RES, 'zh', file), 'utf8'));
     const en = YAML.parse(readFileSync(join(RES, 'en', file), 'utf8'));
     checkAttrTables(file, zh, en);
+
+    for (const [shortKey, def] of Object.entries(zh.attributes || {})) {
+        const otel = def.otel_name ?? shortKey;
+        if (!(def.source in SOURCE_RANK)) {
+            fail(`${file}: 属性 ${otel} source=${def.source}（合法：openan / a2a / gen_ai）`);
+        }
+        if (!attrByName.has(otel)) attrByName.set(otel, def.source);
+    }
 
     for (const [shortKey, def] of Object.entries(zh.metrics || {})) {
         const name = def.otel_name || shortKey; // 权威名 = otel_name（a2at.yaml 的键名是短名）
@@ -305,6 +321,11 @@ for (const name of Object.keys(overlay)) {
     if (!byName.has(name)) fail(`overlay 引用了未知指标 ${name}（SDK yaml 中不存在；陈旧条目请清理）`);
 }
 
+/** 属性展示顺序（ATTR_ORDER）：source 分组 openan → a2a → gen_ai，组内 yaml 声明序（稳定排序保持首现顺序）。 */
+const attrOrder = [...attrByName.entries()]
+    .sort((a, b) => SOURCE_RANK[a[1]] - SOURCE_RANK[b[1]])
+    .map(([otel]) => otel);
+
 /* ---------------- emit ---------------- */
 
 const total = groups.reduce((a, g) => a + g.metrics.length, 0);
@@ -317,11 +338,16 @@ const header = `/**
  *     src/main/resources/observability/{zh,en}/{a2at,agent,workflow}.yaml
  * desc 为 overlay 的展示文案（缺省用 yaml description）；descEn 来自 en yaml。
  * card spec 的推导规则见 scripts/gen-catalog.mjs 头注释，由 Phase 2 通用卡片消费。
+ * ATTR_ORDER 为属性展示顺序（source 分组 openan → a2a → gen_ai，组内 yaml 声明序），
+ * 详情页属性表排序用；目录外属性排最后（字母序兜底）。
  */
 `;
 const body = `export const METRIC_GROUPS = ${JSON.stringify(groups, null, 4)};
 
 export const METRIC_TOTAL = METRIC_GROUPS.reduce((a, g) => a + g.metrics.length, 0);
+
+/** 属性展示顺序：source 分组 openan → a2a → gen_ai（组内 yaml 声明序），详情页属性表排序用；表外属性排最后。 */
+export const ATTR_ORDER = ${JSON.stringify(attrOrder, null, 4)};
 `;
 writeFileSync(OUT_PATH, `${header}${body}`);
 

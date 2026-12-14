@@ -11,9 +11,14 @@ import {
     getTokenTotal,
     isTokenCardKey,
 } from '../lib/token-attrs';
+import { ATTR_ORDER } from '../metric-catalog.generated';
+import { attrKeyComparator } from '../lib/attr-order';
 
-// Body 折叠阈值(px)，与 index.css 中 .obs-logbody-clip 的 max-height 保持一致
-const BODY_COLLAPSE_MAX_PX = 200;
+// 折叠阈值(px)，与 index.css 中 .obs-logbody-clip / .obs-attrval-clip 的 max-height 保持一致
+const CLIP_MAX_PX = 200;
+
+// 属性排序：目录（ATTR_ORDER）内按 source 分组序，目录外排最后（比较器实现见 lib/attr-order.js）
+const attrCompare = attrKeyComparator(ATTR_ORDER);
 
 /** body 展示文本：内容为合法 JSON 对象/数组时按 2 空格缩进美化，否则原样展示。 */
 function formatLogBody(raw) {
@@ -55,7 +60,7 @@ function TokenUsageCard({ attrs }) {
 
 export function AttrInspector({ sel, onJumpToLog = null }) {
     const attrs = sel?.attrs || {};
-    const keys = Object.keys(attrs).sort();
+    const keys = Object.keys(attrs).sort(attrCompare);
     const showCard = hasTokenUsage(attrs);
     const otherKeys = keys.filter((k) => !(showCard && isTokenCardKey(k)));
     const spanRef = sel?.kind === 'span' ? sel.spanRef : null;
@@ -70,6 +75,10 @@ export function AttrInspector({ sel, onJumpToLog = null }) {
     const bodyRef = useRef(null);
     const [bodyOpen, setBodyOpen] = useState(false);
     const [bodyOverflow, setBodyOverflow] = useState(false);
+    // 属性值折叠：与日志 Body 同一阈值；open 为用户展开的 key，overflow 为实测溢出的 key
+    const [attrOpen, setAttrOpen] = useState(() => new Set());
+    const [attrOverflow, setAttrOverflow] = useState(() => new Set());
+    const attrValRefs = useRef(new Map());
     // 标题按所选对象的类别在渲染时生成，语言切换后随之更新
     const title = sel?.kind === 'span'
         ? t('rs.trace.spanAttrsTitle', { op: sel.spanRef.operationName, agent: agentLabel(sel.spanRef.service) })
@@ -79,8 +88,17 @@ export function AttrInspector({ sel, onJumpToLog = null }) {
     useEffect(() => {
         // 切换日志时回到收起态；内容高度超过折叠阈值才显示展开按钮
         setBodyOpen(false);
-        setBodyOverflow(!!bodyRef.current && bodyRef.current.scrollHeight > BODY_COLLAPSE_MAX_PX);
+        setBodyOverflow(!!bodyRef.current && bodyRef.current.scrollHeight > CLIP_MAX_PX);
     }, [bodyText]);
+    useEffect(() => {
+        // 切换所选对象时复位；逐格量高度，超过阈值的 key 才显示展开按钮
+        setAttrOpen(new Set());
+        const over = new Set();
+        attrValRefs.current.forEach((el, k) => {
+            if (el && el.scrollHeight > CLIP_MAX_PX) over.add(k);
+        });
+        setAttrOverflow(over);
+    }, [sel]);
     return (
         <div className="obs-panel obs-attrinspector">
             <div className="obs-prom-panel-head">
@@ -181,12 +199,34 @@ export function AttrInspector({ sel, onJumpToLog = null }) {
                 <table className="obs-ops-table obs-span-attrtable">
                     <thead><tr><th>{t('rs.inspector.attr')}</th><th>{t('rs.inspector.value')}</th></tr></thead>
                     <tbody>
-                        {otherKeys.map((k) => (
-                            <tr key={k}>
-                                <td className="obs-prom-mono">{k}</td>
-                                <td>{String(attrs[k])}</td>
-                            </tr>
-                        ))}
+                        {otherKeys.map((k) => {
+                            const vText = formatLogBody(String(attrs[k]));
+                            const open = attrOpen.has(k);
+                            return (
+                                <tr key={k}>
+                                    <td className="obs-prom-mono">{k}</td>
+                                    <td>
+                                        <div
+                                            ref={(el) => { el ? attrValRefs.current.set(k, el) : attrValRefs.current.delete(k); }}
+                                            className={open ? 'obs-attrval-clip obs-attrval-clip-open' : 'obs-attrval-clip'}
+                                        >{vText}</div>
+                                        {attrOverflow.has(k) && (
+                                            <button
+                                                type="button"
+                                                className="obs-btn obs-clip-toggle"
+                                                onClick={() => setAttrOpen((s) => {
+                                                    const n = new Set(s);
+                                                    if (n.has(k)) n.delete(k); else n.add(k);
+                                                    return n;
+                                                })}
+                                            >
+                                                {open ? t('rs.inspector.collapse') : t('rs.inspector.expand')}
+                                            </button>
+                                        )}
+                                    </td>
+                                </tr>
+                            );
+                        })}
                     </tbody>
                 </table>
             )}
@@ -202,7 +242,7 @@ export function AttrInspector({ sel, onJumpToLog = null }) {
                     {bodyOverflow && (
                         <button
                             type="button"
-                            className="obs-btn obs-logbody-toggle"
+                            className="obs-btn obs-clip-toggle"
                             onClick={() => setBodyOpen((v) => !v)}
                         >
                             {bodyOpen ? t('rs.inspector.collapse') : t('rs.inspector.expand')}

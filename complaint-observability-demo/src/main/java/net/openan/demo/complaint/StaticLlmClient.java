@@ -35,13 +35,32 @@ import net.openan.a2at.sdk.llm.LLMResponse;
 final class StaticLlmClient implements LLMClient {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final BiConsumer<Long, Long> usageRecorder;
+    private final long generationDelayMillis;
 
     StaticLlmClient() {
         this((input, output) -> { });
     }
 
     StaticLlmClient(BiConsumer<Long, Long> usageRecorder) {
+        this(usageRecorder, configuredDelay());
+    }
+
+    StaticLlmClient(BiConsumer<Long, Long> usageRecorder, long generationDelayMillis) {
+        if (generationDelayMillis < 0 || generationDelayMillis > 30000) {
+            throw new IllegalArgumentException("DEMO_LLM_DELAY_MS must be between 0 and 30000");
+        }
         this.usageRecorder = usageRecorder;
+        this.generationDelayMillis = generationDelayMillis;
+    }
+
+    private static long configuredDelay() {
+        String value = System.getenv("DEMO_LLM_DELAY_MS");
+        if (value == null || value.isBlank()) value = System.getProperty("demo.llm.delay.ms", "0");
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException error) {
+            throw new IllegalArgumentException("DEMO_LLM_DELAY_MS must be an integer", error);
+        }
     }
 
     @Override
@@ -50,6 +69,15 @@ final class StaticLlmClient implements LLMClient {
             Map<String, Object> jsonSchema,
             Double temperature,
             Integer maxTokens) {
+        // Simulate content generation; validation and matching remain lightweight mock calls.
+        if (jsonSchema.containsKey("slotNames") && generationDelayMillis > 0) {
+            try {
+                Thread.sleep(generationDelayMillis);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Simulated LLM call interrupted", error);
+            }
+        }
         String result = response(jsonSchema, messages);
         try {
             long input = estimateTokens(JSON.writeValueAsString(messages))

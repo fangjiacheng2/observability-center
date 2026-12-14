@@ -120,10 +120,13 @@ class StorageQueryTests(unittest.TestCase):
         self.assertEqual(task["spanCount"], 2)
 
     def test_new_catalog_metrics_are_selectable(self):
+        self.assertEqual(self.repo.METRICS["authorizationCount"], "gen_ai_agent_a2at_authorization_count_total")
+        self.assertEqual(self.repo.METRICS["authorizationDuration"], "gen_ai_agent_a2at_authorization_duration_milliseconds")
+        self.assertNotIn("authorizationExecuteCount", self.repo.METRICS)
         task = {"runId": "run-1", "workflowId": "w", "spanCount": 0,
                 "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000, "metricServiceNames": ["complaint-waimo"]}
         with patch.object(self.repo, "_prom_query_range", return_value=[]) as query:
-            for key in ("taskCount", "stepCount", "substepCount", "authorizationExecuteCount", "inputTokens", "outputTokens", "streamingDuration"):
+            for key in ("taskCount", "stepCount", "substepCount", "authorizationCount", "authorizationDuration", "inputTokens", "outputTokens", "streamingDuration"):
                 result = self.repo.metrics(task, {"metric": key})
                 self.assertEqual(len(result["signals"]), 1, key)
                 self.assertTrue(any(self.repo.METRICS[key] in call.args[0] for call in query.call_args_list))

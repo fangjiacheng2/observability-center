@@ -347,3 +347,202 @@ export function countGrid(filtered, rowLabel, colLabel) {
     }
     return { rowKeys, colKeys, cellMap, rowTotals };
 }
+
+/* ---------------- workflow 24h 窗口直方图（/api/v1/observability/metrics/window） ---------------- */
+
+const WINDOW_TTL_MS = 60_000;
+const windowCache = new Map(); // service|type → { promise, ts }
+
+/**
+ * workflow.count 的 24h 窗口分布：不指定 service（跨全部服务，后端已支持，
+ * dimensions 含 service_name 但不消费），groups 按 (type, status) 聚合。
+ * 解析逻辑在 parseWindowCounts（供单测锚定）。返回
+ * { from, to, types, statuses, cells }（cells: Map<'type|status' → count>）。
+ * 60s TTL 缓存；失败清键重试。
+ */
+export async function fetchWorkflowWindowCounts(client, { typeLabel, statusLabel, windowMs = 24 * 3600 * 1000 }) {
+    const key = 'workflow-count-all';
+    const hit = windowCache.get(key);
+    if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
+    const to = new Date();
+    const from = new Date(to.getTime() - windowMs);
+    const entry = { promise: null, ts: Date.now() };
+    entry.promise = client.getMetricWindow({ metric: 'workflowCount', from: from.toISOString(), to: to.toISOString() })
+        .then((res) => {
+            if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
+            const parsed = parseWindowCounts(res, { typeLabel, statusLabel });
+            return { ...parsed, from: parsed.from || from.toISOString(), to: parsed.to || to.toISOString() };
+        })
+        .catch((e) => {
+            windowCache.delete(key);
+            throw e;
+        });
+    windowCache.set(key, entry);
+    return entry.promise;
+}
+
+/** parseWindowCounts：/metrics/window（counter 形态）→ 热力图素材。
+ *  groups 按 (typeLabel, statusLabel) 聚合：value 为 null 的组（overlapping_lifecycles 等）
+ *  跳过，非有限值丢弃（不让 NaN 入 cells）；type / status 缺失的组跳过。 */
+export function parseWindowCounts(res, { typeLabel, statusLabel }) {
+    const types = new Set();
+    const statuses = new Set();
+    const cells = new Map();
+    for (const g of res?.groups || []) {
+        const type = g?.dimensions?.[typeLabel];
+        const status = g?.dimensions?.[statusLabel];
+        if (type == null || status == null || g?.value == null) continue;
+        const value = Number(g.value);
+        if (!Number.isFinite(value)) continue;
+        types.add(type);
+        statuses.add(status);
+        const k = `${type}|${status}`;
+        cells.set(k, (cells.get(k) || 0) + value);
+    }
+    return { from: res?.window?.from, to: res?.window?.to, types: [...types].sort(), statuses: [...statuses].sort(), cells };
+}
+
+/**
+ * workflow.duration 的 24h 窗口统计：groups 按 typeLabel 过滤、跨组求和。
+ * 解析逻辑在 parseWindowHistogram（供单测锚定）。返回
+ * { from, to, count, sum, buckets: [{lower, upper, count}, ...] | null }；
+ * buckets 为 null = 接口未返回桶（窗口桶差值未覆盖 / 组内桶全无效），或任一
+ * count>0 的组未贡献有效桶（部分缺桶，画直方图会缺执行）——调用方都降级为统计行。
+ * 线上桶格式（query-service /metrics/window 实测）：{lower, upper, count} 对象，
+ * lower/upper 为字符串数值（全精度 float），boundary 忽略。
+ * 60s TTL 缓存：该查询回看 24h + 1h 基线，比 run 快照重，避免逐卡重复打。
+ */
+export async function fetchWorkflowWindowHistogram(client, { service, type, typeLabel, windowMs = 24 * 3600 * 1000 }) {
+    const key = `${service}|${type}`;
+    const hit = windowCache.get(key);
+    if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
+    const to = new Date();
+    const from = new Date(to.getTime() - windowMs);
+    const entry = { promise: null, ts: Date.now() };
+    entry.promise = client.getMetricWindow({ service, metric: 'workflowDuration', from: from.toISOString(), to: to.toISOString() })
+        .then((res) => {
+            if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
+            const parsed = parseWindowHistogram(res, { type, typeLabel });
+            return { ...parsed, from: parsed.from || from.toISOString(), to: parsed.to || to.toISOString() };
+        })
+        .catch((e) => {
+            windowCache.delete(key);
+            throw e;
+        });
+    windowCache.set(key, entry);
+    return entry.promise;
+}
+
+/** parseWindowHistogram：/metrics/window（histogram 形态）→ 24h 直方图素材。
+ *  groups 按 typeLabel === type 过滤同类型组，跨组求和 count / sum、桶按
+ *  `${lower}|${upper}` 键归并计数（对象桶 + Number() 收敛字符串数值，非有限值丢弃）。
+ *  count>0 的组若未贡献有效桶（后端桶质量出问题时 count/sum 照常返回），整体降级
+ *  buckets 为 null——避免用部分桶画出缺执行的直方图；count/sum 仍全量供统计行。 */
+export function parseWindowHistogram(res, { type, typeLabel }) {
+    const groups = (res?.groups || []).filter((g) => g?.dimensions?.[typeLabel] === type);
+    let count = 0;
+    let sum = 0;
+    let partial = false; // 有 count>0 的组未贡献有效桶
+    const bucketMap = new Map(); // `${lower}|${upper}` → count
+    for (const g of groups) {
+        if (g.count == null) continue; // overlapping_lifecycles 等无效组
+        count += Number(g.count) || 0;
+        sum += Number(g.sum) || 0;
+        let contributed = false;
+        for (const b of Array.isArray(g.buckets) ? g.buckets : []) {
+            const lower = Number(b?.lower);
+            const upper = Number(b?.upper);
+            const c = Number(b?.count);
+            if (Number.isFinite(lower) && Number.isFinite(upper) && Number.isFinite(c)) {
+                const k = `${lower}|${upper}`;
+                bucketMap.set(k, (bucketMap.get(k) || 0) + c);
+                if (c > 0) contributed = true;
+            }
+        }
+        if (Number(g.count) > 0 && !contributed) partial = true;
+    }
+    const buckets = bucketMap.size && !partial
+        ? [...bucketMap.entries()].map(([k, c]) => { const [lower, upper] = k.split('|').map(Number); return { lower, upper, count: c }; })
+        : null;
+    return { from: res?.window?.from, to: res?.window?.to, count, sum, buckets };
+}
+
+/** 24h 直方图定位本 run 值所在列：先找包含值的桶、再按桶下界映射列 idx
+ *  （与 bucketGridCells 的键同口径）。不能按值直算 floor(log2(v)/width)：
+ *  桶宽 = 网格宽时桶可跨列边界，值直算会落到下一列（实测 174311ms 落在
+ *  [174172,174644) 桶内，直算 idx 比桶下界的 idx 大 1）。
+ *  返回列 idx；不在任何桶内 / width=0 / markValue 非正 → null（调用方再判 cells.has）。 */
+export function markColumnIndex(buckets, markValue, width) {
+    if (!(markValue > 0) || !(width > 0)) return null;
+    const b = (buckets || []).find((x) => x.lower <= markValue && markValue < x.upper);
+    return b ? Math.floor(Math.log2(b.lower) / width) : null;
+}
+
+/* ---------------- 维度视图纯逻辑（三分类 metric-views 共用，供单测锚定） ---------------- */
+
+/** catalog 属性白名单（Prom label 归一化）：otel 点名 → 下划线名，与 gen-catalog
+ *  推导 views.dropdowns 的 label 同口径；视图层据此滤掉 Collector/SDK 注入的
+ *  __name__/job/service_name/instance/otel_* 等非业务标签。 */
+export function attrWhitelist(metric) {
+    return (metric.attributes || []).map((a) => String(a.otel || '').replace(/\./g, '_'));
+}
+
+/** 维度 tab 标签：catalog 属性短名剥 gen_ai. 前缀并截到末两段（如 operation.name、policy.operation），
+ *  避免 tokens 这类 5~6 维卡在窄 tab 下全部截断成 gen_ai…；缺省回退 Prom label。 */
+export function dimTabLabel(metric, label) {
+    const attr = (metric.attributes || []).find((a) => String(a.otel || '').replace(/\./g, '_') === label);
+    let key = attr?.key || label;
+    key = key.replace(/^gen_ai\./, '');
+    const segs = key.split('.');
+    if (segs.length > 2) key = segs.slice(-2).join('.');
+    return key;
+}
+
+/** 桶列头：下边界显示层取整（数据不动，设计 §4.2）。 */
+export function bucketHeader(lower) {
+    const num = lower >= 10000 ? `${Math.round(lower / 1000)}k` : lower >= 100 ? Math.round(lower) : Math.round(lower * 10) / 10;
+    return `≥${num}`;
+}
+
+/** 显示网格列数上限（柱图可读性，超出则继续粗化归并）。 */
+const MAX_COLS = 10;
+
+/**
+ * 显示网格：bucketGridCells（min-scale 归并）之上逐级粗化。
+ * 粗化 = 格宽 ×2（native 网格族降一档，2^(k/32) 与 2^(k/16) 边界嵌套），
+ * 归并即相邻格计数相加——无损、确定性、跨 run 稳定。
+ * 条件 = 列数超上限，或相邻列显示标签重复：bucketHeader 是绝对取整粒度（<100 保留 1 位小数），
+ * 而桶下界是等比数列；数据集中时桶距小于取整粒度，多个真实不同的下界会显示成同一个数
+ * （如 ≥0.2 ×4），此时继续翻倍桶距直到标签互不相同。
+ */
+export function displayGrid(bucketsList) {
+    let { width, cells } = bucketGridCells(bucketsList);
+    if (width > 0) {
+        const dup = () => {
+            const idxs = [...cells.keys()].sort((a, b) => a - b);
+            return idxs.some((v, i) => i > 0 && bucketHeader(gridLower(v, width)) === bucketHeader(gridLower(idxs[i - 1], width)));
+        };
+        let guard = 0;
+        while ((cells.size > MAX_COLS || dup()) && width < 8 && guard++ < 8) {
+            width *= 2;
+            cells = bucketGridCells(bucketsList, width).cells;
+        }
+    }
+    return { width, cells };
+}
+
+/** 维度聚合：按 label 分组到桶网格（键 = 维度取值，值 = 桶列 idx → 计数）。
+ *  （原 HeatTab/StatusTab 分组逻辑合一，直方图形态消费。） */
+export function groupByDim(rows, label, width) {
+    const g = new Map();
+    for (const r of rows) {
+        const key = dimValue(r.m, label);
+        const cells = g.get(key) || new Map();
+        for (const b of r.buckets) {
+            const idx = Math.floor(Math.log2(b.lower) / (width || 1));
+            cells.set(idx, (cells.get(idx) || 0) + b.count);
+        }
+        g.set(key, cells);
+    }
+    return g;
+}

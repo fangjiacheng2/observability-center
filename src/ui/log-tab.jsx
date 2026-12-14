@@ -4,7 +4,7 @@ import { LOG_DIM_ORDER } from '../lib/constants';
 import { AttrChip, DimensionBlock } from './common';
 import { dimLabel, logDimNote, t } from '../i18n';
 import { AttrInspector } from '../ui/inspector';
-import { LogList } from '../ui/logs';
+import { LogList, logsForDim } from '../ui/logs';
 
 export function LogTab({ task, focus = null, onClearFocus = null }) {
     const [sel, setSel] = useState(null);
@@ -38,24 +38,34 @@ export function LogTab({ task, focus = null, onClearFocus = null }) {
                         )}
                     </div>
                 )}
-                {LOG_DIM_ORDER.map((key) => (
-                    <DimensionBlock key={key} label={dimLabel(key)} note={logDimNote(key)}>
-                        <div className="obs-panel">
-                            <div className="obs-prom-panel-head">
-                                <div className="obs-prom-panel-title">
-                                    <span className="obs-prom-panel-sub">{t('rs.log.indexNote')}</span>
+                {(() => {
+                    const blocks = LOG_DIM_ORDER.map((key) => {
+                        const dimLogs = logsForDim(logs, key);
+                        if (!dimLogs.length) return null;
+                        return (
+                            <DimensionBlock key={key} label={dimLabel(key)} note={logDimNote(key)}>
+                                <div className="obs-panel">
+                                    <div className="obs-prom-panel-head">
+                                        <div className="obs-prom-panel-title">
+                                            <span className="obs-prom-panel-sub">{t('rs.log.indexNote')}</span>
+                                        </div>
+                                    </div>
+                                    <LogList
+                                        logs={dimLogs}
+                                        category={key}
+                                        onSelect={selLog}
+                                        sel={sel}
+                                        emptyText={emptyText}
+                                    />
                                 </div>
-                            </div>
-                            <LogList
-                                logs={logs}
-                                category={key}
-                                onSelect={selLog}
-                                sel={sel}
-                                emptyText={emptyText}
-                            />
-                        </div>
-                    </DimensionBlock>
-                ))}
+                            </DimensionBlock>
+                        );
+                    });
+                    if (!blocks.some(Boolean)) {
+                        return <div className="obs-attr-row obs-attr-row-note"><span className="obs-sig-none">{emptyText}</span></div>;
+                    }
+                    return blocks;
+                })()}
             </div>
             <AttrInspector sel={sel} />
         </div>

@@ -1,0 +1,94 @@
+{
+  "id": "2eec0198-43ed-402e-bdef-fedd98e77b48",
+  "name": "IG1505G_AN_L4_Computing_Network_FaultManagement_SolutionPackage",
+  "description": null,
+  "created_at": "2026-05-20T10:56:30.219897",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "664f42c0-7a83-44d4-ad66-5f499674431f",
+          "description": "产生计算域故障事件数据",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Computing Fault Event Interface",
+          "status": "pending"
+        },
+        {
+          "task_id": "79490ae3-11cb-4abf-8e5c-3dab5057175f",
+          "description": "产生网络域故障事件数据",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Computing Fault Event Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "e761a060-1c68-4704-a453-0204e6b0b82b",
+          "description": "汇聚跨域多源故障及运维数据",
+          "agent": "ServiceOperationAgent",
+          "skill": "Centralized Fault Information Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "f77c21d2-2d07-4e23-8299-0c1c090cee2d",
+          "description": "执行跨域关联分析，定位根因并生成诊断指令",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-domain Fault Correlation Analysis",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "b24d521e-1969-4e14-9919-a7f8efaf9b9f",
+          "description": "触发并派发运维工单",
+          "agent": "ServiceOperationAgent",
+          "skill": "Work Order Triggering and Dispatching",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "b3180939-0dd6-4905-a071-a7e101524841",
+  "user_intent": null,
+  "tags": []
+}

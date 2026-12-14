@@ -1,0 +1,106 @@
+{
+  "id": "bdfc39c2-042a-4e76-9f58-1826a5ac3254",
+  "name": "IG1525E_AN_L4_IP_Network_Quality_Optimization_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:55:14.152623",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "cad6ed59-367b-4e8d-b81b-cdbf1f99fa58",
+          "description": "将IP网络质量优化意图下发至Network Layer Optimization Agent",
+          "agent": "IP Network Quality Optimization Agent",
+          "skill": "Intent Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "53f06406-76b2-4cb6-bfea-e20e25cafb3c",
+          "description": "将优化结果汇报给Service Layer Intent Manager",
+          "agent": "IP Network Quality Optimization Agent",
+          "skill": "Quality Optimization Result Reporting Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "544bfce7-7c47-42cb-8b98-e8aa43fc5059",
+          "description": "将扩容意图传递至Network Planning System",
+          "agent": "ServiceOperationAgent",
+          "skill": "Capacity Expansion Recommendation Forwarding",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "4ccb16b5-83d2-4f4b-95bf-adb3cebfcaac",
+          "description": "现场工程师通过Copilot查询所需信息",
+          "agent": "NOE Copilot",
+          "skill": "Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "d129828b-56fb-4cfa-a317-13abfdc64484",
+          "description": "将IP相关的查询和任务分派至Network Layer NOE Copilot",
+          "agent": "ServiceOperationAgent",
+          "skill": "Intelligent Inquiry Routing",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "ca6aa4a9-091a-4f35-8bf1-2871e2291d32",
+  "user_intent": null,
+  "tags": []
+}

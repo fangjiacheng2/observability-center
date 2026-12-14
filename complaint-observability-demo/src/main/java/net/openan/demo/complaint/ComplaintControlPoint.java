@@ -62,6 +62,15 @@ final class ComplaintControlPoint implements ControlPoint {
     @Override
     public CompletableFuture<MessageContent> onTask(TaskRequest request) {
         return CompletableFuture.supplyAsync(() -> {
+            long delay = businessWaitMillis(System.getProperty("demo.scenario", "complaint"),
+                    request.getStepName(), Long.getLong("demo.business.delay.ms", 0L),
+                    Long.getLong("demo.manual.delay.ms", 0L));
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException error) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Simulated business processing interrupted", error);
+            }
             String instruction = Case2BusinessScenario.enrichInstruction(
                     request.getAgentName(),
                     request.getStepName(),
@@ -96,6 +105,10 @@ final class ComplaintControlPoint implements ControlPoint {
                     metadata,
                     Set.of(encoded.extensionUri()));
         });
+    }
+
+    static long businessWaitMillis(String scenario, String step, long businessDelay, long manualDelay) {
+        return businessDelay + (scenario.equals("mobile-fault") && "step4".equals(step) ? manualDelay : 0);
     }
 
     private static String extensionName(String skill) {

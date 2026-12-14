@@ -64,6 +64,23 @@ export function fmtChartNum(v, unit) {
     return String(Math.round(v));
 }
 
+/** nice 档位：柱图 y 轴刻度上限，向上取到 1/2/5×10^n（留头部空间；下限 2——下钻切片计数常为 1~2）。 */
+export function niceMax(v) {
+    if (v <= 2) return 2;
+    const exp = Math.pow(10, Math.floor(Math.log10(v)));
+    for (const m of [1, 2, 5, 10]) {
+        if (m * exp >= v) return m * exp;
+    }
+    return 10 * exp;
+}
+
+/** 单位轴标签：{round}/{token} 为 i18n 占位符 → 轮 / token；其余原样透传（空串留空，由调用方兜底「次数」）。 */
+export function unitLabel(unit, tFn = null) {
+    if (unit === '{round}') return tFn ? tFn('rs.mv.unitRound') : '轮';
+    if (unit === '{token}') return 'token';
+    return unit || '';
+}
+
 /**
  * 折线图：按采集周期的时序采样（纯 SVG，无图表库依赖）。
  * series: [{ name, color, points: [{ t, v }] }]；band: 本任务时间带高亮。

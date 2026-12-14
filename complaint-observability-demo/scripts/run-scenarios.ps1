@@ -27,7 +27,7 @@ param(
     [string]$ObservabilityIntegrationVersion = ''
 )
 $ErrorActionPreference = 'Stop'
-foreach ($scenario in @('complaint', 'mobile-fault', 'broadband-assurance')) {
+foreach ($scenario in @('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a')) {
     & (Join-Path $PSScriptRoot 'run-four-jvm.ps1') -Scenario $scenario -RunId "$RunId-$scenario" -EnableTelemetry:$EnableTelemetry -OtelEndpoint $OtelEndpoint -WorkflowEngineVersion $WorkflowEngineVersion -ObservabilityVersion $ObservabilityVersion -ObservabilityIntegrationVersion $ObservabilityIntegrationVersion
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }

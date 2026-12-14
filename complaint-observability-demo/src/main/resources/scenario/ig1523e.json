@@ -1,0 +1,49 @@
+{
+  "id": "1871f1b2-07f8-4d00-9f1e-76ae63fb93b3",
+  "name": "IG1523E_AN_L4_IP_Network_Fault_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:54:06.217611",
+  "steps": [
+    {
+      "name": "step3b",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "94404ab6-30ba-4d1f-99b1-c87c32e89b5f",
+          "description": "根据故障事件生成工单并派发给现场维护工程师",
+          "agent": "ServiceOperationAgent",
+          "skill": "Intelligent Ticket Creation and Dispatch",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5b",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5b",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "91e31fbc-5d89-4939-bd09-a5508fa80a89",
+          "description": "FME使用Copilot通过自然语言交互查询故障信息、获取维修指导并完成现场操作",
+          "agent": "FME Copilot",
+          "skill": "FME Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "08d5578c-9a8a-4abc-a388-74714aca40bc",
+  "user_intent": null,
+  "tags": []
+}

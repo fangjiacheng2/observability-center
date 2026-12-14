@@ -1,0 +1,163 @@
+{
+  "id": "16a6ccf0-b7c8-4b5c-95cb-4609f3d5d414",
+  "name": "IG1502A_AN_L4_Individual_Mobile_Service_Delivery_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:51:29.550774",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "baab301e-ad4d-45e6-b67b-f7c43f82b12e",
+          "description": "生成个人移动服务交付意图对应的无线服务意图模板",
+          "agent": "ServiceOperationAgent",
+          "skill": "Individual Service Intent Template Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "7f7196c6-594b-4516-9d87-4ed80cf7ebfc",
+          "description": "配置无线服务意图模板",
+          "agent": "Radio Service Handling Agent",
+          "skill": "Radio Service Intent Template Configuration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "16ecfeb1-c33a-4393-a8a0-0db80de38623",
+          "description": "评估并确定服务能力最大值",
+          "agent": "Radio Service Handling Agent",
+          "skill": "RadioServiceIntentExploration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "bf127926-33fe-4f91-ab53-231dbc6d8721",
+          "description": "返回无线服务意图探索报告",
+          "agent": "Radio Service Handling Agent",
+          "skill": "Radio Service Intent Exploration Report",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "4bc2a8ff-5f19-48f8-989b-06c70078e350",
+          "description": "查询可用于用户订阅的服务能力信息",
+          "agent": "ServiceOperationAgent",
+          "skill": "Service Capacity Information Maintenance",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "800e04d3-5e6c-4d66-8d30-6ca312008409",
+          "description": "发起用户订阅可行性检查请求",
+          "agent": "ServiceOperationAgent",
+          "skill": "Subscription Feasibility Coordination",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step7",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step7",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "5eec2ee8-e443-4704-a884-327969a6d846",
+          "description": "确认指定地理坐标处无线服务可行性",
+          "agent": "Radio Service Handling Agent",
+          "skill": "Radio Service Intent Feasibility Check",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step8",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step8",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "9fa152ee-0769-42fb-aba2-2f9eeb738cc9",
+          "description": "返回无线服务意图可行性检查报告",
+          "agent": "Radio Service Handling Agent",
+          "skill": "Radio Service Intent Feasibility Check Report",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "1630a54c-11fa-40b3-a380-bd8e76c05b76",
+  "user_intent": null,
+  "tags": []
+}

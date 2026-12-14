@@ -1,0 +1,106 @@
+{
+  "id": "b3e4f37b-c6d1-4f9c-b83e-5b9876f6fbf0",
+  "name": "IG1501C_AN_L4_IP_Network_Fault_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:50:11.267192",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "cfc02145-8b8c-41c4-8f45-c55dc8ce4585",
+          "description": "IP网络中检测到端口故障事件",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent fault incident interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "255f770c-8adc-4ec0-990b-8a95e2afa655",
+          "description": "IP network Fault Agent执行故障识别、自动诊断和决策，确定故障原因并生成处理方案",
+          "agent": "Resource-Fault Agent",
+          "skill": "Interface for fault root cause diagnosis",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "99791a8e-6f33-4de7-b7d3-cccce94a991d",
+          "description": "资源层Agent将故障事件及现场处理建议发送给服务层故障管理中心，故障中心创建并分派工单给FME",
+          "agent": "ServiceOperationAgent",
+          "skill": "Automatic Work Order Dispatch",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "42e52e9e-934c-4251-8aa2-b8d018ef139a",
+          "description": "服务层故障管理中心通过工单系统调度前线人员前往现场",
+          "agent": "ServiceOperationAgent",
+          "skill": "Automatic Work Order Dispatch",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "cf7e510e-9093-4251-bdaa-bdf6a821bd98",
+          "description": "FME通过Mobile app查询光功率、故障状态及远程测试IP网络状态",
+          "agent": "FME Copilot",
+          "skill": "FME Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "e5b1dae5-d12c-4d19-97f9-10af1e93a037",
+  "user_intent": null,
+  "tags": []
+}

@@ -23,7 +23,7 @@ param(
     [string]$RunId,
     [ValidateSet('success', 'authorization-denied', 'diagnosis-failed')]
     [string]$Case = 'success',
-    [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance')]
+    [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a')]
     [string]$Scenario = 'complaint'
 )
 
@@ -43,6 +43,7 @@ $allRecords = @()
 
 if ([string]$report.transportMode -ne 'multi-http') { $failures.Add("expected multi-http, got $($report.transportMode)") }
 $workflowIds = @{ complaint = '1d4c367d-9f0c-4400-85d2-caaf21ee37af-waimo'; 'mobile-fault' = '72315c94-a1f3-451b-9244-59fe761616cc'; 'broadband-assurance' = '437c6d55-6069-4b42-95d8-7d217c44612b' }
+if (-not $workflowIds.ContainsKey($Scenario)) { $workflowIds[$Scenario] = (Get-Content -Raw (Join-Path $demoRoot "src/main/resources/scenario/$Scenario.json") | ConvertFrom-Json).id }
 if ([string]$report.workflowId -ne $workflowIds[$Scenario]) { $failures.Add('workflowId does not match the scenario') }
 if ($rootUrls.Count -ne 4) { $failures.Add("expected four root AgentCard URLs, got $($rootUrls.Count)") }
 
@@ -69,8 +70,17 @@ if ($Scenario -eq 'complaint' -and (@($transportRecords | Where-Object { $_.skil
 
 if ($Scenario -ne 'complaint') {
     if (-not $report.success) { $failures.Add('scenario did not complete') }
-    if ($history.Count -ne 5) { $failures.Add("expected 5 tasks, got $($history.Count)") }
-    if (@($allRecords | Where-Object { $_.kind -eq 'workflow-task' -and $_.status -eq 'completed' }).Count -lt 2) { $failures.Add('expected completed HTTP agent records') }
+    if ($Scenario -in @("mobile-fault", "broadband-assurance") -and $history.Count -ne 5) { $failures.Add("expected 5 tasks, got $($history.Count)") }
+    if ($Scenario -like 'ig*') {
+        $tasks = @((Get-Content -Raw (Join-Path $demoRoot "src/main/resources/scenario/$Scenario.json") | ConvertFrom-Json).steps | ForEach-Object { $_.subtasks })
+        if ($history.Count -ne $tasks.Count) { $failures.Add('task count mismatch') }
+        foreach ($task in $tasks) {
+            if (@($history | Where-Object { $_.agent -eq $task.agent -and $_.task -eq $task.description -and $_.status -eq 'success' }).Count -lt 1) {
+                $failures.Add("missing completed task: $($task.agent) / $($task.description)")
+            }
+        }
+    }
+    if ($Scenario -in @('mobile-fault', 'broadband-assurance') -and @($allRecords | Where-Object { $_.kind -eq 'workflow-task' -and $_.status -eq 'completed' }).Count -lt 2) { $failures.Add('expected completed HTTP agent records') }
 } elseif ($Case -eq 'success') {
     if (-not $report.success) { $failures.Add('success case did not complete') }
     if ($history.Count -ne 6) { $failures.Add("expected 6 WAIMO history entries, got $($history.Count)") }

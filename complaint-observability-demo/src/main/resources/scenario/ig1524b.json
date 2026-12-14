@@ -1,0 +1,163 @@
+{
+  "id": "ee04b931-da6b-41f5-9383-2a0939dc41ca",
+  "name": "IG1524B_AN_L4_Core_Network_Change_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:58:16.799371",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "1",
+          "description": "解析网络变更工单意图",
+          "agent": "ServiceOperationAgent",
+          "skill": "Change Ticket Intent Parsing",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "2",
+          "description": "汇报变更方案及评估结果",
+          "agent": "Resource-Change Agent",
+          "skill": "Change Solutions & Evaluation Results Reporting",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "3",
+          "description": "变更决策与审批",
+          "agent": "ServiceOperationAgent",
+          "skill": "Change Decision & Approval",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "4",
+          "description": "变更执行期间实时性能监控",
+          "agent": "Resource-Change Agent",
+          "skill": "Real-time Performance Monitoring During Change",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "5",
+          "description": "监控变更过程并处理异常",
+          "agent": "ServiceOperationAgent",
+          "skill": "Change Monitoring & Anomaly Handling",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "6",
+          "description": "执行回滚或灾难恢复（变更中异常）",
+          "agent": "Resource-Change Agent",
+          "skill": "Roll Back or Disaster Recover",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step7",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step7",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "7",
+          "description": "汇报服务验证结果",
+          "agent": "Resource-Change Agent",
+          "skill": "Service Validation Reporting",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step8",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step8",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "8",
+          "description": "变更结果验证并关闭工单",
+          "agent": "ServiceOperationAgent",
+          "skill": "Change Result Verification & Ticket Closure",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "93fc7b1c-d332-41ed-8c56-6e6e0c176723",
+  "user_intent": null,
+  "tags": []
+}

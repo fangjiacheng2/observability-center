@@ -242,11 +242,70 @@ output, historical data without an event name) goes to native logs
 | `signals` | Prometheus range series array; signal names correspond to Appendix A's series base names |
 | `charts` | Measured as possibly `null` — charts are generated frontend-side from `series` (Appendix B) |
 
+## 7. Service-Level Metric Window Query Interface
+
+`POST <baseUrl>/api/v1/observability/metrics/window`
+
+Service-level window statistics (cross-run: window deltas for Counter / native
+Histogram), window bounds `(from, to]`, at most 24h wide, with a server-side
+baseline look-back of up to about 1h. The plugin consumes it in the workflow
+cards' "last 24h" block on the detail page (the `getMetricWindow` method of
+`obs-api.js`): a 60s TTL cache, failed lookups evicted (retry on remount), and
+per-root cards sharing the request for the same (service, type).
+
+**Request body** (JSON):
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `service` | string | no | Optional: service name, exact match against the Prometheus `service_name` label (≤200 chars); **omitted = query across all services** (`dimensions` then carries `service_name`) |
+| `metric` | string | yes | Built-in alias (the plugin uses `workflowDuration` / `workflowCount`) or a raw Prometheus metric name |
+| `type` | string | conditional | Required with a raw metric name: `counter` / `histogram` / `gauge` |
+| `from` / `to` | string | yes | Timezone-qualified ISO 8601; the plugin sends now minus 24h |
+
+**Response** (histogram shape, measured 2026-12-10):
+
+```json
+{
+  "scope": "service",
+  "window": { "from": "…", "to": "…", "bounds": "(from,to]" },
+  "metric": "workflowDuration", "type": "histogram",
+  "groups": [ {
+    "dimensions": { "gen_ai_agent_a2at_workflow_type": "…", "gen_ai_agent_a2at_workflow_status": "…", "…": "…" },
+    "count": 2.0, "unit": "ms", "sum": 6183.0, "average": 3091.5,
+    "buckets": [ { "lower": "3065.76…", "upper": "3074.07…", "boundary": 0, "count": 1.0 } ],
+    "quality": { "status": "…", "reasons": [ "…" ] }
+  } ],
+  "partial": true,
+  "sourceStatus": { }
+}
+```
+
+| Field | Description |
+|---|---|
+| `groups` | Grouped by retained labels; a histogram group's `count` / `sum` are window deltas (the plugin does not use the server-side `average`) |
+| `buckets` | **Measured as possibly non-`null`**: an array of `{lower, upper, boundary, count}` objects where `lower` / `upper` are full-precision **string numerics**; `null` when window bucket deltas do not cover the group |
+| `quality` / `partial` | Server-side delivery-quality information; not consumed by the plugin currently |
+
+Plugin consumption conventions (`src/services/prom-query.js` window fetchers, all
+measured behavior):
+
+- Duration block: groups filtered to the root card's
+  `gen_ai_agent_a2at_workflow_type`, `count` / `sum` summed across groups and
+  buckets merged by the `lower|upper` key; a `null` or empty `buckets` degrades
+  to a count/average stats line (not treated as a query failure);
+- Count block: service-wide query on `workflowCount`, groups aggregated by
+  (type, status); groups with a `null` `value` (e.g. `overlapping_lifecycles`)
+  are skipped;
+- Numerics and bucket bounds are coerced via `Number()` (string numerics →
+  number); non-finite values are dropped;
+- Error bodies `{error: {code, message}}` are unwrapped: prefer `message`, fall
+  back to `code`.
+
 ## Appendix A: Data Signal Dictionary
 
-The 18 A2A-T signals exposed by the observability SDK (source: the signal
+The 17 A2A-T signals exposed by the observability SDK (source: the signal
 catalogs `a2at.yaml` / `workflow.yaml` / `agent.yaml`), grouped by detail-page
-dimension: A2A-T messages 10 / collaborative workflow 4 / agent 4.
+dimension: A2A-T messages 9 / collaborative workflow 4 / agent 4.
 
 The "query-service base name" column is the stem of the series name actually
 returned by the interface: **histogram types return the three-piece set
@@ -260,7 +319,7 @@ field of its output `src/metric-catalog.generated.js` is the base name. The
 `NAME_TO_BASE` table in `src/services/metric-map.js` holds the same mapping
 (used by tests and availability checks).
 
-### A.1 A2A-T Messages (10)
+### A.1 A2A-T Messages (9)
 
 #### gen_ai.client.operation.duration
 
@@ -365,46 +424,37 @@ outward.
 | `notification.topic` | `gen_ai.agent.a2at.notification.topic` | string | no | |
 | `notification.result` | `gen_ai.agent.a2at.notification.result` | string | no | `sent` / `failed` |
 
-#### gen_ai.agent.a2at.authorization.preauthorize.count
+#### gen_ai.agent.a2at.authorization.count
 
 | Item | Value |
 |---|---|
-| Query-service base name | `gen_ai_agent_a2at_authorization_preauthorize_count_total` |
+| Query-service base name | `gen_ai_agent_a2at_authorization_count_total` |
 | Type / unit | counter / — |
 
-Pre-authorization count: number of pre-authorization checks completed under an
-authorization policy before an operation executes, accumulated by policy
-operation type (create / modify / delete), reflecting the intensity of
+Authorization count: cumulative authorization count across Authorization-T
+stages; the required `authorization.stage` (e.g. `preauthorize` / `execute`)
+separates pre-authorization from authorization execution, accumulated by
+policy operation type (create / modify / delete), reflecting the intensity of
 security control.
 
 | Attribute | OTel full name | Type | Required | Values |
 |---|---|---|---|---|
+| `authorization.stage` | `gen_ai.agent.a2at.authorization.stage` | string | yes | e.g. `preauthorize` / `execute` |
 | `authorization.policy.operation.type` | `gen_ai.agent.a2at.authorization.policy.operation.type` | string | no | |
 | `authorization.result` | `gen_ai.agent.a2at.authorization.result` | string | no | `allowed` / `denied` / `error` |
 
-#### gen_ai.agent.a2at.authorization.preauthorize.duration
+#### gen_ai.agent.a2at.authorization.duration
 
 | Item | Value |
 |---|---|
-| Query-service base name | `gen_ai_agent_a2at_authorization_preauthorize_duration_milliseconds` |
+| Query-service base name | `gen_ai_agent_a2at_authorization_duration_milliseconds` |
 | Type / unit | histogram / ms |
 
-Pre-authorization latency: the processing time of a single pre-authorization
-policy check, reflecting the extra latency the authorization chain adds to
-operations. Attributes as above (`authorization.policy.operation.type` /
+Authorization latency: the processing-time distribution of a single
+authorization, split by `authorization.stage`, reflecting the extra latency
+the authorization chain adds to operations. Attributes as above
+(`authorization.stage` / `authorization.policy.operation.type` /
 `authorization.result`).
-
-#### gen_ai.agent.a2at.authorization.execute.count
-
-| Item | Value |
-|---|---|
-| Query-service base name | `gen_ai_agent_a2at_authorization_execute_count_total` |
-| Type / unit | counter / — |
-
-Authorization execution count: number of operations actually executed after
-authorization; compared with the pre-authorization count it shows the
-authorization pass rate. Attributes as above
-(`authorization.policy.operation.type` / `authorization.result`).
 
 ### A.2 Collaborative Workflow (4)
 
@@ -578,7 +628,7 @@ observation steps / tokens are also derived from it); any failure shows the
 error and troubleshooting hints on the detail page.
 
 **The Metric tab fetches metrics through a separate run-level snapshot**
-(shared by the 18 signal cards in API mode):
+(shared by the 17 signal cards in API mode):
 
 ```text
 enter the Metric tab
@@ -592,6 +642,22 @@ derivations and the chart fallback; once the Metric tab mounts it uses the
 snapshot request instead (one request for the whole page instead of one per
 card; tab switches / re-selecting the same run hit the cache with zero
 requests; failures are not cached — remounting retries).
+
+**The "last 24h" block on the workflow cards uses the service-level window
+query** (cross-run statistics):
+
+```text
+workflow card mounts on the detail page
+  ├─ POST /api/v1/observability/metrics/window
+  │        { service, metric: "workflowDuration", from: now-24h, to: now }
+  │        → duration card: same-type histogram (buckets) or stats line (fallback)
+  └─ POST /api/v1/observability/metrics/window
+           { metric: "workflowCount", from: now-24h, to: now }
+           → count card: type × status heat map
+```
+
+Both window queries use a 60s TTL cache each (a second fetch path alongside
+the run-window snapshot); failures show an error row, never a silent zero.
 
 ## Frontend Internal Route Inventory
 

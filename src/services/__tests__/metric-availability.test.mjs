@@ -12,6 +12,10 @@ assert.equal(resolveMetricCharts('gen_ai.agent.a2at.task.count', charts).status,
 assert.equal(resolveMetricCharts('gen_ai.client.inference.usage.input_tokens', charts).status, 'empty');
 assert.equal(resolveMetricCharts('gen_ai.agent.a2a.streaming.duration', charts).status, 'empty');
 assert.equal(resolveMetricCharts('gen_ai.agent.a2at.authorization.execute.count', charts).status, 'unsupported');
+assert.equal(resolveMetricCharts('gen_ai.agent.a2at.authorization.count', buildCharts([
+    { metric: 'gen_ai_agent_a2at_authorization_count_total', series: [{ metric: { gen_ai_agent_a2at_authorization_stage: 'preauthorize' }, values: [[1, '1']] }] },
+])).status, 'ok');
+assert.equal(isHistogramMetric('gen_ai.agent.a2at.authorization.duration'), true);
 assert.equal(resolveMetricCharts('gen_ai.agent.a2at.task.count', buildCharts(null)).status, 'unavailable');
 
 /* ---------- toHistogram / toLineChart / isHistogramMetric（图表形状转换） ---------- */

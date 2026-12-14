@@ -1,0 +1,144 @@
+{
+  "id": "e7af27fd-27fd-455b-852a-60a7bd0c3059",
+  "name": "IG1526A_AN_L4_Wireless_Energy_Efficiency_Optimization_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:57:10.290604",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "f6785bec-bf0c-4605-935c-6bd44a230459",
+          "description": "发起RAN ES意图探索请求",
+          "agent": "RAN ES Agent",
+          "skill": "RAN ES Intent Exploration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "3706cf45-f8ca-46ee-b613-c3e63c088ffd",
+          "description": "在孪生环境中执行RAN ES仿真并评估最佳意图目标值",
+          "agent": "ServiceOperationAgent",
+          "skill": "RAN ES Intent Pre-evaluation",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "11cdc032-66c7-4038-aa41-c7af7e094ee4",
+          "description": "获取RAN ES探索报告",
+          "agent": "RAN ES Agent",
+          "skill": "RAN ES Intent Exploration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "8a6c8c3f-459d-4146-bc66-a65171a5ac65",
+          "description": "基于探索报告和业务需求生成RAN节能意图",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-Domain Intent Orchestration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "8fa3c362-e366-47fc-af8e-11271fd5bec2",
+          "description": "请求交付RAN节能意图",
+          "agent": "RAN ES Agent",
+          "skill": "RAN ES Intent LCM",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "c156821c-e076-44ba-8e17-2a7361fce29f",
+          "description": "评估RAN ES效果并生成意图履约报告",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-Domain Effect Evaluation",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step7",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step7",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "5f622fb2-53ae-4c78-8fb2-fb6731a62eeb",
+          "description": "获取RAN ES意图履约报告",
+          "agent": "RAN ES Agent",
+          "skill": "RAN ES Intent Report",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "aca2a45b-877c-4bb1-a5e7-1bbf359230ef",
+  "user_intent": null,
+  "tags": []
+}

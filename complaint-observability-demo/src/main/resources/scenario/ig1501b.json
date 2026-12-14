@@ -1,0 +1,132 @@
+{
+  "id": "87d6cdf6-7927-4452-bc23-f10ab692ba7f",
+  "name": "IG1501B_AN_L4_Core_Network_Fault_Management_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:55:18.152628",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "8eb422e4-4638-446e-bb03-ef7ebdbcc5d9",
+          "description": "接收VNF网络链路故障告警，生成故障事件",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Incident Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "6880c9b7-c923-4169-b786-11a3034f9ceb",
+          "description": "执行自动故障诊断任务1",
+          "agent": "Resource-Fault Agent",
+          "skill": "Fault Root Cause Diagnosis Interface",
+          "status": "pending"
+        },
+        {
+          "task_id": "e0bfe48d-3003-4ef0-a767-d9cf461f637e",
+          "description": "执行自动故障诊断任务2",
+          "agent": "Resource-Fault Agent",
+          "skill": "Fault Root Cause Diagnosis Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3b",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3b",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "69b54763-5f0f-43b5-9406-0948c4b4435e",
+          "description": "上报仅包含故障ID和描述的故障报告",
+          "agent": "Resource-Fault Agent",
+          "skill": "Intelligent Fault Incident Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step4b",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step4b",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "27a9b5d8-8d74-4023-853d-092cae9859c8",
+          "description": "通知NOC Copilot介入处理无诊断结果的故障",
+          "agent": "NOC Copilot",
+          "skill": "NOC Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step5b",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step5b",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "9f0f18cf-39a0-41fc-a2e9-80decc401637",
+          "description": "通过NOC Copilot手动查询NE链路状态和配置，进行人工诊断",
+          "agent": "NOC Copilot",
+          "skill": "NOC Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step6b",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step6b",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "163b9c04-bf36-4110-a6d1-94b905e0104a",
+          "description": "NOC Copilot智能问答辅助完成复杂故障处理",
+          "agent": "NOC Copilot",
+          "skill": "NOC Copilot Natural Language Interface",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "06d9a92d-3a38-4306-8f3e-17c83cebb33e",
+  "user_intent": null,
+  "tags": []
+}

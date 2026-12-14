@@ -69,6 +69,26 @@ await check('fmtChartNum: token 千位缩写；普通数按量级取整/缩写',
     assert.equal(fmt.fmtChartNum(42.6, null), '43');
 });
 
+await check('niceMax: 1/2/5×10^n 档位，下限 2', () => {
+    assert.equal(fmt.niceMax(0), 2);
+    assert.equal(fmt.niceMax(2), 2);
+    assert.equal(fmt.niceMax(3), 5);
+    assert.equal(fmt.niceMax(5), 5);
+    assert.equal(fmt.niceMax(7), 10);
+    assert.equal(fmt.niceMax(50), 50);
+    assert.equal(fmt.niceMax(51), 100);
+    assert.equal(fmt.niceMax(120), 200);
+});
+
+await check('unitLabel: {round}/{token} 占位符映射，其余原样，空串留空', () => {
+    assert.equal(fmt.unitLabel('{round}'), '轮');
+    assert.equal(fmt.unitLabel('{round}', (k) => `<${k}>`), '<rs.mv.unitRound>');
+    assert.equal(fmt.unitLabel('{token}'), 'token');
+    assert.equal(fmt.unitLabel('ms'), 'ms');
+    assert.equal(fmt.unitLabel(''), '');
+    assert.equal(fmt.unitLabel(undefined), '');
+});
+
 await check('fmtAgo: 分档边界（冻结 Date.now）', () => {
     const realNow = Date.now;
     Date.now = () => 1_000_000_000_000;

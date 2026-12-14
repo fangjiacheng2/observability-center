@@ -1,0 +1,68 @@
+{
+  "id": "c71f4ae3-fdb7-4797-b7a7-fa7781e2a70b",
+  "name": "IG1504B_AN_L4_Home_Broadband_Complaint_Handling_Solution_Package",
+  "description": null,
+  "created_at": "2026-05-20T10:51:06.076645",
+  "steps": [
+    {
+      "name": "step1",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "55e29203-2970-4ea9-a477-c49b1a880bc1",
+          "description": "多渠道投诉受理与信息提取，获取宽带故障信息",
+          "agent": "FME Copilot",
+          "skill": "Session Management",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step2",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step2",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "2d354e4b-8b3a-43e5-91a4-0894ee90a177",
+          "description": "跨域协调与工单创建，并初步判断故障类型",
+          "agent": "ServiceOperationAgent",
+          "skill": "Cross-Domain Complaint Orchestration",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "step3",
+          "condition": ""
+        }
+      ]
+    },
+    {
+      "name": "step3",
+      "type": "AllSuccess",
+      "subtasks": [
+        {
+          "task_id": "000f1d43-12a1-4da8-bfb7-63e47fc11651",
+          "description": "针对网络侧故障进行专业根因分析",
+          "agent": "Network Root Cause Diagnosis Agent",
+          "skill": "Complaint Issue Analysis",
+          "status": "pending"
+        }
+      ],
+      "next": [
+        {
+          "step": "end",
+          "condition": ""
+        }
+      ]
+    }
+  ],
+  "related_preflow": "4c43f83f-e681-4503-a3ac-5e07a0ca7b33",
+  "user_intent": null,
+  "tags": []
+}

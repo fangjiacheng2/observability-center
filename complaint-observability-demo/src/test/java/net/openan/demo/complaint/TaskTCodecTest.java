@@ -43,6 +43,18 @@ class TaskTCodecTest {
     }
 
     @Test
+    void contentGenerationUsesConfiguredSimulatedDelay() {
+        StaticLlmClient client = new StaticLlmClient((input, output) -> { }, 40);
+        long started = System.nanoTime();
+        var response = client.structured(List.of(Map.of("content", "demo")),
+                Map.of("slotNames", List.of("任务对象")), null, null);
+        assertTrue(java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started) >= 35);
+        assertTrue(response.content().contains("slots"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> new StaticLlmClient((input, output) -> { }, -1));
+    }
+
+    @Test
     void deterministicLlmPassesClientGenerationAndServerValidation() {
         TaskTCodec codec = new TaskTCodec(Path.of("src/main/resources/a2at/demo.env"));
         String prompt = codec.encode("请诊断跨地市专线质差投诉").promptText();
@@ -63,6 +75,17 @@ class TaskTCodecTest {
         assertTrue(codec.validate(prompt).success());
         Map<String, Object> validation = codec.endUsage();
         assertTrue(((Number) validation.get("usage.input_tokens")).longValue() > 0);
+        assertEquals(Map.of(), codec.endUsage());
+    }
+
+    @Test
+    void negotiationAssessmentRecordsSimulatedUsage() {
+        TaskTCodec codec = new TaskTCodec(Path.of("src/main/resources/a2at/demo.env"));
+        codec.beginUsage();
+        assertTrue(codec.assessNegotiation("请提供 VLAN"));
+        Map<String, Object> usage = codec.endUsage();
+        assertTrue(((Number) usage.get("usage.input_tokens")).longValue() > 0);
+        assertTrue(((Number) usage.get("usage.output_tokens")).longValue() > 0);
         assertEquals(Map.of(), codec.endUsage());
     }
 

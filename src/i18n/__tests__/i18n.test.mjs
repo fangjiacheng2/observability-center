@@ -43,6 +43,7 @@ const files = [
     'views/task-list.jsx', 'views/business-view.jsx', 'views/task-detail.jsx', 'index.jsx',
     'ui/common.jsx', 'ui/dict.jsx', 'ui/metric.jsx', 'ui/inspector.jsx', 'ui/log-tab.jsx', 'ui/logs.jsx',
     'ui/span-tree.jsx', 'ui/trace.jsx', 'ui/topology.jsx', 'ui/charts.jsx', 'ui/finalized-metric-cards.jsx',
+    'ui/metric-views.jsx',
     'lib/format.js', 'lib/net-error.js', 'services/prom-query.js', 'services/obs-api.js', 'services/obs-adapter.js',
     'i18n/index.js',
 ];
