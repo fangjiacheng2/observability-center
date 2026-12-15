@@ -5,6 +5,7 @@ import { explainNetworkError, summarizeNetworkError } from '../lib/net-error';
 import { BizKpi, StatusPill } from '../ui/common';
 import { IconRefresh } from '../ui/icons';
 import { useResizableColumns } from '../hooks/useResizableColumns';
+import { calendarPeriodKeys, keyToDate, pad, periodKeyOf, periodStart, periodEnd, periodWindow, prevPeriodKey } from '../lib/period';
 
 /** 执行列表的列：表头与数据行共用，顺序即渲染顺序。文案键见 i18n/zh.js、i18n/en.js。 */
 const COLUMNS = [
@@ -41,57 +42,8 @@ const PERIOD_TYPES = [
     { key: 'quarter', labelKey: 'ov.period.quarter' },
     { key: 'year', labelKey: 'ov.period.year' },
 ];
-/** 周期下拉框至少展示的周期数（含当前周期）。 */
-const MIN_PERIODS = 4;
-/** 列表一次加载的周期数（含当前周期）：按这个窗口向查询服务取数，更早的周期不在页面展示。 */
+/** 周期下拉框展示的周期数（含当前周期）：按日历生成，更早的周期不在页面展示。 */
 const LIST_PERIODS = 12;
-
-const pad = (n) => String(n).padStart(2, '0');
-
-function periodKeyOf(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-    if (type === 'week') { const onejan = new Date(d.getFullYear(), 0, 1); const week = Math.ceil(((d - onejan) / 86400000 + onejan.getDay() + 1) / 7); return `${d.getFullYear()}-W${pad(week)}`; }
-    if (type === 'month') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
-    if (type === 'quarter') return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
-    if (type === 'year') return `${d.getFullYear()}`;
-    return '';
-}
-
-function periodStart(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    if (type === 'week') { const day = d.getDay() || 7; const start = new Date(d); start.setDate(d.getDate() - day + 1); start.setHours(0, 0, 0, 0); return start; }
-    if (type === 'month') return new Date(d.getFullYear(), d.getMonth(), 1);
-    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1);
-    if (type === 'year') return new Date(d.getFullYear(), 0, 1);
-    return d;
-}
-
-function periodEnd(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
-    if (type === 'week') { const day = d.getDay() || 7; const start = new Date(d); start.setDate(d.getDate() - day + 1); start.setHours(0, 0, 0, 0); return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7); }
-    if (type === 'month') return new Date(d.getFullYear(), d.getMonth() + 1, 1);
-    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3 + 3, 1);
-    if (type === 'year') return new Date(d.getFullYear() + 1, 0, 1);
-    return d;
-}
-
-function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
-
-/** 列表时间窗口的起点（ISO 时间）：当前周期往前共 LIST_PERIODS 个周期，按浏览器本地时间划分。 */
-function listRangeFrom(type) {
-    const now = new Date();
-    const back = LIST_PERIODS - 1;
-    let d;
-    if (type === 'week') d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7 * back);
-    else if (type === 'month') d = new Date(now.getFullYear(), now.getMonth() - back, 1);
-    else if (type === 'quarter') d = new Date(now.getFullYear(), now.getMonth() - 3 * back, 1);
-    else if (type === 'year') d = new Date(now.getFullYear() - back, 0, 1);
-    else d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - back);
-    return periodStart(type, d).toISOString();
-}
 
 /** 趋势图 X 轴的刻度文字：两端各一个，中间按周期等分再放几个；随周期类型变化。 */
 function xAxisLabels(type, period, tFn) {
@@ -132,62 +84,23 @@ function periodMeta(type, date, tFn) {
     return { start, end, done, range, progress };
 }
 
-function keyToDate(key, type) {
-    if (type === 'day') return new Date(key + 'T00:00:00');
-    if (type === 'month') return new Date(key + '-01T00:00:00');
-    if (type === 'year') return new Date(key + '-01-01T00:00:00');
-    if (type === 'week') { const m = key.match(/^(\d{4})-W(\d{2})$/); if (m) { const onejan = new Date(Number(m[1]), 0, 1); return new Date(Number(m[1]), 0, 1 + (Number(m[2]) - 1) * 7 + (1 - (onejan.getDay() || 7))); } return new Date(); }
-    if (type === 'quarter') { const m = key.match(/^(\d{4})-Q(\d)$/); if (m) return new Date(Number(m[1]), (Number(m[2]) - 1) * 3, 1); return new Date(); }
-    return new Date();
-}
+function fmtDate(d) { return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 
-/** 周期下拉框的选项。其中包含文案（range / progress），所以语言变化时需要重新计算。 */
-function buildPeriods(allTasks, type, tFn) {
-    const set = new Set();
+/** 周期下拉框的选项：最近 LIST_PERIODS 个周期，按日历生成，与是否有数据无关。文案（range / progress）随语言变化。 */
+function buildPeriods(type, tFn) {
     const nowKey = periodKeyOf(type, new Date());
-    set.add(nowKey);
-    for (const t of allTasks) {
-        if (!t.startedAt) continue;
-        set.add(periodKeyOf(type, t.startedAt));
-    }
-    // 下拉框至少保留 MIN_PERIODS 个周期：当前周期和从它往前连续推的 3 个周期始终在列，即使这些周期没有数据
-    let cursor = nowKey;
-    for (let i = 1; i < MIN_PERIODS; i++) {
-        const prevKey = prevPeriodKey(type, keyToDate(cursor, type));
-        if (!prevKey || prevKey === cursor) break;
-        set.add(prevKey);
-        cursor = prevKey;
-    }
-    const keys = [...set].sort().reverse();
     const nowMeta = periodMeta(type, new Date(), tFn);
-    return keys.map((key) => {
+    return calendarPeriodKeys(type, LIST_PERIODS).map((key) => {
         const isCurrent = key === nowKey;
         const s = isCurrent ? nowMeta.start : periodStart(type, keyToDate(key, type));
         const e = isCurrent ? nowMeta.end : periodEnd(type, keyToDate(key, type));
-        let range, progress;
-        if (isCurrent) {
-            range = nowMeta.range;
-            progress = nowMeta.progress;
-        } else {
-            range = `${fmtDate(s)} ~ ${fmtDate(new Date(e - 86400000))}`;
-            progress = '';
-        }
-        return { key, label: key, done: isCurrent ? nowMeta.done : true, range, progress, start: s, end: e };
+        const range = isCurrent ? nowMeta.range : `${fmtDate(s)} ~ ${fmtDate(new Date(e - 86400000))}`;
+        return { key, label: key, done: isCurrent ? nowMeta.done : true, range, progress: isCurrent ? nowMeta.progress : '', start: s, end: e };
     });
 }
 
-function inPeriod(task, type, periodKey) {
-    return periodKeyOf(type, task.startedAt) === periodKey;
-}
-
-function prevPeriodKey(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return periodKeyOf(type, new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1));
-    if (type === 'week') return periodKeyOf(type, new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7));
-    if (type === 'month') return periodKeyOf(type, new Date(d.getFullYear(), d.getMonth() - 1, 1));
-    if (type === 'quarter') return periodKeyOf(type, new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3 - 3, 1));
-    if (type === 'year') return periodKeyOf(type, new Date(d.getFullYear() - 1, 0, 1));
-    return '';
+function inPeriod(task, type, key) {
+    return periodKeyOf(type, task.startedAt) === key;
 }
 
 function computeMetrics(tasks) {
@@ -349,12 +262,12 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
     // 订阅语言变化：门户切换语言时整页重新渲染
     const locale = useLocale();
 
-    // 周期类型决定列表的时间窗口：切换日 / 周 / 月时按新的窗口重新取数
-    const listFrom = useMemo(() => listRangeFrom(periodType), [periodType]);
-    useEffect(() => { onRangeChange?.({ from: listFrom }); }, [listFrom, onRangeChange]);
-
-    const periods = useMemo(() => buildPeriods(allTasks, periodType, t), [allTasks, periodType, locale]);
+    // 周期类型和选中的周期决定列表的时间窗口：[上期开始, 本期结束)，起点包含、终点不包含。
+    // 每次切换日 / 周 / 月 / 季 / 年，或在下拉框重新选择周期，都按新的窗口重新取数
+    const periods = useMemo(() => buildPeriods(periodType, t), [periodType, locale]);
     const currentPeriod = periods.find((p) => p.key === periodKey) || periods[0] || { key: '', label: '' };
+    const range = useMemo(() => (currentPeriod.key ? periodWindow(periodType, currentPeriod.key) : null), [periodType, currentPeriod.key]);
+    useEffect(() => { if (range) onRangeChange?.(range); }, [range, onRangeChange]);
 
     const tasks = useMemo(() => allTasks.filter((t) => inPeriod(t, periodType, currentPeriod.key)), [allTasks, periodType, currentPeriod]);
 
@@ -430,7 +343,7 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                 <div className="obs-list-tools">
                     <div className="obs-filter">
                         {PERIOD_TYPES.map((pt) => (
-                            <button key={pt.key} type="button" className={`obs-filter-btn ${periodType === pt.key ? 'obs-filter-btn-active' : ''}`} onClick={() => onPeriodTypeChange(pt.key, buildPeriods(allTasks, pt.key, t)[0]?.key || '')}>{t(pt.labelKey)}</button>
+                            <button key={pt.key} type="button" className={`obs-filter-btn ${periodType === pt.key ? 'obs-filter-btn-active' : ''}`} onClick={() => onPeriodTypeChange(pt.key, periodKeyOf(pt.key, new Date()))}>{t(pt.labelKey)}</button>
                         ))}
                     </div>
                     <select className="obs-select" value={currentPeriod.key} onChange={(e) => onPeriodKeyChange(e.target.value)}>

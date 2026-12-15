@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -59,7 +60,11 @@ class SourceTests(ScratchService):
     def test_nothing_configured_leaves_the_store_off(self):
         self.assertIsNone(self.settings())
         self.assertEqual(service_root(), SERVICE_ROOT)
-        self.assertIsNone(connection_settings(SERVICE_ROOT))
+        templates = self.root / "etc/conf/db"
+        templates.mkdir(parents=True)
+        for template in (SERVICE_ROOT / "etc/conf/db").glob("*.template"):
+            shutil.copy(template, templates / template.name)
+        self.assertIsNone(connection_settings(self.root), "the templates of a checkout do not switch the store on")
 
     def test_profile_file_with_the_password_in_the_process_environment(self):
         self.profile({"host": "10.0.0.5", "port": 5433, "database": "obs", "user": "obs",

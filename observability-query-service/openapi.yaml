@@ -229,6 +229,13 @@ components:
             source: { type: string, description: "demo-runtime, postgresql or mysql." }
             generatedAt: { type: string, format: date-time }
             syncedAt: { type: string, format: date-time, nullable: true, description: "When the last sync wrote to the workflow store; absent when the list is read live." }
+            window:
+              type: object
+              description: "The window the list was read for; aggregates and facets cover this whole window. from is inclusive, to is exclusive, both in UTC; a bound that was not requested is null."
+              required: [from, to]
+              properties:
+                from: { type: string, format: date-time, nullable: true }
+                to: { type: string, format: date-time, nullable: true }
         partial: { type: boolean }
         sourceStatus:
           allOf:

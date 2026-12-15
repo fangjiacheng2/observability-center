@@ -72,6 +72,7 @@ class StoreContract:
                                                "automationUnknownCount": 2, "automationRate": 1 / 3, "successRate": 2 / 3,
                                                "avgDurationMs": 833})
         self.assertEqual(first["meta"]["source"], self.storage.profile)
+        self.assertEqual(first["meta"]["window"], {"from": "2026-12-06T00:00:00Z", "to": "2026-12-08T00:00:00Z"})
         second = service.list_workflows({"from": "2026-12-06T00:00:00Z", "to": "2026-12-08T00:00:00Z", "limit": 2,
                                          "cursor": first["nextCursor"]})
         self.assertEqual([item["runId"] for item in second["items"]], ["run-3"])

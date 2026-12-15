@@ -440,6 +440,12 @@ class StoredListTests(unittest.TestCase):
         self.assertTrue(page["partial"])
         self.assertEqual(self.repository.enriched, [], "a stored list must not read any trace")
 
+    def test_the_window_is_returned_in_utc_and_half_open(self):
+        page = self.service.list_workflows({"from": "2026-12-04T08:00:00+08:00", "to": "2026-12-05T07:00:00+08:00"})
+        self.assertEqual(page["meta"]["window"], {"from": "2026-12-04T00:00:00Z", "to": "2026-12-04T23:00:00Z"})
+        self.assertEqual([item["runId"] for item in page["items"]], [], "a run that starts at 'to' is outside the window")
+        self.assertEqual(self.service.list_workflows({})["meta"]["window"], {"from": None, "to": None})
+
     def test_pages_follow_the_cursor(self):
         query = {"from": "2026-12-04T00:00:00Z", "to": "2026-12-08T00:00:00Z", "limit": 3}
         first = self.service.list_workflows(query)
@@ -468,9 +474,10 @@ class StoredListTests(unittest.TestCase):
         self.repository = FakeRepository([run("live-1", "2026-12-07T10:00:00Z")])
         self.storage.unavailable = True
         self.service = WorkflowQueryService(self.repository, self.storage)
-        page = self.service.list_workflows({})
+        page = self.service.list_workflows({"from": "2026-12-07T00:00:00Z"})
         self.assertEqual([item["runId"] for item in page["items"]], ["live-1"])
         self.assertEqual(page["meta"]["source"], "demo-runtime")
+        self.assertEqual(page["meta"]["window"], {"from": "2026-12-07T00:00:00Z", "to": None})
         self.assertEqual(page["sourceStatus"]["storage"], {"status": "unavailable"})
         self.assertTrue(page["partial"])
 

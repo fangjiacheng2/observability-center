@@ -18,7 +18,7 @@
 """Application service for workflow observability queries."""
 
 from .repository import SourceUnavailable
-from .storage import InvalidQuery, StorageUnavailable, SUMMARY_KEYS, parse_time_range, parse_timestamp
+from .storage import (InvalidQuery, StorageUnavailable, SUMMARY_KEYS, parse_time_range, parse_timestamp, to_iso)
 from .window_metrics import query_window
 
 LIVE_META = {"dataset": "demo-runtime-reports", "source": "demo-runtime", "generatedAt": None}
@@ -72,7 +72,7 @@ class WorkflowQueryService:
             self.repository.enrich_workflow_summary(task)
         result, summaries_partial = self.page_of(tasks, query)
         statuses = self.repository.health()
-        result["meta"] = dict(LIVE_META)
+        result["meta"] = {**LIVE_META, "window": self.window_of(start, end)}
         result["partial"] = any(status != "ready" for status in statuses.values()) or summaries_partial
         result["sourceStatus"] = self.source_status(statuses)
         return result
@@ -83,11 +83,21 @@ class WorkflowQueryService:
         Only a store that has been synced at least once serves the list; until then the live
         list is read, so that the list is never empty just because the sync has not run yet.
         """
+        start, end = parse_time_range(query)
         result, partial = self.page_of(self.storage.list_runs(query), query)
-        result["meta"] = {**STORED_META, "source": self.storage.profile, "syncedAt": synced_at}
+        result["meta"] = {**STORED_META, "source": self.storage.profile, "syncedAt": synced_at,
+                          "window": self.window_of(start, end)}
         result["partial"] = partial
         result["sourceStatus"] = {"storage": {"status": "ready"}}
         return result
+
+    @staticmethod
+    def window_of(start, end):
+        """The window the list was read for: ``from`` inclusive and ``to`` exclusive, in UTC.
+
+        ``aggregates`` and ``facets`` cover this whole window. A bound that was not requested is None.
+        """
+        return {"from": to_iso(start) if start else None, "to": to_iso(end) if end else None}
 
     def page_of(self, tasks, query):
         """Aggregates and facets over every matching run, then the requested page of them.

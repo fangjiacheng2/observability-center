@@ -590,6 +590,7 @@ export function buildListMeta(list) {
         partial: !!list?.partial,
         sourceStatus: list?.sourceStatus || {},
         nextCursor: list?.nextCursor ?? null,
+        window: list?.meta?.window || null,   // 实际查询的时间区间 { from, to }，起点包含、终点不包含；未设置的边界为 null
     };
 }
 

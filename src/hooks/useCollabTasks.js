@@ -7,12 +7,13 @@ import { buildCharts, buildListMeta, buildListTask, buildTask } from '../service
 const MAX_LIST_ROWS = 5000;
 
 /**
- * 拉取时间窗口内的全部运行。接口按页返回，沿 nextCursor 继续取；
- * aggregates、facets 等汇总对整个筛选结果有效，各页相同。
+ * 拉取时间窗口内的全部运行。窗口为 [from, to)，起点包含、终点不包含，由列表页按所选周期算出；
+ * 接口按页返回，沿 nextCursor 继续取；aggregates、facets 等汇总对整个窗口有效，各页相同。
  */
 async function loadList(client, cfg, range) {
     const query = { limit: cfg.listLimit };
     if (range?.from) query.from = range.from;
+    if (range?.to) query.to = range.to;
     const items = [];
     const seen = new Set();
     let list = null;
@@ -40,8 +41,10 @@ export function useCollabTasks() {
     const [state, setState] = useState({ loading: true, error: null, dataset: null, source: null });
     const [detail, setDetail] = useState({ loading: false, error: null, task: null, id: null });
     const seq = useRef(0);
-    // 列表的时间窗口（{ from }，ISO 时间）：由列表页按周期类型设置，设置时触发加载
+    // 列表的时间窗口（{ from, to }，ISO 时间，起点包含、终点不包含）：由列表页按所选周期设置，设置时触发加载
     const rangeRef = useRef(null);
+    // 已加载数据的来源：模拟数据不随时间窗口变化，切换周期时不重复请求
+    const sourceRef = useRef(null);
 
     const reload = useCallback(async () => {
         const my = ++seq.current;
@@ -55,12 +58,14 @@ export function useCollabTasks() {
                 if (!r.ok) throw new Error(`HTTP ${r.status}`);
                 const dataset = await r.json();
                 if (my !== seq.current) return;
+                sourceRef.current = 'mock';
                 setState({ loading: false, error: null, dataset, source: 'mock' });
                 return;
             }
             const cfg = getObsConfig();
             const client = createObsClient(cfg);
             // 先标记数据源：即使请求失败，UI 也能如实显示「查询服务 · 连接失败」，而不是误报成模拟数据
+            sourceRef.current = 'api';
             setState((s) => ({ ...s, source: 'api' }));
             const { list, items, nextCursor } = await loadList(client, cfg, rangeRef.current);
             if (my !== seq.current) return;
@@ -82,10 +87,13 @@ export function useCollabTasks() {
         }
     }, []);
 
-    // 设置列表的时间窗口并重新加载；窗口没有变化时不重复请求（例如从详情页返回列表）
+    // 设置列表的时间窗口并重新加载：切换维度或重新选择周期都会走到这里。
+    // 窗口没有变化时不重复请求（例如从详情页返回列表）；模拟数据不随窗口变化，也不重复请求
     const setRange = useCallback((range) => {
-        if (rangeRef.current && rangeRef.current.from === range.from) return;
+        const current = rangeRef.current;
+        if (current && current.from === range.from && current.to === range.to) return;
         rangeRef.current = range;
+        if (sourceRef.current === 'mock') return;
         reload();
     }, [reload]);
 
