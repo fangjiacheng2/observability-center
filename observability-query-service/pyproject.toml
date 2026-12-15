@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 postgresql = ["psycopg2-binary>=2.9"]
+mysql = ["PyMySQL>=1.1"]
 
 [project.scripts]
 observability-query-service = "observability_query_service.server:main"

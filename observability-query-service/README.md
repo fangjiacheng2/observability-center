@@ -92,18 +92,19 @@ Trace ID 优先来自对应的 `.storage.json` 报告，否则通过 OpenSearch 
 
 ## 工作流存储（可选）
 
-配置数据库连接后（见下方“指定数据库”），查询服务把每次运行的摘要写入 PostgreSQL，列表接口改为按时间范围查库，trace 过期的运行因此仍能出现在列表里。不配置时行为不变。
+配置数据库连接后（见下方“指定数据库”），查询服务把每次运行的摘要写入 PostgreSQL 或 MySQL，列表接口改为按时间范围查库，trace 过期的运行因此仍能出现在列表里。不配置时行为不变。
 
-- 建库、建表：配置的数据库不存在时，服务启动时自动创建它（与 orchestration-center 一致），随后自动创建 `observability_workflow_run` 表。连接串或配置文件里的账号因此需要建库权限（CREATEDB）和目标库中的建表权限，自动创建的库归该账号所有。账号没有建库权限而库又不存在时，服务照常启动并回退为实时读取，日志会说明原因；建好库后重启服务即可。建议为观测数据单独建库和账号，不要使用平台库的超级用户。
+- 建库、建表：配置的数据库不存在时，服务启动时自动创建它（与 orchestration-center 一致），随后自动创建 `observability_workflow_run` 表。连接串或配置文件里的账号因此需要建库权限（PostgreSQL 为 CREATEDB，MySQL 为对应数据库的 CREATE 权限）和目标库中的建表权限，自动创建的库归该账号所有。账号没有建库权限而库又不存在时，服务照常启动并回退为实时读取，日志会说明原因；建好库后重启服务即可。建议为观测数据单独建库和账号，不要使用平台库的超级用户。
 - 同步：后台线程每 `OBS_SYNC_INTERVAL_SECONDS` 秒（默认 60）同步一次，设为 `0` 关闭。只有新出现的运行、摘要未完成的运行（开始后 72 小时内）和最近 10 分钟内开始的运行会重新读取 trace，其余运行不再访问 Jaeger。主机进程和 Pod 读取同一份报告目录时，只在一个进程里开启同步。
-- 查询：列表接口的 `from` 包含起点，`to` 不包含终点，相邻周期不会重复统计同一次运行；`aggregates` 和 `facets` 覆盖筛选出的全部运行。时间参数或请求体不合法时返回 400。
+- 查询：列表接口的 `from` 包含起点，`to` 不包含终点，相邻周期不会重复统计同一次运行；`aggregates` 和 `facets` 覆盖筛选出的全部运行。时间参数或请求体不合法时返回 400。`meta.source` 标明列表来自哪个数据库（`postgresql` 或 `mysql`）。
 - 降级：数据库不可用时，列表回退为实时读取，并把 `sourceStatus` 中的 `storage` 标为 `unavailable`。trace 已过期的运行，详情接口使用库内保存的摘要。
-- 驱动：`psycopg2-binary` 是可选依赖，运行查询服务的每个 Python 环境都需要安装：`pip install observability-query-service[postgresql]`。
+- 驱动：`psycopg2-binary` 和 `PyMySQL` 是可选依赖，运行查询服务的每个 Python 环境都需要安装所用数据库的驱动：`pip install observability-query-service[postgresql]` 或 `pip install observability-query-service[mysql]`。
 
-本地没有 PostgreSQL 时，单元测试照常运行。设置 `OBS_TEST_PG_DSN` 指向一个测试库后，会额外运行连接真实数据库的集成测试；测试会清空该库中的 `observability_workflow_run` 表：
+本地没有数据库时，单元测试照常运行。设置 `OBS_TEST_PG_DSN`（PostgreSQL 连接串）或 `OBS_TEST_MYSQL_DSN`（`mysql://user:password@host:3306/scratch`）指向一个测试库后，会额外运行连接真实数据库的集成测试；测试会清空该库中的 `observability_workflow_run` 表，建库相关的测试还会在同一台数据库上创建并删除一个测试库：
 
 ```powershell
 $env:OBS_TEST_PG_DSN = "postgresql://user:password@localhost:5432/scratch"
+$env:OBS_TEST_MYSQL_DSN = "mysql://user:password@localhost:3306/scratch"
 python -m unittest discover -s observability-query-service/tests
 ```
 
@@ -111,7 +112,7 @@ python -m unittest discover -s observability-query-service/tests
 
 连接配置与 orchestration-center 的数据库配置方式一致。服务目录指 `observability-query-service/`，即 `pyproject.toml` 所在的目录。
 
-把 `etc/conf/db/postgresql.json.template` 复制为 `etc/conf/db/postgresql.json` 并填写账号：
+把 `etc/conf/db/postgresql.json.template`（或 `mysql.json.template`）复制为 `etc/conf/db/postgresql.json`（或 `mysql.json`）并填写账号：
 
 ```json
 {
@@ -124,22 +125,22 @@ python -m unittest discover -s observability-query-service/tests
 }
 ```
 
-密码不写进文件：`password_env` 指向保存密码的环境变量，该变量可以放在进程环境里，也可以放在服务目录的 `.env` 中。`postgresql.json` 和 `.env` 都已加入 `.gitignore`，模板可以入库。
+密码不写进文件：`password_env` 指向保存密码的环境变量，该变量可以放在进程环境里，也可以放在服务目录的 `.env` 中。`postgresql.json`、`mysql.json` 和 `.env` 都已加入 `.gitignore`，模板可以入库。
 
-每个字段都可以用环境变量覆盖，优先级从高到低为：进程环境变量 > 服务目录下的 `.env` > `postgresql.json` > 默认值。
+每个字段都可以用环境变量覆盖，优先级从高到低为：进程环境变量 > 服务目录下的 `.env` > 配置文件 > 默认值。两种数据库的字段相同，默认端口分别为 `5432` 和 `3306`：
 
 | 字段 | 环境变量 | 默认值 |
 | --- | --- | --- |
-| `host` | `OBS_PG_HOST`、`DB_HOST` | `127.0.0.1` |
-| `port` | `OBS_PG_PORT`、`DB_PORT` | `5432` |
-| `database` | `OBS_PG_DATABASE`、`DB_NAME` | `observability` |
-| `user` | `OBS_PG_USER`、`DB_USERNAME` | 必填 |
-| 密码 | `OBS_PG_PASSWORD`、`DB_PASSWORD`，或 `password_env` 指定的变量 | 必填，可以为空 |
-| `connect_timeout` | `OBS_PG_CONNECT_TIMEOUT` | `5` |
+| `host` | `OBS_PG_HOST` / `OBS_MYSQL_HOST`、`DB_HOST` | `127.0.0.1` |
+| `port` | `OBS_PG_PORT` / `OBS_MYSQL_PORT`、`DB_PORT` | `5432` / `3306` |
+| `database` | `OBS_PG_DATABASE` / `OBS_MYSQL_DATABASE`、`DB_NAME` | `observability` |
+| `user` | `OBS_PG_USER` / `OBS_MYSQL_USER`、`DB_USERNAME` | 必填 |
+| 密码 | `OBS_PG_PASSWORD` / `OBS_MYSQL_PASSWORD`、`DB_PASSWORD`，或 `password_env` 指定的变量 | 必填，可以为空 |
+| `connect_timeout` | `OBS_PG_CONNECT_TIMEOUT` / `OBS_MYSQL_CONNECT_TIMEOUT` | `5` |
 
-- 不建文件也能启用：直接设置 `OBS_PG_USER`、`OBS_PG_PASSWORD` 等变量，未设置的字段使用默认值。
-- `OBS_PG_DSN` 仍然可用。设置后以连接串为准，不再读取 `postgresql.json`。
-- `OBS_DB_PROFILE` 选择配置档案，目前只有 `postgresql`。`OBS_DB_CONFIG_DIR` 可以把配置目录改到其他位置，填绝对路径或相对服务目录的路径。
+- 不建文件也能启用：直接设置 `OBS_DB_PROFILE` 以及对应的 `OBS_*_USER`、`OBS_*_PASSWORD` 等变量，未设置的字段使用默认值。`OBS_DB_PROFILE` 默认为 `postgresql`，使用 MySQL 时需要显式设为 `mysql`。
+- 连接串：`OBS_PG_DSN`（PostgreSQL）和 `OBS_MYSQL_DSN`（`mysql://user:password@host:3306/database`）仍然可用。设置后以连接串为准，不再读取配置文件；两者不能同时设置。
+- `OBS_DB_CONFIG_DIR` 可以把配置目录改到其他位置，填绝对路径或相对服务目录的路径。
 - 文件里有未知字段、明文密码、超出范围的端口，或者缺少账号、密码时，服务在启动时报出字段名并退出，错误信息不包含配置的值。
 - 修改后需要重启服务。启动时日志会打印实际使用的数据库地址，不包含账号和密码。
 
@@ -158,7 +159,7 @@ observability_query_service/  Python 包
   server.py                   HTTP 路由和请求响应处理
   service.py                  查询编排、过滤、分页和排序
   repository.py               运行报告读取及三类存储查询
-  storage.py                  运行摘要的 PostgreSQL 存储（可选）
+  storage.py                  运行摘要的数据库存储（PostgreSQL / MySQL，可选）
   dbconfig.py                 工作流存储的连接配置（配置文件、环境变量、连接串）
   sync.py                     定时把运行摘要写入存储
   models/                     响应模型

@@ -20,8 +20,8 @@
 They are resolved the way orchestration-center resolves a database profile: a process variable wins over
 ``.env`` in the service directory, which wins over ``etc/conf/db/<profile>.json``, which wins over the
 defaults. The profile file names the variable that holds the password; the password itself is never
-written to it. ``OBS_PG_DSN`` is a complete connection string and takes the place of the profile. Without
-any of them the store is off.
+written to it. ``OBS_PG_DSN`` and ``OBS_MYSQL_DSN`` are complete connection strings and take the place of
+the profile. Without any of them the store is off.
 
 A mistake is reported before a connection is opened. The message names the setting, never its value.
 """
@@ -31,13 +31,14 @@ import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, unquote, urlsplit
 
-DSN_ENV = "OBS_PG_DSN"
+DSN_ENVS = {"postgresql": "OBS_PG_DSN", "mysql": "OBS_MYSQL_DSN"}
 PROFILE_ENV = "OBS_DB_PROFILE"
 CONFIG_DIR_ENV = "OBS_DB_CONFIG_DIR"
 DEFAULT_PROFILE = "postgresql"
 VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+MYSQL_URL_SCHEMES = ("mysql", "mysql+pymysql")
 
 
 class DatabaseConfigError(ValueError):
@@ -69,7 +70,44 @@ PROFILES = {
         {"password": ("OBS_PG_PASSWORD", "DB_PASSWORD")},
         ("user", "password"),
         {"port": (1, 65535), "connect_timeout": (1, 86400)}),
+    "mysql": DatabaseProfile(
+        {"host": "127.0.0.1", "port": 3306, "database": "observability", "connect_timeout": 5},
+        {"host": ("OBS_MYSQL_HOST", "DB_HOST"),
+         "port": ("OBS_MYSQL_PORT", "DB_PORT"),
+         "database": ("OBS_MYSQL_DATABASE", "DB_NAME"),
+         "user": ("OBS_MYSQL_USER", "DB_USERNAME"),
+         "connect_timeout": ("OBS_MYSQL_CONNECT_TIMEOUT",)},
+        {"password": ("OBS_MYSQL_PASSWORD", "DB_PASSWORD")},
+        ("user", "password"),
+        {"port": (1, 65535), "connect_timeout": (1, 86400)}),
 }
+
+MYSQL_FIELDS = ("host", "port", "database", "user", "password", "connect_timeout")
+
+
+def mysql_params(dsn):
+    """The fields of a MySQL connection URL, as ``pymysql.connect`` takes them.
+
+    ``mysql://user:password@host[:3306]/database``; the database falls back to the default of the
+    profile and ``charset`` is the only query parameter that is read. The message of a mistake never
+    repeats the URL.
+    """
+    name = DSN_ENVS["mysql"]
+    try:
+        url = urlsplit(dsn.strip())
+        port = url.port
+    except ValueError:
+        raise DatabaseConfigError("{}: expected mysql://user:password@host[:port]/database".format(name)) from None
+    if url.scheme.lower() not in MYSQL_URL_SCHEMES or not url.hostname or not url.username:
+        raise DatabaseConfigError("{}: expected mysql://user:password@host[:port]/database".format(name))
+    query = dict(parse_qsl(url.query, keep_blank_values=True))
+    if set(query) - {"charset"}:
+        raise DatabaseConfigError("{}: only charset is read as a query parameter".format(name))
+    charset = query.get("charset", "utf8mb4")
+    if not VARIABLE.fullmatch(charset):
+        raise DatabaseConfigError("{}: invalid charset".format(name))
+    return {"host": url.hostname, "port": port or 3306, "user": unquote(url.username),
+            "password": unquote(url.password or ""), "database": url.path.strip("/") or "observability", "charset": charset}
 
 
 def service_root():
@@ -194,15 +232,22 @@ def _resolve(profile, path, layers):
 def connection_settings(root=None):
     """What ``WorkflowStorage`` connects to, or None when nothing configures the store.
 
-    ``OBS_PG_DSN`` is a complete connection string. Otherwise the profile named by ``OBS_DB_PROFILE``
-    (``postgresql`` by default) applies as soon as its file exists or one of its own variables is set.
+    A connection string (``OBS_PG_DSN`` or ``OBS_MYSQL_DSN``, never both) is complete. Otherwise the
+    profile named by ``OBS_DB_PROFILE`` (``postgresql`` by default) applies as soon as its file exists or
+    one of its own variables is set.
     """
     root = Path(root) if root is not None else service_root()
     process, dotenv = _layers(root)
     env = {**dotenv, **process}
-    dsn = env.get(DSN_ENV, "").strip()
-    if dsn:
-        return {"dsn": dsn}
+    dsns = {profile: env.get(variable, "").strip() for profile, variable in DSN_ENVS.items()}
+    if all(dsns.values()):
+        raise DatabaseConfigError("{} and {} are both set; a connection string takes the place of the profile, "
+                                  "so set only one of them".format(DSN_ENVS["postgresql"], DSN_ENVS["mysql"]))
+    for profile, dsn in dsns.items():
+        if dsn:
+            if profile == "mysql":
+                mysql_params(dsn)
+            return {"dsn": dsn, "profile": profile}
     name = env.get(PROFILE_ENV, "").strip() or DEFAULT_PROFILE
     if name not in PROFILES:
         raise DatabaseConfigError("Unsupported workflow store profile in {}; the workflow store supports {}"
@@ -213,20 +258,23 @@ def connection_settings(root=None):
     if not path.exists() and _first((process, dotenv), own_variables) is None:
         return None
     config = _resolve(profile, path, (process, dotenv))
+    if name == "mysql":
+        return {**{key: config[key] for key in MYSQL_FIELDS}, "profile": name}
     return {"host": config["host"], "port": config["port"], "dbname": config["database"], "user": config["user"],
-            "password": config["password"], "connect_timeout": config["connect_timeout"]}
+            "password": config["password"], "connect_timeout": config["connect_timeout"], "profile": name}
 
 
 def describe(settings):
     """The database the settings name and the setting they come from, without any credential."""
+    profile = settings.get("profile", DEFAULT_PROFILE)
     if "dsn" not in settings:
-        return "database {} at {}:{} ({} profile)".format(settings["dbname"], settings["host"], settings["port"],
-                                                           DEFAULT_PROFILE)
+        return "database {} at {}:{} ({} profile)".format(settings.get("database", settings.get("dbname")),
+                                                           settings["host"], settings["port"], profile)
     try:
         url = urlsplit(settings["dsn"]) if "://" in settings["dsn"] else None
         host, port = (url.hostname, url.port) if url else (None, None)
     except ValueError:
         host, port = None, None
     if not host:
-        return DSN_ENV
-    return "database {} at {}{} ({})".format(url.path.strip("/"), host, ":" + str(port) if port else "", DSN_ENV)
+        return DSN_ENVS[profile]
+    return "database {} at {}{} ({})".format(url.path.strip("/"), host, ":" + str(port) if port else "", DSN_ENVS[profile])

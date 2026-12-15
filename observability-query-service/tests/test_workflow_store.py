@@ -8,33 +8,38 @@ import sys
 import threading
 import unittest
 import unittest.mock
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from observability_query_service.server import create_handler
 from observability_query_service.service import WorkflowQueryService
-from observability_query_service.storage import (UPSERT, DatabaseMissing, InvalidQuery, StorageUnavailable,
-                                                 WorkflowStorage, parse_time_range, parse_timestamp)
+from observability_query_service.storage import (SCHEMA_MYSQL, UPSERT, UPSERT_MYSQL, DatabaseMissing, InvalidQuery,
+                                                 StorageUnavailable, UtcCursor, WorkflowStorage, parse_time_range,
+                                                 parse_timestamp)
 from observability_query_service.sync import WorkflowSync
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 
 
 def driver_answering(existing=False, execute=None):
-    """Enough of psycopg2 to see which statements the storage sends, and to refuse one of them."""
+    """Enough of a driver to see which statements the storage sends, and to refuse one of them."""
     driver = unittest.mock.MagicMock()
     driver.Error = type("Error", (Exception,), {"pgcode": None})
+    driver.MySQLError = type("MySQLError", (Exception,), {})
     cursor = driver.connect.return_value.cursor.return_value.__enter__.return_value
     cursor.fetchone.return_value = (1,) if existing else None
     cursor.execute.side_effect = execute
     return driver, cursor
 
 
-def refusal(driver, sqlstate, message):
+def refusal(driver, code, message):
+    """The refusal of a server: a SQLSTATE on PostgreSQL, an error number on MySQL."""
+    if isinstance(code, int):
+        return driver.MySQLError(code, message)
     error = driver.Error(message)
-    error.pgcode = sqlstate
+    error.pgcode = code
     return error
 
 
@@ -79,6 +84,7 @@ class FakeRepository:
 class FakeStorage:
     """Workflow store semantics in memory; the SQL itself is covered by the select tests."""
 
+    profile = "postgresql"
     unavailable = False
 
     def __init__(self):
@@ -169,11 +175,11 @@ class StorageStatementTests(unittest.TestCase):
         now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
         task = run("run-1", "2026-12-07T08:20:39.061741Z", automated=True, stepCount=6, totalStepCount=17,
                    tokens={"client": {"input": 10, "output": None}, "partial": True}, summaryStatus="ready")
-        row = WorkflowStorage._row(task, now)
+        row = WorkflowStorage("postgresql://user@localhost/db")._row(task, now)
         values = [value.adapted if hasattr(value, "adapted") else value for value in row]
         self.assertEqual(values[5], datetime(2026, 12, 7, 8, 20, 39, 61741, tzinfo=timezone.utc))
         self.assertEqual(values[-1], now)
-        restored = WorkflowStorage._task(values)
+        restored = WorkflowStorage("postgresql://user@localhost/db")._task(values)
         self.assertEqual(restored, task)
 
     def test_upsert_replaces_every_column_but_the_key(self):
@@ -185,6 +191,9 @@ class StorageStatementTests(unittest.TestCase):
     def test_missing_driver_is_reported_as_unavailable(self):
         storage = WorkflowStorage("postgresql://user@localhost/db")
         with unittest.mock.patch.dict("sys.modules", {"psycopg2": None}):
+            self.assertEqual(storage.health(), "unavailable")
+        storage = WorkflowStorage("mysql://user@localhost/db")
+        with unittest.mock.patch.dict("sys.modules", {"pymysql": None}):
             self.assertEqual(storage.health(), "unavailable")
 
 
@@ -237,6 +246,177 @@ class DatabaseProvisioningTests(unittest.TestCase):
             self.provision(driver, dbname="x" * 64)
         self.assertEqual(driver.connect.call_count, 0)
         self.assertIn("longer than the 63 bytes", str(raised.exception))
+
+
+MYSQL_FIELDS = {"host": "10.0.0.5", "port": 3306, "database": "obs", "user": "obs", "password": "do-not-print"}
+
+
+class MySqlStorageTests(unittest.TestCase):
+    """The MySQL side of the store, with a driver that only records."""
+
+    def connect(self, driver, **fields):
+        """A MySQL store whose driver is ``driver`` for the rest of the test."""
+        patcher = unittest.mock.patch.dict(sys.modules, {"pymysql": driver})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return WorkflowStorage(**dict(MYSQL_FIELDS, **fields))
+
+    def test_the_profile_follows_the_fields_or_the_connection_url(self):
+        self.assertEqual(WorkflowStorage(**MYSQL_FIELDS).profile, "mysql")
+        self.assertEqual(WorkflowStorage("mysql+pymysql://obs:pw@db/obs").profile, "mysql")
+        self.assertEqual(WorkflowStorage("postgresql://obs@db/obs").profile, "postgresql")
+        with self.assertRaises(ValueError):
+            WorkflowStorage(profile="oracle")
+        self.assertEqual(WorkflowStorage("mysql://obs:pw@db:3307/obs").describe(), "database obs at db:3307 (OBS_MYSQL_DSN)")
+        self.assertEqual(WorkflowStorage(**dict(MYSQL_FIELDS, password="secret")).describe(),
+                         "database obs at 10.0.0.5:3306 (mysql profile)")
+        self.assertNotIn("secret", WorkflowStorage(**dict(MYSQL_FIELDS, password="secret")).describe())
+
+    def test_connection_receives_the_fields_and_the_default_charset(self):
+        driver, _ = driver_answering()
+        with self.connect(driver, connect_timeout=9).connection():
+            pass
+        driver.connect.assert_called_once_with(host="10.0.0.5", port=3306, database="obs", user="obs",
+                                               password="do-not-print", charset="utf8mb4", connect_timeout=9,
+                                               autocommit=False)
+        driver.connect.return_value.commit.assert_called_once()
+
+    def test_connection_url_is_parsed_for_the_driver(self):
+        driver, _ = driver_answering()
+        with unittest.mock.patch.dict(sys.modules, {"pymysql": driver}):
+            with WorkflowStorage("mysql+pymysql://obs:p%40w@db:3307/obs?charset=utf8").connection():
+                pass
+        driver.connect.assert_called_once_with(host="db", port=3307, user="obs", password="p@w", database="obs",
+                                               charset="utf8", connect_timeout=5, autocommit=False)
+
+    def test_cursor_writes_utc_without_a_zone_and_reads_it_back_as_utc(self):
+        raw = unittest.mock.MagicMock()
+        raw.fetchone.return_value = (datetime(2026, 12, 7, 8, 20, 39, 61741), None)
+        cursor = UtcCursor(raw, ValueError)
+        plus8 = timezone(timedelta(hours=8))
+        cursor.execute("UPDATE t SET started_at = %s WHERE synced_at = %s", (datetime(2026, 12, 7, 16, 20, 39, tzinfo=plus8), None))
+        raw.execute.assert_called_once_with("UPDATE t SET started_at = %s WHERE synced_at = %s",
+                                            (datetime(2026, 12, 7, 8, 20, 39), None))
+        cursor.executemany("INSERT INTO t VALUES (%s, %s)", [("a", datetime(2026, 12, 7, 16, 20, 39, tzinfo=plus8))])
+        raw.executemany.assert_called_once_with("INSERT INTO t VALUES (%s, %s)", [("a", datetime(2026, 12, 7, 8, 20, 39))])
+        self.assertEqual(cursor.fetchone(), (datetime(2026, 12, 7, 8, 20, 39, 61741, tzinfo=timezone.utc), None))
+        raw.fetchone.return_value = None
+        self.assertIsNone(cursor.fetchone())
+
+    def test_a_refusal_is_reported_with_its_number(self):
+        driver, raw = driver_answering()
+        raw.execute.side_effect = refusal(driver, 1142, "CREATE command denied to user 'obs'@'%' for table 't'")
+        with self.assertRaises(StorageUnavailable) as raised:
+            with self.connect(driver).connection() as cursor:
+                cursor.execute("CREATE TABLE t (a int)")
+        self.assertEqual((str(raised.exception), raised.exception.sqlstate),
+                         ("workflow store: CREATE command denied to user 'obs'@'%' for table 't'", 1142))
+
+    def test_a_connection_that_is_refused_leaves_the_store_unavailable(self):
+        driver, _ = driver_answering()
+        driver.connect.side_effect = refusal(driver, 2003, "Can't connect to MySQL server on '10.0.0.5'")
+        self.assertEqual(self.connect(driver).health(), "unavailable")
+
+    def test_row_and_task_are_inverse_through_the_json_and_tinyint_columns(self):
+        now = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+        task = run("run-1", "2026-12-07T08:20:39.061741Z", automated=False, stepCount=6, totalStepCount=17,
+                   tokens={"client": {"input": 10, "output": None}, "partial": True}, summaryStatus="ready")
+        storage = WorkflowStorage(**MYSQL_FIELDS)
+        row = storage._row(task, now)
+        self.assertEqual((row[9], row[13]), (json.dumps(["waimo"]), json.dumps(task["tokens"])))
+        self.assertEqual((row[10], row[5]), (False, datetime(2026, 12, 7, 8, 20, 39, 61741, tzinfo=timezone.utc)))
+        served = row[:5] + [row[5]] + row[6:9] + ['["waimo"]', 0, 6, 17, row[13], "ready", now]
+        self.assertEqual(storage._task(served), task)
+        plain = run("run-2", "2026-12-07T07:00:00Z")
+        row = storage._row(plain, now)
+        served = row[:5] + [row[5]] + row[6:9] + ['["waimo"]', None, None, None, None, "unavailable", now]
+        self.assertEqual(storage._task(served), plain)
+
+    def test_upsert_and_schema_are_mysql_statements(self):
+        self.assertIn("ON DUPLICATE KEY UPDATE", UPSERT_MYSQL)
+        assignments = UPSERT_MYSQL.split("ON DUPLICATE KEY UPDATE")[1]
+        self.assertIn("summary_status = VALUES(summary_status)", assignments)
+        self.assertNotIn("run_id = VALUES(run_id)", assignments)
+        driver, raw = driver_answering()
+        self.connect(driver).ensure_schema()
+        self.assertEqual([call.args[0].strip().upper().split(" OBSERVABILITY")[0] for call in raw.execute.call_args_list],
+                         ["CREATE TABLE IF NOT EXISTS", "CREATE INDEX", "CREATE INDEX", "CREATE INDEX"])
+        self.assertTrue(driver.connect.call_args.kwargs["autocommit"], "each DDL statement stands on its own")
+
+    def test_an_index_that_exists_already_is_left_alone(self):
+        driver, raw = driver_answering()
+        raw.execute.side_effect = [None, refusal(driver, 1061, "Duplicate key name 'observability_workflow_run_started_at'"),
+                                   None, None]
+        self.connect(driver).ensure_schema()
+        driver, raw = driver_answering()
+        raw.execute.side_effect = [None, refusal(driver, 1142, "CREATE command denied to user 'obs'@'%' for table 't'")]
+        with self.assertRaises(StorageUnavailable):
+            self.connect(driver).ensure_schema()
+
+
+class DatabaseProvisioningMySqlTests(unittest.TestCase):
+    FIELDS = dict(MYSQL_FIELDS, connect_timeout=5)
+
+    def provision(self, driver, **fields):
+        with unittest.mock.patch.dict(sys.modules, {"pymysql": driver}):
+            WorkflowStorage(**dict(self.FIELDS, **fields)).ensure_database()
+
+    def test_a_missing_database_is_created_on_the_maintenance_database(self):
+        driver, raw = driver_answering()
+        self.provision(driver)
+        driver.connect.assert_called_once_with(host="10.0.0.5", port=3306, database="information_schema", user="obs",
+                                               password="do-not-print", charset="utf8mb4", connect_timeout=5,
+                                               autocommit=True)
+        self.assertEqual(raw.execute.call_args_list[0].args,
+                         ("SELECT 1 FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = %s", ("obs",)))
+        self.assertEqual(raw.execute.call_args_list[1].args, ("CREATE DATABASE `obs` CHARACTER SET utf8mb4", None))
+        self.assertEqual(raw.execute.call_count, 2)
+
+    def test_an_existing_database_is_left_alone(self):
+        driver, raw = driver_answering(existing=True)
+        self.provision(driver)
+        self.assertEqual(raw.execute.call_count, 1)
+
+    def test_a_name_with_a_backtick_is_quoted(self):
+        driver, raw = driver_answering()
+        self.provision(driver, database="o`bs")
+        self.assertEqual(raw.execute.call_args_list[1].args, ("CREATE DATABASE `o``bs` CHARACTER SET utf8mb4", None))
+
+    def test_an_account_without_the_right_to_create_is_named_without_the_password(self):
+        driver, raw = driver_answering()
+        raw.execute.side_effect = [None, refusal(driver, 1044, "Access denied for user 'obs'@'%' to database 'obs'")]
+        with self.assertRaises(DatabaseMissing) as raised:
+            self.provision(driver)
+        self.assertEqual(str(raised.exception),
+                         "database 'obs' does not exist and the account is not allowed to create it")
+
+    def test_a_database_created_by_another_process_in_the_meantime_is_taken_as_done(self):
+        driver, raw = driver_answering()
+        raw.execute.side_effect = [None, refusal(driver, 1007, "Can't create database 'obs'; database exists")]
+        self.provision(driver)
+
+    def test_a_refused_login_is_not_mistaken_for_a_missing_privilege(self):
+        driver, _ = driver_answering()
+        driver.connect.side_effect = refusal(driver, 1045, "Access denied for user 'obs'@'10.0.0.1' (using password: YES)")
+        with self.assertRaises(StorageUnavailable) as raised:
+            self.provision(driver)
+        self.assertNotIsInstance(raised.exception, DatabaseMissing)
+        self.assertEqual(str(raised.exception), "workflow store: Access denied for user 'obs'@'10.0.0.1' (using password: YES)")
+
+    def test_any_other_refusal_is_still_an_unavailable_store(self):
+        driver, raw = driver_answering()
+        raw.execute.side_effect = [None, refusal(driver, 13, "Can't get hostname for the given address")]
+        with self.assertRaises(StorageUnavailable) as raised:
+            self.provision(driver)
+        self.assertNotIsInstance(raised.exception, DatabaseMissing)
+        self.assertEqual(str(raised.exception), "workflow store: Can't get hostname for the given address")
+
+    def test_a_name_mysql_would_refuse_is_not_created(self):
+        driver, _ = driver_answering()
+        with self.assertRaises(DatabaseMissing) as raised:
+            self.provision(driver, database="x" * 65)
+        self.assertEqual(driver.connect.call_count, 0)
+        self.assertIn("longer than the 64 characters", str(raised.exception))
 
 
 class StoredListTests(unittest.TestCase):

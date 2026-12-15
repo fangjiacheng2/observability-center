@@ -17,6 +17,6 @@ node_modules/
 # 部署期配置（含查询服务地址，随插件部署但不入库；模板见 runtime-config.template.json）
 runtime-config.json
 
-# 查询服务工作流存储的数据库连接（模板见 observability-query-service/etc/conf/db/postgresql.json.template）
+# 查询服务工作流存储的数据库连接（模板见 observability-query-service/etc/conf/db/*.json.template）
 observability-query-service/etc/conf/db/*.json
 observability-query-service/.env

@@ -14,81 +14,26 @@ when the account may create roles, a login on the same server:
 
 import os
 import unittest
-from datetime import datetime, timezone
 
-from observability_query_service.service import WorkflowQueryService
 from observability_query_service.storage import DatabaseMissing, WorkflowStorage
-from test_workflow_store import FakeRepository, run
+from workflow_store_contract import StoreContract
 
-NOW = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
 CREATE_DATABASE_TESTS = "set OBS_TEST_PG_DSN to a scratch database to run this test"
 
 
 @unittest.skipUnless(os.environ.get("OBS_TEST_PG_DSN"), "set OBS_TEST_PG_DSN to a scratch database to run this test")
-class WorkflowStorePostgreSQLTests(unittest.TestCase):
+class WorkflowStorePostgreSQLTests(StoreContract, unittest.TestCase):
     def setUp(self):
         self.storage = WorkflowStorage(os.environ["OBS_TEST_PG_DSN"])
-        self.storage.ensure_schema()
-        with self.storage.connection() as cursor:
-            cursor.execute("TRUNCATE observability_workflow_run")
-        self.addCleanup(self.truncate)
-        self.tasks = [
-            run("run-1", "2026-12-07T08:20:39.061741Z", automated=True, stepCount=6, totalStepCount=17,
-                tokens={"client": {"input": 10, "output": None}, "server": {"input": None, "output": None},
-                        "scope": "observed_trace_spans", "partial": True}, summaryStatus="ready"),
-            run("run-2", "2026-12-07T07:00:00Z", status="error", name="50%_done"),
-            run("run-3", "2026-12-06T23:00:00Z", workflowId="wf-b", workflowType="type-b", durationMs=500),
-        ]
+        super().setUp()
 
-    def truncate(self):
-        with self.storage.connection() as cursor:
-            cursor.execute("TRUNCATE observability_workflow_run")
-
-    def test_rows_survive_a_round_trip_and_are_replaced_on_conflict(self):
-        self.storage.upsert_runs(self.tasks, NOW)
-        self.storage.upsert_runs([dict(self.tasks[1], summaryStatus="ready", automated=False)], NOW)
-        self.assertEqual(self.storage.list_runs({}), [self.tasks[0], dict(self.tasks[1], summaryStatus="ready", automated=False), self.tasks[2]])
-        self.assertEqual(self.storage.last_synced_at(), "2026-12-07T12:00:00Z")
-        self.assertEqual(self.storage.stored_states()["run-2"]["summaryStatus"], "ready")
-
-    def test_time_window_filters_and_lookups(self):
-        self.storage.upsert_runs(self.tasks, NOW)
-        self.assertEqual([task["runId"] for task in self.storage.list_runs({"from": "2026-12-07T00:00:00Z"})], ["run-1", "run-2"])
-        self.assertEqual([task["runId"] for task in self.storage.list_runs({"to": "2026-12-07T07:00:00Z"})], ["run-3"])
-        self.assertEqual([task["runId"] for task in self.storage.list_runs({"from": "2026-12-07T07:00:00Z", "to": "2026-12-08T00:00:00Z"})],
-                         ["run-1", "run-2"])
-        self.assertEqual([task["runId"] for task in self.storage.list_runs({"keyword": "%_"})], ["run-2"])
-        self.assertEqual([task["runId"] for task in self.storage.list_runs({"keyword": "TYPE-B"})], ["run-3"])
-        self.assertEqual([task["runId"] for task in self.storage.list_runs({"sort": "durationMs", "order": "asc"})], ["run-3", "run-1", "run-2"])
-        self.assertEqual(self.storage.get_run("trace-run-1")["runId"], "run-1")
-        self.assertEqual(self.storage.get_run("run-3")["runId"], "run-3")
-        self.assertEqual(self.storage.get_run("wf-b")["runId"], "run-3")
-        self.assertIsNone(self.storage.get_run("nope"))
-
-    def test_profile_fields_reach_the_same_database(self):
+    def profile_fields(self):
         from psycopg2.extensions import parse_dsn
 
         fields = parse_dsn(os.environ["OBS_TEST_PG_DSN"])
-        storage = WorkflowStorage(host=fields["host"], port=int(fields["port"]), dbname=fields["dbname"],
-                                  user=fields["user"], password=fields["password"], connect_timeout=5)
-        self.assertEqual(storage.health(), "ready")
-        storage.upsert_runs(self.tasks[:1], NOW)
-        self.assertEqual(storage.get_run("run-1")["runId"], "run-1")
-        self.assertNotIn(fields["password"], storage.describe())
-
-    def test_service_reads_pages_from_the_store(self):
-        self.storage.upsert_runs(self.tasks, NOW)
-        service = WorkflowQueryService(FakeRepository([]), self.storage)
-        first = service.list_workflows({"from": "2026-12-06T00:00:00Z", "to": "2026-12-08T00:00:00Z", "limit": 2})
-        self.assertEqual([item["runId"] for item in first["items"]], ["run-1", "run-2"])
-        self.assertEqual(first["nextCursor"], "run-2")
-        self.assertEqual(first["aggregates"], {"total": 3, "success": 2, "error": 1, "automatedCount": 1,
-                                               "automationUnknownCount": 2, "automationRate": 1 / 3, "successRate": 2 / 3,
-                                               "avgDurationMs": 833})
-        second = service.list_workflows({"from": "2026-12-06T00:00:00Z", "to": "2026-12-08T00:00:00Z", "limit": 2,
-                                         "cursor": first["nextCursor"]})
-        self.assertEqual([item["runId"] for item in second["items"]], ["run-3"])
-        self.assertIsNone(second["nextCursor"])
+        self.password = fields["password"]
+        return {"host": fields["host"], "port": int(fields["port"]), "dbname": fields["dbname"], "user": fields["user"],
+                "password": fields["password"], "connect_timeout": 5}
 
 
 @unittest.skipUnless(os.environ.get("OBS_TEST_PG_DSN"), CREATE_DATABASE_TESTS)

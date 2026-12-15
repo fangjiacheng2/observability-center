@@ -225,7 +225,7 @@ components:
           type: object
           properties:
             dataset: { type: string, description: "demo-runtime-reports when the list is read live, observability_workflow_run when it is read from the workflow store." }
-            source: { type: string, description: "demo-runtime or postgresql." }
+            source: { type: string, description: "demo-runtime, postgresql or mysql." }
             generatedAt: { type: string, format: date-time }
             syncedAt: { type: string, format: date-time, nullable: true, description: "When the last sync wrote to the workflow store; absent when the list is read live." }
         partial: { type: boolean }

@@ -22,7 +22,7 @@ from .storage import InvalidQuery, StorageUnavailable, SUMMARY_KEYS, parse_time_
 from .window_metrics import query_window
 
 LIVE_META = {"dataset": "demo-runtime-reports", "source": "demo-runtime", "generatedAt": None}
-STORED_META = {"dataset": "observability_workflow_run", "source": "postgresql", "generatedAt": None}
+STORED_META = {"dataset": "observability_workflow_run", "source": None, "generatedAt": None}
 
 
 class WorkflowQueryService:
@@ -84,7 +84,7 @@ class WorkflowQueryService:
         list is read, so that the list is never empty just because the sync has not run yet.
         """
         result, partial = self.page_of(self.storage.list_runs(query), query)
-        result["meta"] = {**STORED_META, "syncedAt": synced_at}
+        result["meta"] = {**STORED_META, "source": self.storage.profile, "syncedAt": synced_at}
         result["partial"] = partial
         result["sourceStatus"] = {"storage": {"status": "ready"}}
         return result
