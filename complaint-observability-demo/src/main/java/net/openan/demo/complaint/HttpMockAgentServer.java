@@ -80,6 +80,7 @@ import org.slf4j.LoggerFactory;
  * {@link RestHandler}.
  */
 final class HttpMockAgentServer implements AutoCloseable {
+    static final long STREAM_TIMEOUT_SECONDS = 9000;
     private static final Logger LOGGER = LoggerFactory.getLogger(HttpMockAgentServer.class);
     private static final int THREAD_COUNT = 8;
     private static final int MAX_HEADER_BYTES = 64 * 1024;
@@ -171,15 +172,21 @@ final class HttpMockAgentServer implements AutoCloseable {
             PushNotificationConfigStore pushStore = new InMemoryPushNotificationConfigStore();
             PushNotificationSender pushSender = (event, task) -> {
                 // Push notifications are outside this deterministic request/response demo.
+                return true;
             };
             MainEventBusProcessor eventBusProcessor =
-                    new MainEventBusProcessor(eventBus, taskStore, pushSender, queueManager);
+                    new MainEventBusProcessor(eventBus, taskStore, pushSender, queueManager) {
+                        @Override public synchronized void start() {
+                            // The demo owns the single consumer thread and stops it on close.
+                        }
+                    };
             eventBusThread = new Thread(eventBusProcessor, "a2a-events-" + agentName);
             eventBusThread.setDaemon(true);
 
             AgentExecutor executor = new RouterAgentExecutor(agentName, card.version(), router);
             RequestHandler requestHandler =
                     DefaultRequestHandler.builder()
+                            .authorizationRequired(false) // Loopback demo mock; no production authorization.
                             .agentExecutor(executor)
                             .taskStore(taskStore)
                             .queueManager(queueManager)
@@ -189,8 +196,10 @@ final class HttpMockAgentServer implements AutoCloseable {
                             .eventConsumerExecutor(TraceContextPropagation.wrap(agentExecutor))
                             .build();
             if (router != null) {
-                requestHandler = net.openan.observability.a2a.ObservedRequestHandler.wrap(
-                        requestHandler, router.observability(), RouterAgentExecutor::requestHeaders,
+                var observe = router.observability();
+                RequestHandler raw = requestHandler;
+                requestHandler = net.openan.observability.a2a.A2AServerSpanEnricher.wrap(
+                        requestHandler, observe,
                         (operation, request) -> {
                             if (!(request instanceof org.a2aproject.sdk.spec.MessageSendParams params) || params.message() == null)
                                 return Map.of();
@@ -198,11 +207,41 @@ final class HttpMockAgentServer implements AutoCloseable {
                             Map<String, Object> values = new LinkedHashMap<>(MockAgentRouter.taskAttributes(
                                     agentName, message.metadata() == null ? Map.of() : message.metadata()));
                             values.putAll(A2AObservationAttributes.inbound(agentName, card.version(), message));
+                            values.put("operation.name", operation);
                             return values;
                         }, (operation, request, response, span) -> {
                             if (operation.endsWith("-event")) RestorationStreams.linkSource(response);
-                            if (response instanceof org.a2aproject.sdk.spec.EventKind event)
-                                span.attributes(Map.of("response", A2AObservationAttributes.response(event)));
+                            if (response instanceof org.a2aproject.sdk.spec.EventKind event) {
+                                Map<String, Object> values = new LinkedHashMap<>();
+                                values.put("response", A2AObservationAttributes.response(event));
+                                if (event instanceof org.a2aproject.sdk.spec.Task task) {
+                                    if (task.id() != null) values.put("task_id", task.id());
+                                    if (task.contextId() != null) values.put("context_id", task.contextId());
+                                }
+                                span.attributes(values);
+                            }
+                        });
+                RequestHandler official = new org.a2aproject.sdk.extras.opentelemetry.server.OpenTelemetryRequestHandlerDecorator(
+                        requestHandler, observe.openTelemetry().getTracer("a2a-java")) { };
+                requestHandler = (RequestHandler) java.lang.reflect.Proxy.newProxyInstance(
+                        RequestHandler.class.getClassLoader(), new Class<?>[] {RequestHandler.class}, (proxy, method, args) -> {
+                            Map<String, String> headers = args != null && args.length > 1 && args[1] instanceof ServerCallContext ctx
+                                    ? RouterAgentExecutor.requestHeaders(ctx) : Map.of();
+                            try (var scope = TraceContextPropagation.extractToCurrent(headers, HEADER_GETTER)) {
+                                Object result;
+                                boolean instrument = observe.isEnabled();
+                                var streamState = instrument && "onMessageSendStream".equals(method.getName())
+                                        ? new OfficialServerStream.State() : null;
+                                try (var streamScope = streamState == null ? null : streamState.makeCurrent()) {
+                                    try { result = method.invoke(instrument ? official : raw, args); }
+                                    catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
+                                }
+                                if (instrument && "onMessageSendStream".equals(method.getName()) && result instanceof java.util.concurrent.Flow.Publisher<?> publisher) {
+                                    @SuppressWarnings("unchecked") var stream = (java.util.concurrent.Flow.Publisher<org.a2aproject.sdk.spec.StreamingEventKind>) publisher;
+                                    return OfficialServerStream.wrap(stream, observe, card, (org.a2aproject.sdk.spec.MessageSendParams) args[0], streamState);
+                                }
+                                return result;
+                            }
                         });
             }
             RestHandler restHandler =
@@ -473,7 +512,7 @@ final class HttpMockAgentServer implements AutoCloseable {
             @Override public void onComplete() { finished.countDown(); }
         });
         try {
-            if (!finished.await(180, java.util.concurrent.TimeUnit.SECONDS)) {
+            if (!finished.await(STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
                 if (active.get() != null) active.get().cancel();
                 throw new IOException("A2A stream timed out");
             }

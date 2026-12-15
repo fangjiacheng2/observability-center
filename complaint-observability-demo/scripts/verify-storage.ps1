@@ -77,6 +77,7 @@ function Get-TraceSpans {
                         traceId = [string]$span.traceId
                         spanId = [string]$span.spanId
                         parentSpanId = [string]$span.parentSpanId
+                        linkedToSpanId = [string]$span.relatedTo.spanId
                         name = [string]$span.name
                         kind = $span.kind
                         serviceName = [string]$serviceName
@@ -88,13 +89,54 @@ function Get-TraceSpans {
     return @($spans)
 }
 
+function Add-LinkedStreamSpans {
+    param([object]$TraceResponse, [string]$TraceId)
+    $entries = @(Get-TraceSpans $TraceResponse | Where-Object {
+        $_.name -eq 'SendStreamingMessage' -and $_.kind -eq 2
+    })
+    foreach ($entry in $entries) {
+        $body = @{
+            size = 51
+            query = @{ bool = @{ filter = @(
+                @{ terms = @{ operationName = @('SendStreamingMessage-event', 'SendStreamingMessage-end') } },
+                @{ term = @{ 'process.serviceName' = $entry.serviceName } },
+                @{ term = @{ 'tag.span@kind' = 'server' } },
+                @{ nested = @{ path = 'references'; query = @{ bool = @{ filter = @(
+                    @{ term = @{ 'references.traceID' = $TraceId } },
+                    @{ term = @{ 'references.spanID' = $entry.spanId } },
+                    @{ term = @{ 'references.refType' = 'FOLLOWS_FROM' } }
+                ) } } } }
+            ) } }
+        } | ConvertTo-Json -Depth 20
+        $hits = @(Invoke-RestMethod -Uri 'http://127.0.0.1:19200/jaeger-jaeger-span-*/_search' -Method Post -ContentType 'application/json' -Body $body | ForEach-Object { $_.hits.hits })
+        if ($hits.Count -gt 50) { throw 'More than 50 linked stream spans; verification is incomplete' }
+        foreach ($hit in $hits) {
+            $source = $hit._source
+            if ($source.traceID -eq $TraceId) { continue }
+            $linked = Invoke-RestMethod -Uri "http://127.0.0.1:16686/api/v3/traces/$($source.traceID)" -Method Get
+            foreach ($resource in @($linked.result.resourceSpans)) {
+                foreach ($scope in @($resource.scopeSpans)) {
+                    foreach ($span in @($scope.spans | Where-Object { $_.spanId -eq $source.spanID })) {
+                        $span | Add-Member -NotePropertyName relatedTo -NotePropertyValue @{ spanId = $entry.spanId } -Force
+                        $TraceResponse.result.resourceSpans += [pscustomobject]@{
+                            resource = $resource.resource
+                            scopeSpans = @([pscustomobject]@{ spans = @($span) })
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return $TraceResponse
+}
+
 function Get-TraceVerification {
     param(
         [object]$TraceResponse,
         [string]$Case
     )
     $spans = @(Get-TraceSpans $TraceResponse)
-    $traceIds = @($spans | ForEach-Object { $_.traceId } | Sort-Object -Unique)
+    $traceIds = @($spans | Where-Object { [string]::IsNullOrWhiteSpace($_.linkedToSpanId) } | ForEach-Object { $_.traceId } | Sort-Object -Unique)
     $spanById = @{}
     foreach ($span in $spans) {
         if (-not [string]::IsNullOrWhiteSpace($span.spanId)) {
@@ -289,7 +331,7 @@ function Get-TraceVerification {
             foreach ($childName in @('SendStreamingMessage-event', 'SendStreamingMessage-end')) {
                 $children = @($spans | Where-Object {
                     $_.name -eq $childName -and $_.serviceName -eq $stream.serviceName -and
-                    $_.kind -eq $stream.kind -and $_.parentSpanId -eq $stream.spanId
+                    $_.kind -eq $stream.kind -and ($_.parentSpanId -eq $stream.spanId -or $_.linkedToSpanId -eq $stream.spanId)
                 })
                 if ($children.Count -eq 0) { $validChildren = $false }
                 if ($childName -eq 'SendStreamingMessage-event' -and @($children | Where-Object {
@@ -328,7 +370,8 @@ function Get-TraceVerification {
         $clientUsage = @($waimoDiagnosticSendMessages | Where-Object {
             $_.attributes.ContainsKey('gen_ai.usage.input_tokens') -and $_.attributes.ContainsKey('gen_ai.usage.output_tokens')
         }).Count -gt 0
-        $serverUsage = @($streamServers | Where-Object {
+        $serverUsage = @($spans | Where-Object {
+            $_.name -in @('SendStreamingMessage', 'SendStreamingMessage-end') -and $_.kind -eq 2 -and $_.serviceName -eq 'complaint-transport' -and
             $_.attributes.ContainsKey('gen_ai.usage.input_tokens') -and $_.attributes.ContainsKey('gen_ai.usage.output_tokens')
         }).Count -gt 0
         $clientUsage -and $serverUsage
@@ -467,7 +510,7 @@ try {
     # Resolve this run from its business log before selecting the trace. The most recent
     # workflow may belong to a different run (including a different test case).
     $traceLookup = @{
-        size = 10
+        size = 500
         _source = @('traceId')
         query = @{ bool = @{ should = @(
             @{ term = @{ 'attributes.run_id.keyword' = $RunId } },
@@ -478,7 +521,7 @@ try {
         Invoke-RestMethod -Uri 'http://127.0.0.1:19200/a2at-logs-v2/_search' -Method Post -ContentType 'application/json' -Body $traceLookup
     } -Predicate { param($response) @($response.hits.hits | Where-Object { $_._source.traceId }).Count -gt 0 }
     $runTraceIds = @($runLogs.response.hits.hits | ForEach-Object { [string]$_._source.traceId } | Where-Object { $_ } | Sort-Object -Unique)
-    if ($runTraceIds.Count -ne 1) { throw "Expected one trace ID for run $RunId, found $($runTraceIds.Count)" }
+    if ($runTraceIds.Count -eq 0) { throw "No trace ID found for run $RunId" }
     $traceService = [uri]::EscapeDataString($ServiceName)
     $traceStart = [uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddDays(-1).ToString('yyyy-MM-ddTHH:mm:ssZ'))
     $traceEnd = [uri]::EscapeDataString([DateTimeOffset]::UtcNow.AddDays(1).ToString('yyyy-MM-ddTHH:mm:ssZ'))
@@ -498,7 +541,7 @@ try {
     }
     if ($traceFound) {
         $workflowSummary = @($traceResult.response.summaries |
-                Where-Object { $_.rootOperationName -eq 'workflow' -and $_.traceId -eq $runTraceIds[0] } |
+                Where-Object { $_.rootOperationName -eq 'workflow' -and $runTraceIds -contains $_.traceId } |
                 Sort-Object { [Int64]$_.maxStartTimeUnixNano } -Descending |
                 Select-Object -First 1)
         if ($workflowSummary.Count -eq 0) {
@@ -509,6 +552,7 @@ try {
             $rawResults.trace.detailsUri = $traceDetailsUri
             $traceDetailsResult = Wait-ForStorageResult -TimeoutSeconds $QueryTimeoutSeconds -QueryAction {
                 $traceDetails = Invoke-RestMethod -Uri $traceDetailsUri -Method Get
+                $traceDetails = Add-LinkedStreamSpans $traceDetails $traceId
                 $verification = Get-TraceVerification $traceDetails $Case
                 [pscustomobject]@{
                     response = $traceDetails

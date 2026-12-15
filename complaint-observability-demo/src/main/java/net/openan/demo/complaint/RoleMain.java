@@ -341,7 +341,7 @@ public final class RoleMain {
         return WorkflowEngineClientConfig.builder()
                 .sslVerify(false)
                 .preferredProtocol("HTTP+JSON")
-                .sendTimeoutSeconds(9000)
+                .sendTimeoutSeconds(HttpMockAgentServer.STREAM_TIMEOUT_SECONDS)
                 .taskPollIntervalMillis(200)
                 .build();
     }

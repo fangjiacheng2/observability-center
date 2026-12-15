@@ -74,6 +74,7 @@ export function flattenSpans(resourceSpans) {
                     parentSpanId: s.parentSpanId || '',   // v2 从 OpenSearch 注入的 Jaeger 真实父子关系
                     traceID: s.traceId,
                     links: s.links || [],
+                    relatedTo: s.relatedTo || null,
                     operationName: s.name,
                     kind: spanKindName(s.kind),
                     service: resource.service_name || resource['service.name'] || '',
@@ -128,6 +129,10 @@ export function buildSpanTreeFromFlat(spans, workflowStartNs) {
     // 第一优先：真实父子（Jaeger/OpenSearch 权威数据）
     const pending = [];
     for (const s of spans) {
+        if (s.relatedTo?.type === 'span_link') {
+            attach(s, root);
+            continue;
+        }
         const parent = s.parentSpanId && byId.get(s.parentSpanId);
         if (parent) {
             attach(s, parent);

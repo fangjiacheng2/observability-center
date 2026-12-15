@@ -14,6 +14,32 @@ from observability_query_service.service import WorkflowQueryService
 
 
 class StorageQueryTests(unittest.TestCase):
+    def test_linked_stream_spans_are_bounded_and_keep_link_identity(self):
+        root, entry = "a" * 32, "b" * 16
+        other, event = "c" * 32, "d" * 16
+        base = [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "agent"}}]},
+                 "scopeSpans": [{"spans": [{"traceId": root, "spanId": entry, "kind": 2, "name": "SendStreamingMessage"}]}]}]
+        linked = {"resource": base[0]["resource"], "scopeSpans": [{"spans": [
+            {"traceId": other, "spanId": event, "name": "SendStreamingMessage-event", "kind": 2}]}]}
+        def request(url, body=None):
+            if url.endswith("/_search"):
+                filters = body["query"]["bool"]["filter"]
+                self.assertIn({"term": {"process.serviceName": "agent"}}, filters)
+                return {"hits": {"hits": [{"_source": {"traceID": other, "spanID": event}}]}}
+            return {"result": {"resourceSpans": [linked]}}
+        with patch.object(self.repo, "_request_json", side_effect=request):
+            spans, partial = self.repo._linked_stream_spans(root, base)
+        self.assertFalse(partial)
+        self.assertEqual(spans[0]["scopeSpans"][0]["spans"][0]["relatedTo"],
+                         {"traceId": root, "spanId": entry, "type": "span_link"})
+
+    def test_linked_stream_search_failure_is_partial(self):
+        root = "a" * 32
+        base = [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "agent"}}]},
+                 "scopeSpans": [{"spans": [{"spanId": "b" * 16, "kind": 2, "name": "SendStreamingMessage"}]}]}]
+        with patch.object(self.repo, "_request_json", side_effect=SourceUnavailable("offline")):
+            self.assertEqual(self.repo._linked_stream_spans(root, base), ([], True))
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -49,6 +75,45 @@ class StorageQueryTests(unittest.TestCase):
         self.assertFalse(any("trace-summaries" in url for url, _ in requests))
         self.assertIn({"term": {"attributes.run_id": "run-1"}}, requests[0][1]["query"]["bool"]["should"])
         self.assertEqual(len(requests), 1, "must not fall back to shared workflow id")
+
+    def test_metric_series_are_restricted_to_trace_instances_when_available(self):
+        task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000,
+                "metricServiceNames": ["complaint-waimo"]}
+        trace = {"resourceSpans": [{"resource": {"attributes": [
+            {"key": "service.name", "value": {"stringValue": "complaint-waimo"}},
+            {"key": "service.instance.id", "value": {"stringValue": "ours"}}]}}]}
+        series = [{"metric": {"service_name": "complaint-waimo", "instance": value}, "values": [[1, "1"]]}
+                  for value in ("ours", "other")]
+        with patch.object(self.repo, "trace", return_value=trace), \
+             patch.object(self.repo, "_prom_query_range", return_value=series):
+            result = self.repo.metrics(task, {"metric": "workflowCount"})
+        self.assertEqual(result["collection"]["scope"], "instance")
+        self.assertEqual([s["metric"]["instance"] for s in result["signals"][0]["series"]], ["ours"])
+
+    def test_metric_series_fall_back_when_instance_label_is_missing(self):
+        task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000,
+                "metricServiceNames": ["complaint-waimo"]}
+        trace = {"resourceSpans": [{"resource": {"attributes": [
+            {"key": "service.name", "value": {"stringValue": "complaint-waimo"}},
+            {"key": "service.instance.id", "value": {"stringValue": "ours"}}]}}]}
+        series = [{"metric": {"service_name": "complaint-waimo"}, "values": [[1, "1"]]}]
+        with patch.object(self.repo, "trace", return_value=trace), \
+             patch.object(self.repo, "_prom_query_range", return_value=series):
+            result = self.repo.metrics(task, {"metric": "workflowCount"})
+        self.assertEqual(result["collection"]["scope"], "service")
+        self.assertEqual(result["signals"][0]["series"], series)
+
+    def test_simulated_metric_window_ends_at_workflow_end(self):
+        task = {"startedAt": "2026-11-28T00:00:00Z", "durationMs": 7_200_000,
+                "timeMode": "simulated"}
+        start, end = self.repo._metric_window(task, {"windowMin": 5})
+        self.assertEqual(start.isoformat(), "2026-11-28T01:55:30+00:00")
+        self.assertEqual(end.isoformat(), "2026-11-28T02:00:30+00:00")
+        task["timeMode"] = "physical"
+        start, end = self.repo._metric_window(task, {"windowMin": 5})
+        self.assertEqual(end.isoformat(), "2026-11-28T00:05:00+00:00")
 
     def test_signals_query_three_backends(self):
         task = {"runId": "run-1", "workflowId": "w", "traceId": "abc", "spanCount": 1,
@@ -187,6 +252,47 @@ class StorageQueryTests(unittest.TestCase):
         self.assertEqual(result["automationUnknownCount"], 1)
         self.assertEqual(result["automationRate"], 1 / 3)
         self.assertIsNone(WorkflowQueryService.aggregates([])["automationRate"])
+
+    def test_simulated_run_isolates_by_demo_run_id_and_escapes_promql(self):
+        task = {"runId": "sim-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-12-14T09:00:00Z", "durationMs": 1_800_000,
+                "timeMode": "simulated", "isolatedMetricRunId": 'run-"1"\\a',
+                "metricServiceNames": ["complaint-waimo"]}
+        calls = []
+        def query(expression, start, end, step):
+            calls.append((expression, start, end))
+            return [{"metric": {"service_name": "complaint-waimo"}, "values": [[1, "1"]]}]
+        with patch.object(self.repo, "_prom_query_range", side_effect=query):
+            out = self.repo.metrics(task, {"metric": "workflowCount", "windowMin": 5})
+        self.assertEqual(out["collection"]["scope"], "run")
+        self.assertIn('demo_run_id="run-\\"1\\"\\\\a"', calls[0][0])
+        self.assertEqual((calls[0][2] - calls[0][1]).total_seconds(), 300)
+        self.assertEqual(calls[0][2].isoformat(), "2026-12-14T09:30:30+00:00")
+
+    def test_summary_includes_late_streaming_end_tokens_without_double_counting(self):
+        def attr(key, value):
+            return {"key": key, "value": value}
+        spans = [
+            {"spanId": "root", "name": "workflow", "attributes": [
+                attr("gen_ai.agent.a2at.workflow.id", {"stringValue": "w"}),
+                attr("gen_ai.agent.a2at.workflow.automated", {"boolValue": True})]},
+            {"spanId": "entry1", "parentSpanId": "root", "name": "SendStreamingMessage", "kind": 2},
+            {"spanId": "end1", "name": "SendStreamingMessage-end", "kind": 2,
+             "relatedTo": {"traceId": "abc", "spanId": "entry1", "type": "span_link"},
+             "attributes": [
+                 attr("gen_ai.usage.input_tokens", {"intValue": "30"}),
+                 attr("gen_ai.usage.output_tokens", {"intValue": "12"})]},
+            {"spanId": "entry2", "parentSpanId": "root", "name": "SendStreamingMessage", "kind": 2,
+             "attributes": [attr("gen_ai.usage.input_tokens", {"intValue": "5"})]},
+            {"spanId": "end2", "name": "SendStreamingMessage-end", "kind": 2,
+             "relatedTo": {"traceId": "abc", "spanId": "entry2", "type": "span_link"},
+             "attributes": [attr("gen_ai.usage.input_tokens", {"intValue": "5"})]},
+        ]
+        task = {"traceId": "abc", "workflowId": "w"}
+        with patch.object(self.repo, "trace", return_value={"resourceSpans": [{"scopeSpans": [{"spans": spans}]}]}):
+            self.repo.enrich_workflow_summary(task)
+        self.assertEqual(task["tokens"]["server"]["input"], 35)
+        self.assertEqual(task["tokens"]["server"]["output"], 12)
 
 
 if __name__ == "__main__":

@@ -16,13 +16,19 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
-"""Verify a success run from an OTel Collector detailed debug-exporter log."""
+"""Verify A2A/streaming/webhook telemetry from collector logs or local Jaeger storage."""
 import argparse
 import bisect
 import collections
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_JAEGER = "http://127.0.0.1:16686"
 
 
 def field(block, name):
@@ -35,7 +41,24 @@ def string_attribute(block, name):
     return match.group(1) if match else ""
 
 
-def verify(path, run_id, scenario="success", isolated=False):
+def parse_links(block):
+    marker = re.search(r"(?m)^\s*SpanLinks:\s*$", block)
+    if not marker:
+        return []
+    links_text = block[marker.end():]
+    links = []
+    matches = list(re.finditer(r"(?m)^\s*SpanLink #\d+\s*$", links_text))
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(links_text)
+        part = links_text[match.end():end]
+        link_trace = field(part, "Trace ID")
+        link_span = field(part, "Span ID")
+        if re.fullmatch(r"[0-9a-f]{32}", link_trace) and re.fullmatch(r"[0-9a-f]{16}", link_span):
+            links.append((link_trace, link_span))
+    return links
+
+
+def verify_collector_log(path, run_id, scenario="success", isolated=False):
     text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
     services = [(m.start(), m.group(1)) for m in re.finditer(
         r"(?m)^\s*-> service\.name: Str\(([^)]+)\)\s*$", text)]
@@ -46,10 +69,13 @@ def verify(path, run_id, scenario="success", isolated=False):
         end = records[index + 1].start() if index + 1 < len(records) else len(text)
         block = text[match.end():end]
         if match.group().startswith("Span"):
-            item = {name: field(block, name) for name in ("Trace ID", "Parent ID", "ID", "Name", "Kind", "Status code")}
-            item["eventKey"] = tuple(string_attribute(block, name) for name in (
+            links_marker = re.search(r"(?m)^\s*SpanLinks:\s*$", block)
+            head = block[:links_marker.start()] if links_marker else block
+            item = {name: field(head, name) for name in ("Trace ID", "Parent ID", "ID", "Name", "Kind", "Status code")}
+            item["eventKey"] = tuple(string_attribute(head, name) for name in (
                 "gen_ai.agent.a2a.streaming-event", "gen_ai.agent.a2a.task_id",
                 "gen_ai.agent.a2at.artifact.name", "gen_ai.agent.a2a.task.status.state"))
+            item["links"] = parse_links(block)
             service_index = bisect.bisect_right(service_offsets, match.start()) - 1
             item["service"] = services[service_index][1] if service_index >= 0 else ""
             if re.fullmatch(r"[0-9a-f]{32}", item["Trace ID"]) and re.fullmatch(r"[0-9a-f]{16}", item["ID"]):
@@ -65,12 +91,23 @@ def verify(path, run_id, scenario="success", isolated=False):
     trace_id, push_id, trace_association = webhook_logs[0]
     if trace_association != "matched":
         raise ValueError("webhook did not receive a matching sender trace context")
-    if isolated and {span["Trace ID"] for span in spans} != {trace_id}:
-        raise ValueError("isolated run contains spans in other traces")
     trace = [span for span in spans if span["Trace ID"] == trace_id]
     by_id = {span["ID"]: span for span in trace}
     if len(by_id) != len(trace):
         raise ValueError("duplicate span IDs in trace")
+    stream_entries = {(span["ID"], span["Kind"], span["service"])
+                      for span in trace if span["Name"] == "SendStreamingMessage"}
+    linked_stream_spans = [
+        span for span in spans
+        if span["Trace ID"] != trace_id
+        and span["Name"] in ("SendStreamingMessage-event", "SendStreamingMessage-end")
+        and any((link_trace == trace_id and (link_span, span["Kind"], span["service"]) in stream_entries)
+                for link_trace, link_span in span["links"])
+    ]
+    if isolated:
+        allowed = {(span["Trace ID"], span["ID"]) for span in trace} | {(span["Trace ID"], span["ID"]) for span in linked_stream_spans}
+        if any((span["Trace ID"], span["ID"]) not in allowed for span in spans):
+            raise ValueError("isolated run contains spans in other traces")
     expected_services = {"complaint-waimo", "complaint-transport", "complaint-west", "complaint-east"}
     if not expected_services.issubset({span["service"] for span in trace}):
         raise ValueError("not all four demo services appear in the trace")
@@ -115,8 +152,18 @@ def verify(path, run_id, scenario="success", isolated=False):
         raise ValueError("stream spans belong to unexpected services")
     counts = {}
     events_by_kind = {}
+    stream_candidates = trace + linked_stream_spans
     for stream in streams:
-        observed = [child for child in children[stream["ID"]] if child["Kind"] == stream["Kind"]]
+        observed = [
+            s for s in stream_candidates
+            if s["Name"] in ("SendStreamingMessage-event", "SendStreamingMessage-end")
+            and s["Kind"] == stream["Kind"]
+            and s["service"] == stream["service"]
+            and (
+                (s["Trace ID"] == trace_id and s["Parent ID"] == stream["ID"])
+                or (trace_id, stream["ID"]) in s["links"]
+            )
+        ]
         events = [child for child in observed if child["Name"] == "SendStreamingMessage-event"]
         ends = [child for child in observed if child["Name"] == "SendStreamingMessage-end"]
         if not events or len(ends) != 1:
@@ -127,18 +174,82 @@ def verify(path, run_id, scenario="success", isolated=False):
         counts[stream["Kind"]] = {"events": len(events), "ends": len(ends)}
     if events_by_kind["Client"] != events_by_kind["Server"]:
         raise ValueError("client and server stream events do not describe the same task and updates")
+    stream_ids = {stream["ID"] for stream in streams}
     all_stream_children = [s for s in trace if s["Name"] in ("SendStreamingMessage-event", "SendStreamingMessage-end")]
-    if any(s["Parent ID"] not in {stream["ID"] for stream in streams} for s in all_stream_children):
+    if any(s["Parent ID"] not in stream_ids and not any(lt == trace_id and ls in stream_ids for lt, ls in s["links"])
+           for s in all_stream_children):
         raise ValueError("orphan stream event/end span")
-    return {"runId": run_id, "traceId": trace_id, "spanCount": len(trace), "errorSpans": error_count, "a2aPairs": len(clients),
-            "streams": counts, "webhookLogMatchesPush": True}
+    return {"runId": run_id, "traceId": trace_id, "spanCount": len(trace), "linkedStreamSpans": len(linked_stream_spans),
+            "errorSpans": error_count, "a2aPairs": len(clients), "streams": counts, "webhookLogMatchesPush": True}
+
+
+def _get_json(url):
+    with urlopen(url, timeout=10) as response:
+        return json.load(response)
+
+
+def _jaeger_spans(payload):
+    return [span for resource in payload.get("result", {}).get("resourceSpans", [])
+            for scope in resource.get("scopeSpans", []) for span in scope.get("spans", [])]
+
+
+def verify_stream_links(run_id, jaeger_url=DEFAULT_JAEGER):
+    jaeger = jaeger_url.rstrip("/")
+    data = json.loads((ROOT / "artifacts" / (run_id + ".storage.json")).read_text(encoding="utf-8-sig"))
+    main_spans = _jaeger_spans(data["trace"]["details"])
+    streams = [span for span in main_spans if span["name"] == "SendStreamingMessage"]
+    parents = {span["kind"]: span for span in streams}
+    if len(streams) != 2 or set(parents) != {2, 3}:
+        raise ValueError("Expected exactly one server and client stream span")
+    counts = {}
+    for kind, service in ((2, "complaint-transport"), (3, "complaint-waimo")):
+        parent = parents[kind]
+        start = datetime.fromtimestamp(int(parent["startTimeUnixNano"]) / 1e9, timezone.utc) - timedelta(seconds=5)
+        end = datetime.fromtimestamp(int(parent["endTimeUnixNano"]) / 1e9, timezone.utc) + timedelta(seconds=5)
+        query = urlencode({"query.serviceName": service, "query.startTimeMin": start.isoformat(),
+                           "query.startTimeMax": end.isoformat(), "query.searchDepth": 200})
+        summaries = _get_json(jaeger + "/api/v3/trace-summaries?" + query).get("summaries", [])
+        found = {"SendStreamingMessage-event": 0, "SendStreamingMessage-end": 0}
+        for item in summaries:
+            name = item.get("rootOperationName")
+            if name not in found:
+                continue
+            trace = _get_json(jaeger + "/api/v3/traces/" + item["traceId"])
+            for span in _jaeger_spans(trace):
+                if span["name"] == name and span["kind"] == kind and any(
+                        link.get("traceId") == parent["traceId"] and link.get("spanId") == parent["spanId"]
+                        for link in span.get("links", [])):
+                    found[name] += 1
+        if found["SendStreamingMessage-event"] < 2 or found["SendStreamingMessage-end"] != 1:
+            raise ValueError(f"{service}: linked stream spans missing: {found}")
+        counts[service] = found
+    return {"runId": run_id, "linkedSpans": counts}
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__)
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    collector = subparsers.add_parser("collector-log", help="Verify collector detailed debug-exporter log")
+    collector.add_argument("log_file", help="Collector detailed debug-exporter log")
+    collector.add_argument("run_id", help="exact demo run ID")
+    collector.add_argument("--case", choices=("success", "authorization-denied", "diagnosis-failed"), default="success")
+    collector.add_argument("--isolated", action="store_true", help="fail if any span in the input is in another trace")
+
+    links = subparsers.add_parser("stream-links", help="Verify linked stream spans in Jaeger for a storage-verified run")
+    links.add_argument("run_id", help="exact demo run ID")
+    links.add_argument("--jaeger-url", default=DEFAULT_JAEGER, help="Jaeger base URL")
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    if args.command == "collector-log":
+        result = verify_collector_log(args.log_file, args.run_id, args.case, args.isolated)
+    else:
+        result = verify_stream_links(args.run_id, args.jaeger_url)
+    print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log_file", help="Collector detailed debug-exporter log")
-    parser.add_argument("run_id", help="exact demo run ID")
-    parser.add_argument("--case", choices=("success", "authorization-denied", "diagnosis-failed"), default="success")
-    parser.add_argument("--isolated", action="store_true", help="fail if any span in the input is in another trace")
-    args = parser.parse_args()
-    print(json.dumps(verify(args.log_file, args.run_id, args.case, args.isolated), ensure_ascii=False))
+    main()

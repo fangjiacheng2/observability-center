@@ -200,7 +200,7 @@ class WorkflowQueryService:
     @staticmethod
     def summary(task):
         result = {key: task[key] for key in ("runId", "workflowId", "workflowType", "name", "status", "startedAt", "durationMs", "spanCount", "traceId", "agents")}
-        result.update({key: task.get(key) for key in ("automated", "stepCount", "totalStepCount", "tokens", "summaryStatus")})
+        result.update({key: task.get(key) for key in ("automated", "stepCount", "totalStepCount", "tokens", "summaryStatus", "timeMode")})
         return result
 
     @staticmethod

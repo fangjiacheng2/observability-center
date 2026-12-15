@@ -48,7 +48,6 @@ import java.util.function.Consumer;
 import net.openan.observability.Observability;
 import net.openan.observability.ObservationSpan;
 import net.openan.observability.TraceContextPropagation;
-import net.openan.observability.a2a.ObservedClientTransport;
 import org.a2aproject.sdk.client.ClientEvent;
 import org.a2aproject.sdk.client.MessageEvent;
 import org.a2aproject.sdk.client.TaskEvent;
@@ -142,9 +141,19 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
                     agentCard,
                     agentCard.supportedInterfaces().get(0),
                     List.of());
-            transport = observe == null ? rest : new ObservedClientTransport(rest, observe,
-                    (operation, request) -> clientAttributes(agentCard, request),
-                    (operation, request, response, span) -> recordClientResponse(agentCard, operation, request, response, span));
+            if (observe == null || !observe.isEnabled()) {
+                transport = rest;
+            } else {
+                var enriched = net.openan.observability.a2a.A2AClientSpanEnricher.wrap(rest, observe,
+                        (operation, request) -> {
+                            Map<String, Object> values = new LinkedHashMap<>(clientAttributes(agentCard, request));
+                            values.put("operation.name", operation);
+                            return values;
+                        },
+                        (operation, request, response, span) -> recordClientResponse(agentCard, operation, request, response, span));
+                transport = new org.a2aproject.sdk.extras.opentelemetry.client.OpenTelemetryClientTransport(
+                        enriched, observe.openTelemetry().getTracer("a2a-java"), observe.openTelemetry().getMeter("a2a-java"));
+            }
             try (Scope parentScope = makeParentCurrent(params)) {
                 if (streaming) {
                     return sendRestorationStream(transport, httpClient, agentCard, params, callContext, eventSink);
@@ -230,10 +239,12 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
     private Iterable<ClientEvent> sendRestorationStream(ClientTransport transport, UrlConnectionA2AHttpClient httpClient, AgentCard agentCard,
             MessageSendParams params, ClientCallContext callContext, Consumer<ClientEvent> eventSink)
             throws Exception {
+        long streamStarted = System.nanoTime();
+        AtomicReference<Throwable> streamFailure = new AtomicReference<>();
+        AtomicReference<EventKind> lastEvent = new AtomicReference<>();
         List<ClientEvent> events = java.util.Collections.synchronizedList(new ArrayList<>());
         CountDownLatch completed = new CountDownLatch(1);
         CountDownLatch streamClosed = new CountDownLatch(1);
-        CompletableFuture<Void> streamCompletion = new CompletableFuture<>();
         httpClient.streamClosed = streamClosed;
         AtomicReference<Throwable> failure = new AtomicReference<>();
         java.util.concurrent.atomic.AtomicBoolean terminal = new java.util.concurrent.atomic.AtomicBoolean();
@@ -242,11 +253,14 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
                 failure.compareAndSet(null, new IOException("A2A stream closed before a terminal event"));
                 completed.countDown();
             }
-            if (failure.get() == null) streamCompletion.complete(null);
-            else streamCompletion.completeExceptionally(failure.get());
         };
         Consumer<org.a2aproject.sdk.spec.StreamingEventKind> onEvent = update -> {
                 try {
+                    if (observe != null && update instanceof EventKind value) {
+                        lastEvent.set(value);
+                        var span = observe.borrowA2ASpan(Span.current(), "SendStreamingMessage-event", Map.of());
+                        if (span != null) recordClientResponse(agentCard, "SendStreamingMessage-event", params, value, span);
+                    }
                     ClientEvent event = toClientEvent((EventKind) update);
                     events.add(event);
                     if (update instanceof TaskArtifactUpdateEvent artifact && artifact.artifact() != null) {
@@ -262,29 +276,44 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
                     if (eventSink != null) eventSink.accept(event);
                     if (isTerminal(event)) { terminal.set(true); completed.countDown(); }
                 } catch (Exception error) {
-                    failure.set(error);
-                    streamCompletion.completeExceptionally(error);
+                    failure.compareAndSet(null, error);
                     completed.countDown();
                 }
         };
         Consumer<Throwable> onError = error -> {
-            failure.set(error);
-            streamCompletion.completeExceptionally(error);
-            completed.countDown();
+            if (observe != null) {
+                Map<String, Object> values = new LinkedHashMap<>();
+                values.put("operation.name", "SendStreamingMessage");
+                if (error != null) values.put("error.type", error.getClass().getName());
+                else if (lastEvent.get() != null) values.put("response", A2AObservationAttributes.response(lastEvent.get()));
+                observe.enrichA2ASpan(Span.current(), "SendStreamingMessage-end", values);
+            }
+            if (error != null) {
+                failure.compareAndSet(null, error);
+                completed.countDown();
+            }
         };
         try {
-            if (transport instanceof ObservedClientTransport instrumented) {
-                instrumented.sendMessageStreaming(params, onEvent, onError, callContext, streamCompletion);
-            } else {
-                transport.sendMessageStreaming(params, onEvent, onError, callContext);
-            }
-            if (!completed.await(timeoutMillis, TimeUnit.MILLISECONDS)) throw new IOException("A2A stream timed out");
-            if (!streamClosed.await(timeoutMillis, TimeUnit.MILLISECONDS)) throw new IOException("A2A stream did not close");
+            transport.sendMessageStreaming(params, onEvent, onError, callContext);
+            if (!completed.await(timeoutMillis, TimeUnit.MILLISECONDS) && httpClient.cancelStream())
+                throw new IOException("A2A stream timed out");
+            if (!streamClosed.await(timeoutMillis, TimeUnit.MILLISECONDS) && httpClient.cancelStream())
+                throw new IOException("A2A stream did not close");
             if (failure.get() != null) throw new IOException("A2A stream failed", failure.get());
             return events;
         } catch (Exception error) {
-            streamCompletion.completeExceptionally(error);
+            streamFailure.set(error);
+            failure.compareAndSet(null, error);
+            httpClient.cancelStream();
             throw error;
+        } finally {
+            if (observe != null) {
+                Map<String, Object> dimensions = new LinkedHashMap<>();
+                dimensions.put("operation.name", "SendStreamingMessage");
+                if (streamFailure.get() != null) dimensions.put("error.type", "error");
+                observe.metric("gen_ai.agent.a2a.streaming.duration",
+                        (System.nanoTime() - streamStarted) / 1_000_000_000.0, dimensions);
+            }
         }
     }
 
@@ -416,9 +445,23 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
         private final int timeoutMillis;
         private volatile CountDownLatch streamClosed;
         private volatile Runnable onStreamClosed;
+        private final AtomicReference<HttpURLConnection> streamConnection = new AtomicReference<>();
+        private final Object streamLock = new Object();
+        private boolean streamCancelled;
 
         private UrlConnectionA2AHttpClient(int timeoutMillis) {
             this.timeoutMillis = timeoutMillis;
+        }
+
+        private boolean cancelStream() {
+            HttpURLConnection connection;
+            synchronized (streamLock) {
+                if (streamClosed != null && streamClosed.getCount() == 0) return false;
+                streamCancelled = true;
+                connection = streamConnection.get();
+            }
+            if (connection != null) connection.disconnect();
+            return true;
         }
 
         @Override
@@ -537,12 +580,17 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
                     Runnable completed) {
                 io.opentelemetry.context.Context current = io.opentelemetry.context.Context.current();
                 return CompletableFuture.runAsync(current.wrap(() -> {
+                    Throwable streamError = null;
                     try {
                         if (url == null || url.isBlank()) {
                             throw new IOException("A2A HTTP URL is missing");
                         }
                         HttpURLConnection connection =
                                 (HttpURLConnection) new URL(url).openConnection(Proxy.NO_PROXY);
+                        streamConnection.set(connection);
+                        synchronized (streamLock) {
+                            if (streamCancelled) throw new IOException("A2A stream cancelled");
+                        }
                         connection.setRequestMethod(method);
                         connection.setConnectTimeout(timeoutMillis);
                         connection.setReadTimeout(timeoutMillis);
@@ -588,19 +636,25 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
                                 }
                             }
                         } finally {
+                            streamConnection.compareAndSet(connection, null);
                             connection.disconnect();
                         }
-                        if (completed != null) {
-                            completed.run();
-                        }
-                        if (onStreamClosed != null) onStreamClosed.run();
-                        if (streamClosed != null) streamClosed.countDown();
                     } catch (Throwable failure) {
-                        if (errorConsumer != null) {
-                            errorConsumer.accept(failure);
+                        streamError = failure;
+                    } finally {
+                        HttpURLConnection connection = streamConnection.getAndSet(null);
+                        if (connection != null) connection.disconnect();
+                        synchronized (streamLock) {
+                            if (streamError == null && streamCancelled) streamError = new IOException("A2A stream cancelled");
+                            try {
+                                if (streamError != null) {
+                                    if (errorConsumer != null) errorConsumer.accept(streamError);
+                                } else if (completed != null) completed.run();
+                            } finally {
+                                try { if (onStreamClosed != null) onStreamClosed.run(); }
+                                finally { if (streamClosed != null) streamClosed.countDown(); }
+                            }
                         }
-                        if (onStreamClosed != null) onStreamClosed.run();
-                        if (streamClosed != null) streamClosed.countDown();
                     }
                 }));
             }

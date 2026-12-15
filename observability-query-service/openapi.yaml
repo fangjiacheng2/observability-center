@@ -172,6 +172,7 @@ components:
         status: { type: string, enum: [success, error] }
         startedAt: { type: string, format: date-time }
         durationMs: { type: integer, format: int64 }
+        timeMode: { type: string, enum: [physical, simulated], description: "Demo timeline mode; simulated timestamps and durations are synthetic." }
         spanCount: { type: integer }
         automated: { type: boolean, nullable: true, description: "Root workflow automation flag; null when unavailable or not reported." }
         stepCount: { type: integer, nullable: true, description: "Steps owned by the root workflow." }

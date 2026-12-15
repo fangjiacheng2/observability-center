@@ -58,6 +58,8 @@ Portal[OpenAN Portal 插件] -->|POST /api/v1/observability/workflows| Query[Obs
 
 详情响应保留 `sourceStatus` 字段：`ready`、`empty`、`unavailable` 或 `partial`。只有三类查询均成功且数据完整时，Workflow 详情的 `partial` 为 `false`。
 
+Demo 报告可标记 `timeMode=simulated`：Trace 和日志使用模拟时间，指标样本仍在实际采集时间写入，指标值代表模拟耗时。指定 `windowMin` 时，该模式从执行结束附近取样，避免只查到模拟时间线的开头。查询优先使用报告或 Trace 中的服务实例 ID 过滤指标；缺少实例身份时退回服务级查询。无论哪种范围，指标完整性仍标记为 partial。
+
 ## 本地启动
 
 后端是独立的 Python 工程，与前端 npm 工具链分离，使用 uv 或 pip 启动：
@@ -76,7 +78,7 @@ observability-query-service
 
 Trace ID 优先来自对应的 `.storage.json` 报告，否则通过 OpenSearch 中精确匹配 `run_id` 的日志查找。缺少关联数据时 Trace 返回空；不会按时间猜测。PSOP 按 workflow ID 从 Demo 的 scenario 文件查找，找不到时返回 `null` 并标记 `partial`。
 
-指标使用报告中的服务名和运行时间窗口查询 Prometheus。窗口按该执行轨迹的时间取（`startedAt-15s ~ startedAt+duration+30s`，这是构造保证）；但"值 = 本 run 全量"是部署事实而非查询保证：four-jvm / run.ps1 每次执行启动新 JVM、计数器随进程归零，窗口内的累计值实测即本 run 全量（两次 run 产生相同观测、本体 count 不叠加，已验证）；HostMain 长驻进程连跑多个 run 时为跨 run 累计值，并发 run 亦然。因此 `collection.scope` 维持 `service`、指标响应维持 `partial` 口径，部署事实只登记在本段，不进响应契约。日志和 Trace 也依赖 Demo 已上报对应的关联字段。
+指标使用报告中的服务名和运行时间窗口查询 Prometheus。窗口按该执行轨迹的时间取（`startedAt-15s ~ startedAt+duration+30s`，这是构造保证）；但"值 = 本 run 全量"是部署事实而非查询保证：four-jvm / run.ps1 每次执行启动新 JVM、计数器随进程归零，窗口内的累计值实测即本 run 全量（两次 run 产生相同观测、本体 count 不叠加，已验证）；HostMain 长驻进程连跑多个 run 时为跨 run 累计值，并发 run 亦然。查询优先按报告或 Trace 中的实例身份过滤，缺少身份时回退服务级范围；`collection.scope` 分别返回 `instance` 或 `service`。指标响应维持 `partial`，因为不能据此证明上报完整。日志和 Trace 也依赖 Demo 已上报对应的关联字段。
 
 列表和详情从本次 Trace 读取根工作流的 `automated`，并按父子关系统计自身 `stepCount` 与包含嵌套工作流的 `totalStepCount`。缺少 Trace 或父子关系时返回 `null` 和对应的 `summaryStatus`。列表聚合的 `automationRate` 使用筛选后的全部执行作为分母，未上报状态计入 `automationUnknownCount`；分母为零时返回 `null`。
 

@@ -38,6 +38,17 @@ import org.a2aproject.sdk.transport.rest.handler.RestHandler;
 
 class MockAgentMappingTest {
     @Test
+    void serverStartsAndStopsItsSingleEventBusConsumer() throws Exception {
+        String name = "bus-lifecycle-" + java.util.UUID.randomUUID();
+        String threadName = "a2a-events-" + name;
+        try (var server = HttpMockAgentServer.start(name, null)) {
+            assertEquals(1, Thread.getAllStackTraces().keySet().stream()
+                    .filter(t -> t.isAlive() && t.getName().equals(threadName)).count());
+        }
+        assertEquals(0, Thread.getAllStackTraces().keySet().stream()
+                .filter(t -> t.isAlive() && t.getName().equals(threadName)).count());
+    }
+    @Test
     void earlyWebhookBindsAcceptedA2aTaskEvenForTasksInSameTrace() throws Exception {
         var callbacks = new DiagnosisCallbacks();
         var parent = io.opentelemetry.api.trace.Span.wrap(io.opentelemetry.api.trace.SpanContext.create(

@@ -135,6 +135,14 @@ export function AttrInspector({ sel, onJumpToLog = null }) {
             )}
             {spanRef && (
                 <div className="obs-spanmeta">
+                    {spanRef.relatedTo?.type === 'span_link' && <div className="obs-spanmeta-item">
+                        <span className="obs-spanmeta-k">Span Link</span>
+                        <span className="obs-spanmeta-v">{spanRef.relatedTo.traceId} / {spanRef.relatedTo.spanId}</span>
+                    </div>}
+                    {spanRef.relatedTo?.type === 'span_link' && <div className="obs-spanmeta-item">
+                        <span className="obs-spanmeta-k">Trace ID</span>
+                        <span className="obs-spanmeta-v">{spanRef.traceID}</span>
+                    </div>}
                     <div className="obs-spanmeta-item">
                         <span className="obs-spanmeta-k">{t('rs.inspector.spanDuration')}</span>
                         <span className="obs-spanmeta-v">{fmtMs(spanRef.durationMs)}</span>

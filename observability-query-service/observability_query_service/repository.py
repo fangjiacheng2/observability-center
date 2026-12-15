@@ -169,6 +169,7 @@ class WorkflowRepository:
         task["totalStepCount"] = len(steps) if not incomplete else None
         sides = {"client": {"input": None, "output": None}, "server": {"input": None, "output": None}}
         observed = False
+        entry_token_keys = set()
         for span in spans:
             if span.get("name") not in ("SendMessage", "SendStreamingMessage", "SubscribeToTask", "SendPushNotification", "GetExtendedAgentCard"):
                 continue
@@ -177,6 +178,28 @@ class WorkflowRepository:
                 continue
             values = attrs(span)
             for direction in ("input", "output"):
+                raw = values.get("gen_ai.usage." + direction + "_tokens")
+                try:
+                    number = int(raw)
+                    if number < 0 or isinstance(raw, bool):
+                        continue
+                except (TypeError, ValueError):
+                    continue
+                sides[side][direction] = (sides[side][direction] or 0) + number
+                observed = True
+                if span.get("spanId"):
+                    entry_token_keys.add((side, span.get("spanId"), direction))
+        for span in spans:
+            if span.get("name") != "SendStreamingMessage-end":
+                continue
+            side = {2: "server", 3: "client", "SPAN_KIND_SERVER": "server", "SPAN_KIND_CLIENT": "client"}.get(span.get("kind"))
+            if side is None:
+                continue
+            related_entry = (span.get("relatedTo") or {}).get("spanId")
+            values = attrs(span)
+            for direction in ("input", "output"):
+                if related_entry and (side, related_entry, direction) in entry_token_keys:
+                    continue
                 raw = values.get("gen_ai.usage." + direction + "_tokens")
                 try:
                     number = int(raw)
@@ -210,9 +233,75 @@ class WorkflowRepository:
                         parent = parent_map.get(sp.get("spanId"))
                         if parent:
                             sp["parentSpanId"] = parent
+        linked, linked_partial = self._linked_stream_spans(trace_id, resource_spans)
+        resource_spans.extend(linked)
         status = "ready" if resource_spans else "empty"
-        return {"resourceSpans": resource_spans, "partial": False,
-                "sourceStatus": {"trace": {"status": status}}}
+        return {"resourceSpans": resource_spans, "partial": linked_partial,
+                "sourceStatus": {"trace": {"status": status, "linkedPartial": linked_partial}}}
+
+    def _linked_stream_spans(self, trace_id, resource_spans):
+        """Find bounded, same-service stream spans linked to server entries in this trace."""
+        entries = []
+        for rs in resource_spans:
+            resource = {a.get("key"): a.get("value", {}).get("stringValue")
+                        for a in rs.get("resource", {}).get("attributes", [])}
+            service = resource.get("service.name")
+            if not service:
+                continue
+            for scope in rs.get("scopeSpans", []):
+                for span in scope.get("spans", []):
+                    sid = span.get("spanId", "")
+                    if (span.get("name") == "SendStreamingMessage" and span.get("kind") in (2, "SPAN_KIND_SERVER")
+                            and re.fullmatch(r"[0-9a-f]{16}", sid)):
+                        entries.append((sid, service))
+        if not re.fullmatch(r"[0-9a-f]{32}", trace_id) or not entries:
+            return [], False
+        result, partial, seen, traces = [], False, set(), {}
+        for sid, service in entries[:20]:
+            body = {"size": 51, "_source": ["traceID", "spanID", "references", "process"],
+                    "query": {"bool": {"filter": [
+                        {"terms": {"operationName": ["SendStreamingMessage-event", "SendStreamingMessage-end"]}},
+                        {"term": {"process.serviceName": service}},
+                        {"term": {"tag.span@kind": "server"}},
+                        {"nested": {"path": "references", "query": {"bool": {"filter": [
+                            {"term": {"references.traceID": trace_id}},
+                            {"term": {"references.spanID": sid}},
+                            {"term": {"references.refType": "FOLLOWS_FROM"}}]}}}}]}}}
+            try:
+                hits = self._request_json(self.opensearch_url + "/" + SPAN_INDEX_PATTERN + "/_search", body).get("hits", {}).get("hits", [])
+            except SourceUnavailable:
+                partial = True
+                continue
+            partial |= len(hits) > 50
+            for hit in hits[:50]:
+                if len(seen) >= 50:
+                    return result, True
+                source = hit.get("_source", {})
+                linked_trace, linked_id = source.get("traceID", ""), source.get("spanID", "")
+                key = (linked_trace, linked_id)
+                if (linked_trace == trace_id or key in seen or not re.fullmatch(r"[0-9a-f]{32}", linked_trace)
+                        or not re.fullmatch(r"[0-9a-f]{16}", linked_id)):
+                    continue
+                seen.add(key)
+                try:
+                    if linked_trace not in traces:
+                        traces[linked_trace] = self._request_json(self.jaeger_url + "/api/v3/traces/" + linked_trace)
+                    payload = traces[linked_trace]
+                except SourceUnavailable:
+                    partial = True
+                    continue
+                found = False
+                for rs in payload.get("result", {}).get("resourceSpans", []):
+                    for scope in rs.get("scopeSpans", []):
+                        matches = [s for s in scope.get("spans", []) if s.get("spanId") == linked_id and s.get("traceId") == linked_trace]
+                        if matches:
+                            found = True
+                            for span in matches:
+                                span["relatedTo"] = {"traceId": trace_id, "spanId": sid, "type": "span_link"}
+                            result.append({"resource": rs.get("resource", {}), "scopeSpans": [dict(scope, spans=matches)]})
+                if not found:
+                    partial = True
+        return result, partial or len(entries) > 20
 
     def _span_parent_map(self, trace_id):
         """traceID → {spanID: parentSpanID}（来自 jaeger-jaeger-span-* 索引）。"""
@@ -273,6 +362,21 @@ class WorkflowRepository:
         start, end = self._metric_window(task, query)
         services = "|".join(task["metricServiceNames"])
         labels = 'service_name=~"%s"' % services
+        use_run_id = bool(task.get("timeMode") == "simulated" and task.get("isolatedMetricRunId"))
+        if use_run_id:
+            labels += ',demo_run_id="%s"' % self._prom_escape(task["isolatedMetricRunId"])
+        instances = {tuple(pair) for pair in task.get("metricInstances", [])
+                     if isinstance(pair, list) and len(pair) == 2 and all(isinstance(value, str) for value in pair)}
+        if not use_run_id:
+            try:
+                for resource in self.trace(task, {}).get("resourceSpans", []):
+                    attrs = {item.get("key"): (item.get("value") or {}).get("stringValue")
+                             for item in (resource.get("resource") or {}).get("attributes", [])}
+                    if attrs.get("service.name") and attrs.get("service.instance.id"):
+                        instances.add((attrs["service.name"], attrs["service.instance.id"]))
+            except SourceUnavailable:
+                pass
+        use_instances = not use_run_id and bool(instances) and set(task["metricServiceNames"]).issubset({name for name, _ in instances})
         signals = []
         requested = query.get("metric")
         for key, metric in self.METRICS.items():
@@ -281,15 +385,23 @@ class WorkflowRepository:
             result = self._prom_query_range(metric + "{" + labels + "}", start, end, query.get("step", "15s"))
             signals.append({"name": key, "metric": metric, "unit": self._unit_of(metric),
                             "series": result})
+        if use_instances and any(not (series.get("metric") or {}).get("instance")
+                                 for signal in signals for series in signal["series"]):
+            use_instances = False
+        if use_instances:
+            for signal in signals:
+                signal["series"] = [series for series in signal["series"]
+                                    if ((series.get("metric") or {}).get("service_name"),
+                                        (series.get("metric") or {}).get("instance")) in instances]
         has_metric = any(signal["series"] for signal in signals)
         # workflowDuration：native 直方图聚合（classic _sum/_count 序列已不存在）。
-        # scope/partial 维持 service 口径：窗口按该执行轨迹的时间取（构造保证），
-        # 但"值 = 本 run 全量"依赖部署事实（每 run 新 JVM 归零，four-jvm/run.ps1 成立；
-        # HostMain 长驻连跑为跨 run 累计值）——该事实登记在 README，不进响应契约。
+        # Instance or demo.run.id identity prevents mixing concurrent short-lived roles when available;
+        # it does not prove that all exported metric samples reached the backend.
         wf_count, wf_sum = self._histogram_totals(signals, "workflowDuration")
+        scope = "run" if use_run_id else ("instance" if use_instances else "service")
         return {"runId": task["runId"], "workflowId": task["workflowId"],
                 "collection": {"from": start.isoformat(), "to": end.isoformat(),
-                               "scope": "service", "serviceNames": task["metricServiceNames"]},
+                               "scope": scope, "serviceNames": task["metricServiceNames"]},
                 "summary": {"workflowCount": self._last_value(signals, "workflowCount"),
                             "workflowDuration": {"avg": wf_sum / wf_count if wf_count else None,
                                                  "p95": None, "unit": "ms"},
@@ -347,6 +459,9 @@ class WorkflowRepository:
                 "workflowType": ((report.get("events") or [{}])[0].get("data") or {}).get("workflow", ""),
                 "name": report.get("case", "workflow"), "status": "success" if report.get("success") else "error",
                 "startedAt": started_at.isoformat().replace("+00:00", "Z"), "durationMs": duration_ms,
+                "timeMode": report.get("timeMode", "physical"),
+                "metricInstances": report.get("metricInstances", []),
+                "isolatedMetricRunId": report.get("isolatedMetricRunId"),
                 "traceId": trace_id or "", "spanCount": trace.get("spanCount", 0),
                 "agents": agents,
                 "serviceName": self._report_service_name(report),
@@ -434,8 +549,16 @@ class WorkflowRepository:
         end = start + timedelta(milliseconds=max(task["durationMs"], 1_000)) + timedelta(seconds=30)
         start -= timedelta(seconds=15)
         if query.get("windowMin"):
-            end = start + timedelta(seconds=15, minutes=min(max(int(query["windowMin"]), 1), 60))
+            window = timedelta(minutes=min(max(int(query["windowMin"]), 1), 60))
+            if task.get("timeMode") == "simulated":
+                start = max(start, end - window)
+            else:
+                end = start + timedelta(seconds=15) + window
         return start, end
+
+    @staticmethod
+    def _prom_escape(value):
+        return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
     def _prom_query_range(self, expression, start, end, step):
         params = urlencode({"query": expression, "start": start.isoformat(), "end": end.isoformat(), "step": step})

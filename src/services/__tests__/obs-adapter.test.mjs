@@ -36,6 +36,12 @@ check('humanizeWorkflowType: Transport package -> zh (Transport), longest key wi
 /* ---------- workflow.automated: taken from workflow spans, list/detail APIs do not return it ---------- */
 const AUTO_KEY = 'gen_ai.agent.a2at.workflow.automated';
 const autoSpan = (name, v) => ({ operationName: name, tags: { [AUTO_KEY]: v } });
+const linkedFixture = flattenSpans([{resource:{attributes:[]},scopeSpans:[{spans:[
+    {spanId:'server',traceId:'root',name:'SendStreamingMessage',kind:2,startTimeUnixNano:'1',endTimeUnixNano:'2'},
+    {spanId:'event',traceId:'other',name:'SendStreamingMessage-event',kind:2,startTimeUnixNano:'3',endTimeUnixNano:'4',relatedTo:{type:'span_link',traceId:'root',spanId:'server'}}
+]}]}]);
+const linkedRoot = buildSpanTreeFromFlat(linkedFixture, 1);
+check('linked stream retains trace and link identity without inventing a parent', linkedFixture[1].traceID === 'other' && linkedFixture[1].relatedTo.spanId === 'server' && linkedFixture[1].parentSpanID === '__root__' && linkedRoot.children.includes(linkedFixture[1]));
 check('workflowAutomated: all true -> true', workflowAutomated([autoSpan('workflow', true), autoSpan('a2at.workflow', true)]) === true);
 check('workflowAutomated: any false -> false', workflowAutomated([autoSpan('workflow', true), autoSpan('workflow', false)]) === false);
 check('workflowAutomated: only workflow-level flag counts, step-level flag ignored -> undefined', workflowAutomated([{ operationName: 'workflow', tags: {} }, { operationName: 'step.x', tags: { 'gen_ai.agent.a2at.workflow.step.automated': false } }]) === undefined);

@@ -11,11 +11,13 @@
     "mavenCoordinate": "net.openan.a2a-t.sdk:*:1.1.1"
   },
   "a2a-java-sdk": {
-    "mavenCoordinate": "org.a2aproject.sdk:*:1.2.0.Final",
+    "mavenCoordinate": "org.a2aproject.sdk:*:1.5.1.Final",
     "modules": [
       "a2a-java-sdk-client-transport-rest",
       "a2a-java-sdk-server-common",
-      "a2a-java-sdk-transport-rest"
+      "a2a-java-sdk-transport-rest",
+      "a2a-java-sdk-opentelemetry-client",
+      "a2a-java-sdk-opentelemetry-server"
     ]
   },
   "openan-demo-mockagent": {
@@ -25,9 +27,9 @@
   },
   "observability-sdk-java": {
     "repository": "https://github.com/project-openan/observability-sdk-java.git",
-    "commit": "33ccbd121f032ccf008c3ebafad4d405fe9303eb",
+    "commit": "14bb018ae8774edb8129230a0c68639b2d476025",
     "mavenCoordinate": "net.openan:observability-sdk:0.1.0-SNAPSHOT",
-    "note": "Build and install this SDK commit before running the demo; its metric and step attribute definitions are required."
+    "note": "Build and install this SDK commit before running the demo; its official A2A span adapter and native histogram support are required."
   },
   "scenario": {
     "source": "https://github.com/project-openan/observability-sdk-java/pull/29",

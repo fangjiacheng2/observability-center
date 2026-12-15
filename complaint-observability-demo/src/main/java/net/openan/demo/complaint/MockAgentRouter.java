@@ -186,7 +186,11 @@ final class MockAgentRouter {
     if (isTaskT(metadata)) {
       taskT.beginUsage();
       try { compliance = taskT.validate(prompt); }
-      finally { server.attributes(taskT.endUsage()); }
+      finally {
+        Map<String, Object> usage = taskT.endUsage();
+        server.attributes(usage);
+        OfficialServerStream.recordUsage(usage);
+      }
     }
     if ("negotiation-t".equals(metadata.get("demo.extension.name"))) {
       boolean matched;
