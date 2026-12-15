@@ -192,15 +192,15 @@ function buildSignals(task, spans, opts) {
 
     // ---- workflow 维度 ----
     push('gen_ai.agent.a2at.task.count', 'gen_ai_agent_a2at_task_count_total', 'counter', '', 1, taskAttrs());
-    push('gen_ai.agent.a2at.task.duration', 'gen_ai_agent_a2at_task_duration', 'histogram', 'ms', task.durationMs, taskAttrs());
+    push('gen_ai.agent.a2at.task.duration', 'gen_ai_agent_a2at_task_duration', 'histogram', 's', task.durationMs / 1000, taskAttrs());
 
-    push('gen_ai.agent.a2at.workflow.duration', 'gen_ai_agent_a2at_workflow_duration', 'histogram', 'ms',
-        task.durationMs, { 'gen_ai.agent.a2at.workflow.type': task.workflow.type, 'gen_ai.agent.a2at.workflow.status': task.workflow.status });
+    push('gen_ai.agent.a2at.workflow.duration', 'gen_ai_agent_a2at_workflow_duration', 'histogram', 's',
+        task.durationMs / 1000, { 'gen_ai.agent.a2at.workflow.type': task.workflow.type, 'gen_ai.agent.a2at.workflow.status': task.workflow.status });
     push('gen_ai.agent.a2at.workflow.count', 'gen_ai_agent_a2at_workflow_count_total', 'counter', '',
         1, { 'gen_ai.agent.a2at.workflow.type': task.workflow.type, 'gen_ai.agent.a2at.workflow.status': task.workflow.status });
     for (const step of task.steps) {
-        push('gen_ai.agent.a2at.step.duration', 'gen_ai_agent_a2at_step_duration', 'histogram', 'ms',
-            step.durationMs, {
+        push('gen_ai.agent.a2at.step.duration', 'gen_ai_agent_a2at_step_duration', 'histogram', 's',
+            step.durationMs / 1000, {
             'gen_ai.agent.a2at.workflow.step': `${step.index + 1}-${step.name}`,
             'gen_ai.agent.name': step.owner,
         });
@@ -239,8 +239,8 @@ function buildSignals(task, spans, opts) {
 
     // ---- agent 维度 ----
     for (const sub of task.substeps) {
-        push('gen_ai.agent.a2at.substep.duration', 'gen_ai_agent_a2at_substep_duration', 'histogram', 'ms',
-            sub.durationMs, { 'gen_ai.agent.name': sub.agent, 'gen_ai.agent.a2at.substep.name': sub.name });
+        push('gen_ai.agent.a2at.substep.duration', 'gen_ai_agent_a2at_substep_duration', 'histogram', 's',
+            sub.durationMs / 1000, { 'gen_ai.agent.name': sub.agent, 'gen_ai.agent.a2at.substep.name': sub.name });
     }
     for (const tk of task.tokens) {
         push('gen_ai.client.token.usage', 'gen_ai_client_token_usage_total', 'counter', 'token',
@@ -248,12 +248,12 @@ function buildSignals(task, spans, opts) {
     }
     push('gen_ai.agent.a2at.authorization.count', 'gen_ai_agent_a2at_authorization_count_total', 'counter', '',
         opts.preauth, { 'gen_ai.agent.a2at.authorization.stage': 'preauthorize', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
-    push('gen_ai.agent.a2at.authorization.duration', 'gen_ai_agent_a2at_authorization_duration_milliseconds', 'histogram', 'ms',
-        18 + Math.floor(Math.random() * 40), { 'gen_ai.agent.a2at.authorization.stage': 'preauthorize', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
+    push('gen_ai.agent.a2at.authorization.duration', 'gen_ai_agent_a2at_authorization_duration_seconds', 'histogram', 's',
+        (18 + Math.floor(Math.random() * 40)) / 1000, { 'gen_ai.agent.a2at.authorization.stage': 'preauthorize', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
     push('gen_ai.agent.a2at.authorization.count', 'gen_ai_agent_a2at_authorization_count_total', 'counter', '',
         1, { 'gen_ai.agent.a2at.authorization.stage': 'execute', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
-    push('gen_ai.agent.a2at.authorization.duration', 'gen_ai_agent_a2at_authorization_duration_milliseconds', 'histogram', 'ms',
-        18 + Math.floor(Math.random() * 40), { 'gen_ai.agent.a2at.authorization.stage': 'execute', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
+    push('gen_ai.agent.a2at.authorization.duration', 'gen_ai_agent_a2at_authorization_duration_seconds', 'histogram', 's',
+        (18 + Math.floor(Math.random() * 40)) / 1000, { 'gen_ai.agent.a2at.authorization.stage': 'execute', 'gen_ai.agent.a2at.authorization.policy.operation.type': task.taskType === 'service-provisioning' ? 'write' : 'read' });
     return S;
 }
 
@@ -275,7 +275,7 @@ function taskMetrics(task, spans, opts) {
     const p50 = Math.round(task.durationMs * 0.94 / 10) * 10;
     return {
         taskCount: 1,
-        taskDuration: { unit: 'ms', count: 1, avg: task.durationMs, p50, p95, max: p95 },
+        taskDuration: { unit: 's', count: 1, avg: task.durationMs / 1000, p50: p50 / 1000, p95: p95 / 1000, max: p95 / 1000 },
         operations,
         promql: {
             duration: `gen_ai_agent_a2at_task_duration{task_type="${task.taskType}", task_object="${task.runId}"}`,
@@ -586,14 +586,14 @@ function buildCharts(tasksAll) {
         return buckets;
     };
     const histograms = {
-        [M.TASK_DUR]: { unit: 'ms', label: '任务时长分布', buckets: hist(tasksAll.map((t) => t.durationMs), [1000, 2000, 3000, 4000, 5000]) },
-        [M.WF_DUR]: { unit: 'ms', label: '工作流时长分布', buckets: hist(tasksAll.map((t) => t.durationMs), [1000, 2000, 3000, 4000, 5000]) },
-        [M.STEP_DUR]: { unit: 'ms', label: '步骤耗时分布', buckets: hist(tasksAll.flatMap((t) => t.steps.map((s) => s.durationMs)), [250, 500, 1000, 2000, 3000]) },
-        [M.SUB_DUR]: { unit: 'ms', label: '子步骤耗时分布', buckets: hist(tasksAll.flatMap((t) => t.substeps.map((s) => s.durationMs)), [250, 500, 1000, 2000]) },
+        [M.TASK_DUR]: { unit: 's', label: '任务时长分布', buckets: hist(tasksAll.map((t) => t.durationMs / 1000), [1, 2, 3, 4, 5]) },
+        [M.WF_DUR]: { unit: 's', label: '工作流时长分布', buckets: hist(tasksAll.map((t) => t.durationMs / 1000), [1, 2, 3, 4, 5]) },
+        [M.STEP_DUR]: { unit: 's', label: '步骤耗时分布', buckets: hist(tasksAll.flatMap((t) => t.steps.map((s) => s.durationMs / 1000)), [0.25, 0.5, 1, 2, 3]) },
+        [M.SUB_DUR]: { unit: 's', label: '子步骤耗时分布', buckets: hist(tasksAll.flatMap((t) => t.substeps.map((s) => s.durationMs / 1000)), [0.25, 0.5, 1, 2]) },
         [M.OP_DUR]: { unit: 's', label: '操作耗时分布', buckets: hist(tasksAll.flatMap((t) => t.metrics.operations.map((o) => o.avgDurationS)), [0.25, 0.5, 1, 2, 5]) },
         [M.STREAM_DUR]: { unit: 's', label: '流式耗时分布', buckets: hist(tasksAll.flatMap((t) => t.trace.spans.filter((s) => s.operationName === 'SendStreamingMessage-event').map((s) => s.durationMs / 1000)), [0.05, 0.1, 0.15, 0.2]) },
         [M.NEG_ROUNDS]: { unit: '{round}', label: '谈判轮次分布', buckets: hist(tasksAll.filter((t) => t.negotiation).map((t) => t.negotiation.rounds), [2, 3, 4]) },
-        [M.AUTH_PRE_DUR]: { unit: 'ms', label: '授权耗时分布', buckets: hist(tasksAll.map((t) => sigVal(t, M.AUTH_PRE_DUR)).filter((v) => v != null), [25, 35, 45, 55]) },
+        [M.AUTH_PRE_DUR]: { unit: 's', label: '授权耗时分布', buckets: hist(tasksAll.map((t) => sigVal(t, M.AUTH_PRE_DUR)).filter((v) => v != null), [0.025, 0.035, 0.045, 0.055]) },
     };
 
     return { intervalSec: INTERVAL, windowMin: WINDOW_MIN, storage: 'Prometheus OTLP → Thanos Query（保留 48h）', lines, histograms };

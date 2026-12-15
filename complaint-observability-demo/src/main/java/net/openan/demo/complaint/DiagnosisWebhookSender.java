@@ -40,9 +40,15 @@ final class DiagnosisWebhookSender {
     private final String agentName;
     private final String agentVersion;
     private final String originatingOperation;
+    private final String extensionName;
 
     DiagnosisWebhookSender(URI endpoint, Observability observe, String agentName, String agentVersion,
                             String originatingOperation) {
+        this(endpoint, observe, agentName, agentVersion, originatingOperation, null);
+    }
+
+    DiagnosisWebhookSender(URI endpoint, Observability observe, String agentName, String agentVersion,
+                            String originatingOperation, String extensionName) {
         if (endpoint == null || !("http".equals(endpoint.getScheme()) || "https".equals(endpoint.getScheme()))
                 || endpoint.getHost() == null) throw new IllegalArgumentException("HTTP webhook URL required");
         this.endpoint = endpoint;
@@ -50,6 +56,7 @@ final class DiagnosisWebhookSender {
         this.agentName = agentName;
         this.agentVersion = agentVersion;
         this.originatingOperation = originatingOperation;
+        this.extensionName = extensionName;
     }
 
     void send(DiagnosisCallbacks.Result result) throws IOException {
@@ -72,6 +79,7 @@ final class DiagnosisWebhookSender {
             throw new IOException("Cannot encode diagnosis status update", error);
         }
         Map<String, Object> attributes = new LinkedHashMap<>();
+        if (extensionName != null && !extensionName.isBlank()) attributes.put("extension.name", extensionName);
         if (originatingOperation != null && !originatingOperation.isBlank())
             attributes.put("operation.name", originatingOperation);
         attributes.put("gen_ai.agent.name", agentName);

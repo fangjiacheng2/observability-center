@@ -18,7 +18,7 @@ export default {
     // ---- 工作流信号（workflow.yaml，dim=workflow）----
     'gen_ai.agent.a2at.workflow.duration': {
         desc: '工作流时长：一条工作流从启动到结束的总时长，按工作流类型与状态（completed/failed）统计，反映流程级执行效率。',
-        card: { category: ['service_name'], caption: '各服务平均耗时 · ms' },
+        card: { category: ['service_name'], caption: '各服务平均耗时 · s' },
     },
     'gen_ai.agent.a2at.workflow.count': {
         desc: '工作流计数：累计执行的工作流数量，按类型与状态统计，反映工作流吞吐与成败分布。',
@@ -27,7 +27,7 @@ export default {
     'gen_ai.agent.a2at.step.duration': {
         desc: '工作流步骤耗时：工作流内单个步骤由负责智能体完成的耗时，用于横向对比各步骤、定位慢步骤。',
         card: {
-            caption: '平均步骤耗时 · ms',
+            caption: '平均步骤耗时 · s',
             merge: true,
         },
     },
@@ -58,7 +58,7 @@ export default {
         desc: '协作任务时长：一个 A2A-T 协作任务（task-t）从创建到完成的端到端处理时长，是衡量多智能体协作效率的核心指标。',
         card: {
             category: ['gen_ai_agent_a2at_task_type', 'service_name', 'gen_ai_agent_a2at_task_object'],
-            caption: '任务平均耗时 · ms',
+            caption: '任务平均耗时 · s',
         },
     },
     'gen_ai.agent.a2at.task.count': {
@@ -103,7 +103,7 @@ export default {
         desc: '授权耗时：按授权阶段、操作类型和结果统计授权处理时长。',
         card: {
             category: ['gen_ai_agent_a2at_authorization_stage', 'service_name'],
-            caption: '授权耗时 · ms',
+            caption: '授权耗时 · s',
         },
     },
 
@@ -111,7 +111,7 @@ export default {
     'gen_ai.agent.a2at.substep.duration': {
         desc: '子步骤耗时：智能体内部子步骤（substep）的处理时长，按智能体与执行状态（success/failed）统计，用于细粒度定位智能体内部的性能瓶颈。',
         card: {
-            caption: '子步骤平均耗时 · ms',
+            caption: '子步骤平均耗时 · s',
             merge: true,
         },
     },

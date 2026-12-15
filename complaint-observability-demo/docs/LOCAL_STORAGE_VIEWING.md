@@ -119,11 +119,11 @@ histogram_quantile(
 
 | 逻辑指标 | Prometheus 前缀 | 单位 |
 | --- | --- | --- |
-| workflow 耗时 | `gen_ai_agent_a2at_workflow_duration_milliseconds` | 毫秒 |
-| step 耗时 | `gen_ai_agent_a2at_step_duration_milliseconds` | 毫秒 |
-| Task-T 耗时 | `gen_ai_agent_a2at_task_duration_milliseconds` | 毫秒 |
-| Agent 子步骤耗时 | `gen_ai_agent_a2at_substep_duration_milliseconds` | 毫秒 |
-| 授权耗时（按阶段区分） | `gen_ai_agent_a2at_authorization_duration_milliseconds` | 毫秒 |
+| workflow 耗时 | `gen_ai_agent_a2at_workflow_duration_seconds` | 秒 |
+| step 耗时 | `gen_ai_agent_a2at_step_duration_seconds` | 秒 |
+| Task-T 耗时 | `gen_ai_agent_a2at_task_duration_seconds` | 秒 |
+| Agent 子步骤耗时 | `gen_ai_agent_a2at_substep_duration_seconds` | 秒 |
+| 授权耗时（按阶段区分） | `gen_ai_agent_a2at_authorization_duration_seconds` | 秒 |
 
 ### Jaeger 页面操作
 
@@ -157,7 +157,7 @@ gen_ai_client_operation_duration_seconds_count
 ```
 
 ```promql
-gen_ai_agent_a2at_substep_duration_milliseconds_count
+gen_ai_agent_a2at_substep_duration_seconds_count
 ```
 
 ```promql

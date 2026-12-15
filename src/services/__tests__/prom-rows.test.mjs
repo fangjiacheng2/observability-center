@@ -15,8 +15,8 @@ const cat = (row) => row.category.map((c) => c.value).join('|');
 {
     const L = (status) => ({ gen_ai_agent_name: 'A', service_name: 'complaint-waimo', gen_ai_agent_a2at_workflow_step_status: status });
     const rows = await fetchMetricRows(fakeClient([
-        sig('gen_ai_agent_a2at_step_duration_milliseconds_sum', [s(L('success'), 100), s(L('failed'), 300)]),
-        sig('gen_ai_agent_a2at_step_duration_milliseconds_count', [s(L('success'), 1), s(L('failed'), 3)]),
+        sig('gen_ai_agent_a2at_step_duration_seconds_sum', [s(L('success'), 100), s(L('failed'), 300)]),
+        sig('gen_ai_agent_a2at_step_duration_seconds_count', [s(L('success'), 1), s(L('failed'), 3)]),
     ]), 'run-merge', byName['gen_ai.agent.a2at.step.duration']);
     assert.equal(rows.length, 1);
     assert.equal(rows[0].value, 100); // (100 + 300) / (1 + 3)
@@ -29,8 +29,8 @@ const cat = (row) => row.category.map((c) => c.value).join('|');
 {
     const L = (object, status) => ({ gen_ai_agent_a2at_task_type: 'diagnosis', service_name: 'complaint-west', gen_ai_agent_a2at_task_object: object, gen_ai_agent_a2at_task_status: status });
     const rows = await fetchMetricRows(fakeClient([
-        sig('gen_ai_agent_a2at_task_duration_milliseconds_sum', [s(L('run-b', 'completed'), 200), s(L('run-a', 'failed'), 100)]),
-        sig('gen_ai_agent_a2at_task_duration_milliseconds_count', [s(L('run-b', 'completed'), 1), s(L('run-a', 'failed'), 1)]),
+        sig('gen_ai_agent_a2at_task_duration_seconds_sum', [s(L('run-b', 'completed'), 200), s(L('run-a', 'failed'), 100)]),
+        sig('gen_ai_agent_a2at_task_duration_seconds_count', [s(L('run-b', 'completed'), 1), s(L('run-a', 'failed'), 1)]),
     ]), 'run-task', byName['gen_ai.agent.a2at.task.duration']);
     assert.equal(rows.length, 2);
     assert.deepEqual(rows.map(cat), ['diagnosis|complaint-west|run-a', 'diagnosis|complaint-west|run-b']); // 字典序而非插入序

@@ -84,7 +84,6 @@ export function SpanTree({ task, onSelectSpan, sel }) {
                         )}
                         <KindBadge kind={s.kind} />
                         <span className="obs-tree-op" title={s.operationName}>{s.operationName}</span>
-                        {s.relatedTo?.type === 'span_link' && <span className="obs-pill" title={`Trace ${s.relatedTo.traceId} / Span ${s.relatedTo.spanId}`}>Span Link ↗ {s.relatedTo.spanId}</span>}
                         <span className="obs-wf-service">{agentLabel(s.service)}</span>
                         {s.tags?.['gen_ai.agent.a2at.extension.name'] && (
                             <span className="obs-pill-ext">{s.tags['gen_ai.agent.a2at.extension.name']}</span>

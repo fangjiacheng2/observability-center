@@ -31,7 +31,8 @@ export default function ObservationCenterPlugin() {
     const openTask = (task, nextView) => {
         setSelected(task);
         setView(nextView);
-        if (usingApi) tasks.loadDetail(task.traceId);
+        // metrics 预取用 runId（指标卡快照的缓存键），其余详情接口用 traceId
+        if (usingApi) tasks.loadDetail(task.traceId, task.runId);
     };
 
     // 详情就绪前先用列表摘要占位，避免空白；就绪后换成完整 task（按请求的 traceId 比对）

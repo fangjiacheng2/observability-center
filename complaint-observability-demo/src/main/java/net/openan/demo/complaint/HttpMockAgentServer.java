@@ -221,8 +221,10 @@ final class HttpMockAgentServer implements AutoCloseable {
                                 span.attributes(values);
                             }
                         });
+                RequestHandler enriched = requestHandler;
                 RequestHandler official = new org.a2aproject.sdk.extras.opentelemetry.server.OpenTelemetryRequestHandlerDecorator(
-                        requestHandler, observe.openTelemetry().getTracer("a2a-java")) { };
+                        enriched, observe.openTelemetry().getTracer("a2a-java"),
+                        OfficialServerStream.metricAdapter(observe.openTelemetry().getMeter("a2a-java"))) { };
                 requestHandler = (RequestHandler) java.lang.reflect.Proxy.newProxyInstance(
                         RequestHandler.class.getClassLoader(), new Class<?>[] {RequestHandler.class}, (proxy, method, args) -> {
                             Map<String, String> headers = args != null && args.length > 1 && args[1] instanceof ServerCallContext ctx
@@ -231,9 +233,16 @@ final class HttpMockAgentServer implements AutoCloseable {
                                 Object result;
                                 boolean instrument = observe.isEnabled();
                                 var streamState = instrument && "onMessageSendStream".equals(method.getName())
-                                        ? new OfficialServerStream.State() : null;
+                                        ? (args[1] instanceof ServerCallContext ctx && ctx.getState() != null && ctx.getState().get("demo.stream.state") instanceof OfficialServerStream.State state
+                                            ? state : new OfficialServerStream.State()) : null;
                                 try (var streamScope = streamState == null ? null : streamState.makeCurrent()) {
-                                    try { result = method.invoke(instrument ? official : raw, args); }
+                                    RequestHandler target = instrument ? official : raw;
+                                    if (streamState != null) {
+                                        target = new org.a2aproject.sdk.extras.opentelemetry.server.OpenTelemetryRequestHandlerDecorator(
+                                                enriched, observe.openTelemetry().getTracer("a2a-java"),
+                                                OfficialServerStream.metricAdapter(observe.openTelemetry().getMeter("a2a-java"), streamState)) { };
+                                    }
+                                    try { result = method.invoke(target, args); }
                                     catch (java.lang.reflect.InvocationTargetException failure) { throw failure.getCause(); }
                                 }
                                 if (instrument && "onMessageSendStream".equals(method.getName()) && result instanceof java.util.concurrent.Flow.Publisher<?> publisher) {
@@ -330,15 +339,31 @@ final class HttpMockAgentServer implements AutoCloseable {
             Socket socket, RestHandler restHandler, Runnable shutdownHandler, DiagnosisCallbacks callbacks) {
         try (Socket connection = socket) {
             Request request = readRequest(connection.getInputStream());
-            RestHandler.HTTPRestResponse response = dispatch(request, restHandler, shutdownHandler, callbacks);
-            writeResponse(connection.getOutputStream(), response);
+            var streamState = new OfficialServerStream.State(true);
+            if (Boolean.getBoolean("demo.stream.socket.debug") && "/message:stream".equals(URI.create(request.target()).getPath())) {
+                LOGGER.info("A2A_STREAM_SOCKET path={} local={} remote={} time={}", request.target(),
+                        connection.getLocalSocketAddress(), connection.getRemoteSocketAddress(), java.time.Instant.now());
+            }
+            RestHandler.HTTPRestResponse response = dispatch(request, restHandler, shutdownHandler, callbacks, streamState);
+            if (response instanceof RestHandler.HTTPRestStreamingResponse streaming) {
+                long timeout = Long.parseLong(System.getenv().getOrDefault("DEMO_STREAM_TIMEOUT_SECONDS", Long.toString(STREAM_TIMEOUT_SECONDS)));
+                if (timeout <= 0) throw new IllegalArgumentException("DEMO_STREAM_TIMEOUT_SECONDS must be positive");
+                try {
+                    writeStreamingResponse(connection.getOutputStream(), streaming, timeout, TimeUnit.SECONDS, streamState);
+                    streamState.finishHttp("completed");
+                } catch (IOException error) {
+                    streamState.finishHttp(streamState.cancelReason() == null ? "error" : streamState.cancelReason());
+                    throw error;
+                }
+            } else writeResponse(connection.getOutputStream(), response);
         } catch (Exception error) {
             LOGGER.debug("A2A connection failed: {}", error.toString());
         }
     }
 
     private static RestHandler.HTTPRestResponse dispatch(
-            Request request, RestHandler restHandler, Runnable shutdownHandler, DiagnosisCallbacks callbacks) {
+            Request request, RestHandler restHandler, Runnable shutdownHandler, DiagnosisCallbacks callbacks,
+            OfficialServerStream.State streamState) {
         try {
             String path = URI.create(request.target()).getPath();
             if ("POST".equalsIgnoreCase(request.method()) && "/callbacks/diagnosis".equals(path)
@@ -367,10 +392,10 @@ final class HttpMockAgentServer implements AutoCloseable {
                 return restHandler.getAgentCard();
             }
             if ("POST".equalsIgnoreCase(request.method()) && "/message:send".equals(path)) {
-                return restHandler.sendMessage(buildCallContext(request.headers()), "", request.body());
+                return restHandler.sendMessage(buildCallContext(request.headers(), streamState), "", request.body());
             }
             if ("POST".equalsIgnoreCase(request.method()) && "/message:stream".equals(path)) {
-                return restHandler.sendStreamingMessage(buildCallContext(request.headers()), "", request.body());
+                return restHandler.sendStreamingMessage(buildCallContext(request.headers(), streamState), "", request.body());
             }
             return new RestHandler.HTTPRestResponse(404, "application/json", "{\"error\":\"not found\"}");
         } catch (A2AError error) {
@@ -480,48 +505,127 @@ final class HttpMockAgentServer implements AutoCloseable {
 
     static void writeStreamingResponse(
             OutputStream output, RestHandler.HTTPRestStreamingResponse response) throws IOException {
-        output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
-                + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
-                .getBytes(StandardCharsets.ISO_8859_1));
-        output.flush();
-        java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
-        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Flow.Subscription> active = new java.util.concurrent.atomic.AtomicReference<>();
-        response.getPublisher().subscribe(new java.util.concurrent.Flow.Subscriber<String>() {
-            private java.util.concurrent.Flow.Subscription subscription;
-            @Override public void onSubscribe(java.util.concurrent.Flow.Subscription value) {
-                subscription = value;
-                active.set(value);
-                value.request(1);
+        long timeout = Long.parseLong(System.getenv().getOrDefault("DEMO_STREAM_TIMEOUT_SECONDS", Long.toString(STREAM_TIMEOUT_SECONDS)));
+        if (timeout <= 0) throw new IllegalArgumentException("DEMO_STREAM_TIMEOUT_SECONDS must be positive");
+        writeStreamingResponse(output, response, timeout, TimeUnit.SECONDS);
+    }
+
+    static void writeStreamingResponse(
+            OutputStream output, RestHandler.HTTPRestStreamingResponse response,
+            long timeout, TimeUnit unit) throws IOException {
+        writeStreamingResponse(output, response, timeout, unit, null);
+    }
+
+    static void writeStreamingResponse(
+            OutputStream output, RestHandler.HTTPRestStreamingResponse response,
+            long timeout, TimeUnit unit, OfficialServerStream.State streamState) throws IOException {
+        try {
+            output.write(("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                    + "Cache-Control: no-cache\r\nConnection: close\r\n\r\n")
+                    .getBytes(StandardCharsets.ISO_8859_1));
+            output.flush();
+        } catch (IOException error) {
+            if (streamState != null) {
+                streamState.cancel("cancelled");
+                // The REST conversion subscribes to the official stream lazily.
+                // Start it so the pending cancellation reaches its subscription.
+                response.getPublisher().subscribe(new java.util.concurrent.Flow.Subscriber<String>() {
+                    @Override public void onSubscribe(java.util.concurrent.Flow.Subscription subscription) { subscription.request(1); subscription.cancel(); }
+                    @Override public void onNext(String ignored) { }
+                    @Override public void onError(Throwable ignored) { }
+                    @Override public void onComplete() { }
+                });
             }
-            @Override public void onNext(String value) {
+            throw error;
+        }
+        var finished = new java.util.concurrent.CountDownLatch(1);
+        var failure = new java.util.concurrent.atomic.AtomicReference<Throwable>();
+        var active = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.Flow.Subscription>();
+        var terminal = new java.util.concurrent.atomic.AtomicBoolean();
+        Object writeLock = new Object();
+        var heartbeat = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread thread = new Thread(r, "a2a-sse-heartbeat");
+            thread.setDaemon(true);
+            return thread;
+        });
+        long heartbeatMs = Long.getLong("demo.stream.heartbeat.ms", 15000L);
+        if (heartbeatMs <= 0) throw new IllegalArgumentException("demo.stream.heartbeat.ms must be positive");
+        Runnable heartbeatWrite = () -> {
+            synchronized (writeLock) {
+                if (terminal.get()) return;
                 try {
-                    for (String line : value.split("\\R", -1)) {
-                        output.write(("data: " + line + "\n").getBytes(StandardCharsets.UTF_8));
-                    }
-                    output.write('\n');
+                    output.write(": keepalive\n\n".getBytes(StandardCharsets.UTF_8));
                     output.flush();
-                    subscription.request(1);
                 } catch (IOException error) {
-                    failure.set(error);
-                    subscription.cancel();
+                    if (!terminal.compareAndSet(false, true)) return;
+                    failure.compareAndSet(null, error);
+                    if (streamState != null) streamState.cancel("cancelled");
+                    var subscription = active.get();
+                    if (subscription != null) subscription.cancel();
                     finished.countDown();
                 }
             }
-            @Override public void onError(Throwable error) { failure.set(error); finished.countDown(); }
-            @Override public void onComplete() { finished.countDown(); }
-        });
+        };
         try {
-            if (!finished.await(STREAM_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                if (active.get() != null) active.get().cancel();
-                throw new IOException("A2A stream timed out");
+            heartbeat.scheduleWithFixedDelay(heartbeatWrite, heartbeatMs, heartbeatMs, TimeUnit.MILLISECONDS);
+            response.getPublisher().subscribe(new java.util.concurrent.Flow.Subscriber<String>() {
+                private java.util.concurrent.Flow.Subscription subscription;
+                @Override public void onSubscribe(java.util.concurrent.Flow.Subscription value) {
+                    subscription = value;
+                    active.set(value);
+                    if (terminal.get()) value.cancel(); else value.request(1);
+                }
+                @Override public void onNext(String value) {
+                    try {
+                        synchronized (writeLock) {
+                            if (terminal.get()) return;
+                            for (String line : value.split("\\R", -1)) {
+                                output.write(("data: " + line + "\n").getBytes(StandardCharsets.UTF_8));
+                            }
+                            output.write('\n');
+                            output.flush();
+                        }
+                        if (!terminal.get()) subscription.request(1);
+                    } catch (IOException error) {
+                        if (!terminal.compareAndSet(false, true)) return;
+                        failure.compareAndSet(null, error);
+                        if (streamState != null) streamState.cancel("cancelled");
+                        subscription.cancel();
+                        finished.countDown();
+                    }
+                }
+                @Override public void onError(Throwable error) {
+                    if (terminal.compareAndSet(false, true)) { failure.set(error); finished.countDown(); }
+                }
+                @Override public void onComplete() {
+                    if (terminal.compareAndSet(false, true)) finished.countDown();
+                }
+            });
+            try {
+                if (!finished.await(timeout, unit)) {
+                    if (terminal.compareAndSet(false, true)) {
+                        try (var reason = OfficialServerStream.timeout()) {
+                            if (streamState != null) streamState.cancel("timeout");
+                            if (active.get() != null) active.get().cancel();
+                        }
+                        throw new IOException("A2A stream timed out");
+                    }
+                    // The winning callback may not have published its failure yet.
+                    finished.await();
+                }
+            } catch (InterruptedException error) {
+                if (terminal.compareAndSet(false, true)) {
+                    if (streamState != null) streamState.cancel("cancelled");
+                    if (active.get() != null) active.get().cancel();
+                }
+                Thread.currentThread().interrupt();
+                throw new IOException("A2A stream interrupted", error);
             }
-        } catch (InterruptedException error) {
-            if (active.get() != null) active.get().cancel();
-            Thread.currentThread().interrupt();
-            throw new IOException("A2A stream interrupted", error);
+            if (failure.get() != null) throw new IOException("A2A stream failed", failure.get());
+        } finally {
+            terminal.set(true);
+            heartbeat.shutdownNow();
         }
-        if (failure.get() != null) throw new IOException("A2A stream failed", failure.get());
     }
 
     private static String reason(int status) {
@@ -536,7 +640,7 @@ final class HttpMockAgentServer implements AutoCloseable {
         };
     }
 
-    private static ServerCallContext buildCallContext(Map<String, String> rawHeaders) {
+    private static ServerCallContext buildCallContext(Map<String, String> rawHeaders, OfficialServerStream.State streamState) {
         Map<String, String> headers = new LinkedHashMap<>(rawHeaders);
         aliasHeader(headers, "A2A-Extensions");
         aliasHeader(headers, "X-A2A-Extensions");
@@ -551,7 +655,7 @@ final class HttpMockAgentServer implements AutoCloseable {
                         .collect(java.util.stream.Collectors.toUnmodifiableSet());
         return new ServerCallContext(
                 null,
-                Map.of("headers", headers),
+                Map.of("headers", headers, "demo.stream.state", streamState),
                 requestedExtensions,
                 firstNullableHeader(headers, "A2A-Protocol-Version", "A2A-Version"));
     }

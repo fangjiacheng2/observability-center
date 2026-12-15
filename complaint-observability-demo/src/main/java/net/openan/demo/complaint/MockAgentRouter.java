@@ -52,7 +52,9 @@ final class MockAgentRouter {
             String agentName, String agentVersion, String originatingOperation) throws java.io.IOException {
         String base = System.getProperty("demo.waimo.url", "http://127.0.0.1:9104");
         String url = System.getProperty("demo.diagnosis.webhook", base + "/callbacks/diagnosis");
-        new DiagnosisWebhookSender(java.net.URI.create(url), observe, agentName, agentVersion, originatingOperation).send(new DiagnosisCallbacks.Result(
+        Object extension = metadata.get("demo.extension.name");
+        new DiagnosisWebhookSender(java.net.URI.create(url), observe, agentName, agentVersion, originatingOperation,
+                extension instanceof String name ? name : null).send(new DiagnosisCallbacks.Result(
                 String.valueOf(metadata.get("demo.run_id")), String.valueOf(metadata.get("demo.task_id")),
                 result.getFailureCode() == null, result.getText() == null ? "" : result.getText(),
                 String.valueOf(metadata.get("demo.a2a_task_id")), String.valueOf(metadata.get("demo.a2a_context_id"))));
@@ -278,11 +280,11 @@ final class MockAgentRouter {
                         "task.object", ComplaintTaskSemantics.taskObject(metadata),
                         "task.status", taskStatus);
                 if (isTaskT(metadata)) {
-                    observe.metric("task.duration", (System.nanoTime() - started) / 1_000_000.0, taskMetric);
+                    observe.metric("task.duration", (System.nanoTime() - started) / 1_000_000_000.0, taskMetric);
                     observe.metric("task.count", 1, taskMetric);
                 }
                 Map<String, Object> substepMetric = Map.of("gen_ai.agent.name", agentName, "substep.status", success ? "success" : "failed");
-                observe.metric("substep.duration", (System.nanoTime() - started) / 1_000_000.0, substepMetric);
+                observe.metric("substep.duration", (System.nanoTime() - started) / 1_000_000_000.0, substepMetric);
                 observe.metric("substep.count", 1, substepMetric);
                 if (skill.equals("Network Operation Authorization") || skill.equals("Network Operation Authorization Request")) {
                     String authorizationResult = success ? "allowed" : "authorization.denied".equals(result.getFailureCode()) ? "denied" : "error";
@@ -290,7 +292,7 @@ final class MockAgentRouter {
                             "authorization.stage", skill.endsWith("Request") ? "execute" : "preauthorize",
                             "authorization.policy.operation.type", "add", "authorization.result", authorizationResult);
                     observe.metric("authorization.count", 1, authMetric);
-                    observe.metric("authorization.duration", (System.nanoTime() - started) / 1_000_000.0, authMetric);
+                    observe.metric("authorization.duration", (System.nanoTime() - started) / 1_000_000_000.0, authMetric);
                 }
                 if (skill.contains("Notification") || skill.equals("Restoration Result Reply")) {
                     observe.metric("notification.count", 1, Map.of("notification.topic", notificationTopic(skill), "notification.result", success ? "sent" : "failed"));

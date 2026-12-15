@@ -470,7 +470,7 @@ function WorkflowBody({ rows, metric, spans }) {
         if (isDuration) {
             const count = candidates.reduce((a, r) => a + (r.count || 0), 0);
             const sum = candidates.reduce((a, r) => a + (r.sum || 0), 0);
-            value = count ? sum / count : root.durationMs;
+            value = count ? sum / count : root.durationMs / 1000;
         } else {
             value = candidates.length ? candidates.reduce((a, r) => a + (r.value || 0), 0) : 1;
         }
@@ -489,7 +489,7 @@ function WorkflowBody({ rows, metric, spans }) {
             <div key={root.spanID} className="obs-mv-panel">
                 <div className="obs-mv-root-head">
                     <span className="obs-mv-root-value">
-                        {isDuration ? (metric.unit === 's' ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`) : `${value}`}
+                        {isDuration ? (metric.unit === 's' ? `${value.toFixed(2)} s` : `${Math.round(value)} ms`) : `${value}`}
                         {fromSpan && <span className="obs-mv-root-src">{t('rs.mv.rootFromSpan')}</span>}
                     </span>
                     {showDims && statusVal != null && (
@@ -507,7 +507,7 @@ function WorkflowBody({ rows, metric, spans }) {
                         {!dimEntries.length && <div className="obs-mv-attr"><span className="obs-mv-attr-k">{WF_TYPE_LABEL}</span><span className="obs-mv-attr-v">{rootType}</span></div>}
                     </div>
                 )}
-                {isDuration && service && <WorkflowWindow24h metric={metric} service={service} type={rootType} markValue={Math.round(value)} />}
+                {isDuration && service && <WorkflowWindow24h metric={metric} service={service} type={rootType} markValue={value} />}
             </div>
         );
             })}
@@ -586,7 +586,7 @@ function WorkflowWindowCounts({ highlights = [] }) {
 
 /** workflow.duration 的 24h 窗口直方图（堆叠在根值面板下）：
  *  数据 = /metrics/window 的 workflowDuration（按根 type 过滤、跨组求和，60s TTL 缓存）；
- *  桶缺失时（接口尚未实现窗口差值）降级为「执行 N 次 · 平均 X ms」统计行；时间窗展示给用户。 */
+ *  桶缺失时（接口尚未实现窗口差值）降级为「执行 N 次 · 平均 X s」统计行；时间窗展示给用户。 */
 
 /** 统计行数值强调：i18n 占位符先替换为哨兵字符，再按哨兵切段渲染——
  *  数字段套 obs-mv-wf24h-num（14px/700），中英文语序（「执行 3 次」/ "3 executions"）均正确。 */
@@ -633,7 +633,7 @@ function WorkflowWindow24h({ metric, service, type, markValue }) {
                 ? <WindowBars buckets={state.buckets} metric={metric} markValue={markValue} />
                 : (
                     <div className="obs-mv-wf24h-stats">
-                        {statsLine(t('rs.mv.wf24hStats', { n: STATS_NUM, avg: STATS_AVG }), Math.round(state.count), Math.round(state.sum / state.count))}
+                        {statsLine(t('rs.mv.wf24hStats', { n: STATS_NUM, avg: STATS_AVG }), Math.round(state.count), (state.sum / state.count).toFixed(2))}
                     </div>
                 ))}
         </div>
@@ -643,7 +643,7 @@ function WorkflowWindow24h({ metric, service, type, markValue }) {
 /** 24h 窗口桶 → 单系列直方图（复用 displayGrid 粗化与 GroupedBars，口径同维度 tab 直方图）。
  *  fetchWorkflowWindowHistogram 返回对象桶（{lower, upper, count}），与 displayGrid 契约一致；
  *  系列 cells 直接用 displayGrid 的归并结果，列 id 与数据 key 同源（同为网格 idx）。
- *  markValue = 本 run 的耗时 ms：markColumnIndex（prom-query，桶下界映射，供单测锚定）
+ *  markValue = 本 run 的耗时 s：markColumnIndex（prom-query，桶下界映射，供单测锚定）
  *  定位列，命中列琥珀柱 + 迷你图例；不在图内不高亮。 */
 function WindowBars({ buckets, metric, markValue }) {
     const { width, cells } = useMemo(() => displayGrid([buckets]), [buckets]);

@@ -29,9 +29,9 @@ class MetricModel:
             "summary": {
                 "workflowCount": metrics.get("taskCount", 1),
                 "workflowDuration": {
-                    "avg": duration.get("avg", task["durationMs"]),
-                    "p95": duration.get("p95", task["durationMs"]),
-                    "unit": "ms",
+                    "avg": duration.get("avg", task["durationMs"] / 1000),
+                    "p95": duration.get("p95", task["durationMs"] / 1000),
+                    "unit": "s",
                 },
                 "spanCount": task.get("spanCount", 0),
             },

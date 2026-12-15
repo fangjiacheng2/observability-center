@@ -129,7 +129,7 @@ final class LocalTaskWorkflowEngineClient implements WorkflowEngineClient {
                 if (notification == null || notification.getFailureCode() != null
                         || !"TASK_STATE_COMPLETED".equals(notification.getTaskState())) {
                     observe.metric("substep.count", 1, Map.of("gen_ai.agent.name", localAgentName, "substep.status", "failed"));
-                    observe.metric("substep.duration", (System.nanoTime() - started) / 1_000_000.0,
+                    observe.metric("substep.duration", (System.nanoTime() - started) / 1_000_000_000.0,
                             Map.of("gen_ai.agent.name", localAgentName, "substep.status", "failed"));
                     substep.attributes(Map.of("substep.status", "failed"));
                     observe.log("substep", LogSeverity.ERROR, "Notification delivery failed: " + skill,
@@ -149,7 +149,7 @@ final class LocalTaskWorkflowEngineClient implements WorkflowEngineClient {
             observe.log("substep", LogSeverity.INFO, "Local agent substep completed: " + skill,
                     completionAttributes, substep);
             Map<String, Object> metricAttributes = Map.of("gen_ai.agent.name", localAgentName, "substep.status", "success");
-            observe.metric("substep.duration", (System.nanoTime() - started) / 1_000_000.0, metricAttributes);
+            observe.metric("substep.duration", (System.nanoTime() - started) / 1_000_000_000.0, metricAttributes);
             observe.metric("substep.count", 1, metricAttributes);
             substep.attributes(Map.of("substep.status", "completed", "substep.automated", true));
             substep.ok();

@@ -134,6 +134,7 @@ export const en = {
     'ov.exec.business': 'Business metrics',
     'ov.exec.businessTitle': 'View business metrics: workflow execution, negotiation and notifications, token usage',
     'ov.exec.note': 'Showing {shown} of {total} executions. Click a row for raw signals, or "{button}" for business metrics.',
+    'ov.exec.noteRaw': 'Showing {shown} of {total} executions. Click a row for raw signals.',
 
     /* ── Business metrics page ── */
     'bv.back': '‹ Back to list',
@@ -507,7 +508,7 @@ export const en = {
     'rs.mv.wf24hTitle': 'Last 24h · same-type workflow durations',
     'rs.mv.wf24hLoading': 'Querying the last 24h…',
     'rs.mv.wf24hEmpty': 'No observations of this type in the last 24h.',
-    'rs.mv.wf24hStats': '{n} executions · avg {avg} ms',
+    'rs.mv.wf24hStats': '{n} executions · avg {avg} s',
     'rs.mv.wfStatus.running': 'Running',
     'rs.mv.wfCnt24hTitle': 'Last 24h · status counts across all workflow types',
     'rs.mv.wfCnt24hEmpty': 'No workflow observations in the last 24h.',

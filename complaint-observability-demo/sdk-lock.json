@@ -26,10 +26,10 @@
     "path": "mockagent"
   },
   "observability-sdk-java": {
-    "repository": "https://github.com/project-openan/observability-sdk-java.git",
-    "commit": "14bb018ae8774edb8129230a0c68639b2d476025",
+    "repository": "https://github.com/cnafan/observability-sdk-java.git",
+    "commit": "c33f998e815a410ed72f8ced39662d74cebf49e7",
     "mavenCoordinate": "net.openan:observability-sdk:0.1.0-SNAPSHOT",
-    "note": "Build and install this SDK commit before running the demo; its official A2A span adapter and native histogram support are required."
+    "note": "Temporary fork pin for seconds-based duration metrics; switch back to project-openan after the SDK changes merge."
   },
   "scenario": {
     "source": "https://github.com/project-openan/observability-sdk-java/pull/29",

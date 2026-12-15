@@ -54,15 +54,15 @@ class StorageQueryTests(unittest.TestCase):
         task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
                 "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000, "metricServiceNames": ["complaint-waimo"]}
         def query(expression, start, end, step):
-            if expression.startswith("gen_ai_agent_a2at_workflow_duration_milliseconds{"):
-                return [{"metric": {}, "histograms": [[1, {"count": "2", "sum": "300", "buckets": [[0, "1", "2", "2"]]}]]}]
+            if expression.startswith("gen_ai_agent_a2at_workflow_duration_seconds{"):
+                return [{"metric": {}, "histograms": [[1, {"count": "2", "sum": "0.3", "buckets": [[0, "1", "2", "2"]]}]]}]
             return []
         with patch.object(self.repo, "_prom_query_range", side_effect=query):
             out = self.repo.metrics(task, {})
         signals = {signal["name"]: signal for signal in out["signals"]}
         self.assertEqual(signals["workflowDuration"]["series"][0]["histograms"][0][1]["count"], "2")
-        self.assertEqual(out["summary"]["workflowDuration"]["avg"], 150.0)
-        self.assertEqual(out["summary"]["workflowDuration"]["unit"], "ms")
+        self.assertEqual(out["summary"]["workflowDuration"]["avg"], 0.15)
+        self.assertEqual(out["summary"]["workflowDuration"]["unit"], "s")
 
     def test_trace_id_requires_exact_log_match_and_no_nearest_trace_guess(self):
         requests = []
@@ -186,7 +186,7 @@ class StorageQueryTests(unittest.TestCase):
 
     def test_new_catalog_metrics_are_selectable(self):
         self.assertEqual(self.repo.METRICS["authorizationCount"], "gen_ai_agent_a2at_authorization_count_total")
-        self.assertEqual(self.repo.METRICS["authorizationDuration"], "gen_ai_agent_a2at_authorization_duration_milliseconds")
+        self.assertEqual(self.repo.METRICS["authorizationDuration"], "gen_ai_agent_a2at_authorization_duration_seconds")
         self.assertNotIn("authorizationExecuteCount", self.repo.METRICS)
         task = {"runId": "run-1", "workflowId": "w", "spanCount": 0,
                 "startedAt": "2026-11-28T00:00:00Z", "durationMs": 1000, "metricServiceNames": ["complaint-waimo"]}

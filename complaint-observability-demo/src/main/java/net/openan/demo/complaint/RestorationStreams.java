@@ -105,7 +105,6 @@ final class RestorationStreams {
         Object spanId = metadata.get("demo.source.span_id");
         if (!(traceId instanceof String trace) || !(spanId instanceof String id)) return;
         var current = io.opentelemetry.api.trace.Span.current();
-        if (!trace.equals(current.getSpanContext().getTraceId())) return;
         var source = io.opentelemetry.api.trace.SpanContext.createFromRemoteParent(trace, id,
                 io.opentelemetry.api.trace.TraceFlags.getSampled(), io.opentelemetry.api.trace.TraceState.getDefault());
         if (source.isValid()) current.addLink(source);

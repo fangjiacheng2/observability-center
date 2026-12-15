@@ -80,6 +80,24 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class StreamDisconnectAndAsyncProofTest {
 
+    @Test
+    void webhookSpanRecordsOnlySuppliedExtension() throws Exception {
+        var exported = InMemorySpanExporter.create();
+        try (var tp = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exported)).build()) {
+            var observe = newObservability(OpenTelemetrySdk.builder().setTracerProvider(tp).build());
+            var callbacks = new DiagnosisCallbacks();
+            callbacks.expect("run-push", "task-push", java.time.Duration.ofSeconds(5));
+            try (var server = HttpMockAgentServer.start("WAIMO Complaint Agent", null, 0, null, null, callbacks)) {
+                var sender = new DiagnosisWebhookSender(java.net.URI.create(server.url() + "/callbacks/diagnosis"),
+                        observe, "agent", "1", "SendMessage", "task-t");
+                sender.send(new DiagnosisCallbacks.Result("run-push", "task-push", true, "done", "a2a-task", "ctx"));
+            }
+            var span = exported.getFinishedSpanItems().stream()
+                    .filter(item -> item.getName().equals("SendPushNotification")).findFirst().orElseThrow();
+            assertEquals("task-t", span.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")));
+        }
+    }
+
     private static Observability newObservability(OpenTelemetry otel) throws Exception {
         var ctor = Observability.class.getDeclaredConstructor(OpenTelemetry.class);
         ctor.setAccessible(true);
@@ -87,19 +105,207 @@ class StreamDisconnectAndAsyncProofTest {
     }
 
     @Test
+    void clientHalfCloseStillReceivesStream() throws Exception {
+        try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             var pool = Executors.newSingleThreadExecutor()) {
+            var done = pool.submit(() -> {
+                try (var socket = server.accept()) {
+                    Flow.Publisher<String> publisher = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                        boolean sent;
+                        @Override public void request(long n) {
+                            if (!sent) { sent = true; subscriber.onNext("half-close-ok"); subscriber.onComplete(); }
+                        }
+                        @Override public void cancel() { }
+                    });
+                    HttpMockAgentServer.writeStreamingResponse(socket.getOutputStream(),
+                            new RestHandler.HTTPRestStreamingResponse(publisher), 2, TimeUnit.SECONDS);
+                }
+                return null;
+            });
+            try (var client = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort())) {
+                client.shutdownOutput();
+                String body = new String(client.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+                assertTrue(body.contains("data: half-close-ok"));
+            }
+            done.get(5, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    void idleDisconnectedPeerIsOnlyObservedAtTimeout() throws Exception {
+        try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             var pool = Executors.newSingleThreadExecutor()) {
+            var subscribed = new CountDownLatch(1);
+            var result = pool.submit(() -> {
+                try (var socket = server.accept()) {
+                    Flow.Publisher<String> silent = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                        @Override public void request(long n) { subscribed.countDown(); }
+                        @Override public void cancel() { }
+                    });
+                    try {
+                        HttpMockAgentServer.writeStreamingResponse(socket.getOutputStream(),
+                                new RestHandler.HTTPRestStreamingResponse(silent), 1, TimeUnit.SECONDS);
+                        return "completed";
+                    } catch (IOException error) { return error.getMessage(); }
+                }
+            });
+            try (var client = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort())) {
+                assertTrue(subscribed.await(5, TimeUnit.SECONDS));
+                client.setSoLinger(true, 0);
+            }
+            assertEquals("A2A stream timed out", result.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void heartbeatDetectsIdleResetWithoutMisclassifyingHalfClose() throws Exception {
+        String previous = System.getProperty("demo.stream.heartbeat.ms");
+        System.setProperty("demo.stream.heartbeat.ms", "100");
+        try (var server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+             var pool = Executors.newSingleThreadExecutor()) {
+            var subscribed = new CountDownLatch(1);
+            var cancelled = new AtomicBoolean();
+            var result = pool.submit(() -> {
+                try (var socket = server.accept()) {
+                    Flow.Publisher<String> silent = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                        @Override public void request(long n) { subscribed.countDown(); }
+                        @Override public void cancel() { cancelled.set(true); }
+                    });
+                    try {
+                        HttpMockAgentServer.writeStreamingResponse(socket.getOutputStream(),
+                                new RestHandler.HTTPRestStreamingResponse(silent), 5, TimeUnit.SECONDS);
+                        return "completed";
+                    } catch (IOException error) { return error.getMessage(); }
+                }
+            });
+            try (var client = new Socket(InetAddress.getLoopbackAddress(), server.getLocalPort())) {
+                client.setSoTimeout(2000);
+                assertTrue(subscribed.await(2, TimeUnit.SECONDS));
+                client.shutdownOutput();
+                var reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+                String line; boolean sawHeartbeat = false;
+                while ((line = reader.readLine()) != null) {
+                    if (line.equals(": keepalive")) { sawHeartbeat = true; break; }
+                }
+                assertTrue(sawHeartbeat);
+                assertFalse(cancelled.get());
+                client.setSoLinger(true, 0);
+            }
+            assertEquals("A2A stream failed", result.get(3, TimeUnit.SECONDS));
+            assertTrue(cancelled.get());
+        } finally {
+            if (previous == null) System.clearProperty("demo.stream.heartbeat.ms");
+            else System.setProperty("demo.stream.heartbeat.ms", previous);
+        }
+    }
+
+    @Test
+    void failedResponseHeadersDoNotSubscribeToOfficialStream() {
+        var subscribed = new AtomicBoolean();
+        Flow.Publisher<String> publisher = subscriber -> subscribed.set(true);
+        OutputStream failing = new OutputStream() {
+            @Override public void write(int value) throws IOException { throw new IOException("synthetic header write failure"); }
+        };
+        assertThrows(IOException.class, () -> HttpMockAgentServer.writeStreamingResponse(failing,
+                new RestHandler.HTTPRestStreamingResponse(publisher), 1, TimeUnit.SECONDS));
+        assertFalse(subscribed.get());
+    }
+
+    @Test
+    void failedHeadersCancelOfficialRestStreamAndRecordOneMetric() throws Exception {
+        var reader = InMemoryMetricReader.create();
+        var cancelled = new CountDownLatch(1);
+        var meterBuilder = SdkMeterProvider.builder().registerMetricReader(reader);
+        String endpoint = System.getenv("A2A_METRIC_TEST_OTLP_ENDPOINT");
+        if (endpoint != null && !endpoint.isBlank()) {
+            String instance = System.getenv("A2A_METRIC_TEST_INSTANCE_ID");
+            meterBuilder.setResource(io.opentelemetry.sdk.resources.Resource.getDefault().merge(
+                    io.opentelemetry.sdk.resources.Resource.create(io.opentelemetry.api.common.Attributes.of(
+                            AttributeKey.stringKey("service.name"), "a2a-header-failure-proof",
+                            AttributeKey.stringKey("service.instance.id"), instance))));
+            meterBuilder.registerMetricReader(io.opentelemetry.sdk.metrics.export.PeriodicMetricReader.builder(
+                    io.opentelemetry.exporter.otlp.metrics.OtlpGrpcMetricExporter.builder().setEndpoint(endpoint).build()).build());
+        }
+        try (var tp = SdkTracerProvider.builder().build();
+             var mp = meterBuilder.build()) {
+            var observe = newObservability(OpenTelemetrySdk.builder().setTracerProvider(tp).setMeterProvider(mp).build());
+            var state = new OfficialServerStream.State(true);
+            Flow.Publisher<StreamingEventKind> source = subscriber -> subscriber.onSubscribe(new Flow.Subscription() {
+                @Override public void request(long n) { }
+                @Override public void cancel() { cancelled.countDown(); }
+            });
+            RequestHandler raw = (RequestHandler) Proxy.newProxyInstance(RequestHandler.class.getClassLoader(),
+                    new Class<?>[]{RequestHandler.class}, (p, m, a) -> source);
+            var official = new OpenTelemetryRequestHandlerDecorator(raw, tp.get("a2a-java"),
+                    OfficialServerStream.metricAdapter(mp.get("a2a-java"), state)) { };
+            var request = FailureConcurrencyProofTest.request("headers");
+            var stream = OfficialServerStream.wrap(official.onMessageSendStream(request,
+                    new ServerCallContext(null, new HashMap<>(), Set.of())), observe, null, request, state);
+            var buildCard = HttpMockAgentServer.class.getDeclaredMethod("buildAgentCard", String.class, String.class);
+            buildCard.setAccessible(true);
+            var card = (org.a2aproject.sdk.spec.AgentCard) buildCard.invoke(null, "header-test", "http://127.0.0.1:12345");
+            var rest = new RestHandler(card, new org.a2aproject.sdk.server.AgentCardCacheMetadata(card, null), raw, Runnable::run);
+            var convert = RestHandler.class.getDeclaredMethod("createStreamingResponse", Flow.Publisher.class);
+            convert.setAccessible(true);
+            var response = (RestHandler.HTTPRestStreamingResponse) convert.invoke(rest, stream);
+            OutputStream failing = new OutputStream() {
+                @Override public void write(int value) throws IOException { throw new IOException("headers failed"); }
+            };
+            assertThrows(IOException.class, () -> HttpMockAgentServer.writeStreamingResponse(failing, response, 1, TimeUnit.SECONDS, state));
+            state.finishHttp("cancelled");
+            assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+            var points = reader.collectAllMetrics().stream().filter(m -> m.getName().equals("gen_ai.agent.a2a.streaming.duration"))
+                    .findFirst().orElseThrow().getHistogramData().getPoints();
+            assertEquals(1, points.size());
+            var point = points.iterator().next();
+            assertEquals(1, point.getCount());
+            assertEquals("cancelled", point.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome")));
+            mp.forceFlush().join(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
     void realClientDisconnectMidStreamMarksServerCancellationEndSpan() throws Exception {
+        verifyServerStream("disconnect");
+    }
+
+    @Test
+    void realClientReceivesStreamBeforeServerFailure() throws Exception {
+        verifyServerStream("error");
+    }
+
+    @Test
+    void serverStreamTimeoutCancelsUpstreamAndExportsMetric() throws Exception {
+        verifyServerStream("timeout");
+    }
+
+    private void verifyServerStream(String mode) throws Exception {
         var exported = InMemorySpanExporter.create();
+        var metrics = InMemoryMetricReader.create();
+        var meterBuilder = SdkMeterProvider.builder().registerMetricReader(metrics);
+        String endpoint = System.getenv("A2A_METRIC_TEST_OTLP_ENDPOINT");
+        if (endpoint != null && !endpoint.isBlank()) {
+            var exporter = io.opentelemetry.exporter.otlp.metrics.OtlpGrpcMetricExporter.builder().setEndpoint(endpoint).build();
+            String instanceId = System.getenv().getOrDefault("A2A_METRIC_TEST_INSTANCE_ID", java.util.UUID.randomUUID().toString());
+            System.out.println("METRIC_PROOF_INSTANCE=" + instanceId + " MODE=" + mode);
+            meterBuilder.setResource(io.opentelemetry.sdk.resources.Resource.getDefault().merge(io.opentelemetry.sdk.resources.Resource.create(
+                    io.opentelemetry.api.common.Attributes.of(AttributeKey.stringKey("service.name"), "a2a-network-server-" + mode,
+                            AttributeKey.stringKey("service.instance.id"), instanceId))));
+            meterBuilder.registerMetricReader(io.opentelemetry.sdk.metrics.export.PeriodicMetricReader.builder(exporter).build());
+        }
         try (var tp = SdkTracerProvider.builder()
                 .addSpanProcessor(new A2AStreamCancellation())
                 .addSpanProcessor(SimpleSpanProcessor.create(exported))
                 .build();
+             var mp = meterBuilder.build();
              var serverSocket = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))) {
-            var otel = OpenTelemetrySdk.builder().setTracerProvider(tp).build();
+            var otel = OpenTelemetrySdk.builder().setTracerProvider(tp).setMeterProvider(mp).build();
             var observe = newObservability(otel);
             var firstEventSent = new CountDownLatch(1);
             var clientClosed = new CountDownLatch(1);
             var upstreamCancelled = new AtomicBoolean();
             var serverError = new AtomicReference<Throwable>();
+            var streamFailure = new AtomicReference<IOException>();
             var buildCard = HttpMockAgentServer.class.getDeclaredMethod("buildAgentCard", String.class, String.class);
             buildCard.setAccessible(true);
             var card = (org.a2aproject.sdk.spec.AgentCard) buildCard.invoke(null, "dc-agent", "http://127.0.0.1:" + serverSocket.getLocalPort());
@@ -115,10 +321,12 @@ class StreamDisconnectAndAsyncProofTest {
                             subscriber.onNext(new TaskStatusUpdateEvent(
                                     "task-dc-1", new TaskStatus(TaskState.TASK_STATE_WORKING), "ctx-dc-1", null));
                         } else {
+                            if (mode.equals("timeout")) return;
                             // Wait until client has closed the TCP socket, then emit until write fails and cancels upstream.
                             try { clientClosed.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { }
                             if (!cancelled.get()) {
-                                subscriber.onNext(new TaskStatusUpdateEvent(
+                                if (mode.equals("error")) subscriber.onError(new IllegalStateException("synthetic stream failure"));
+                                else subscriber.onNext(new TaskStatusUpdateEvent(
                                         "task-dc-1", new TaskStatus(TaskState.TASK_STATE_WORKING), "ctx-dc-1", null));
                             }
                         }
@@ -135,18 +343,21 @@ class StreamDisconnectAndAsyncProofTest {
                     (p, m, a) -> "onMessageSendStream".equals(m.getName()) ? publisher : null);
             var enriched = A2AServerSpanEnricher.wrap(raw, observe,
                     (op, req) -> Map.of("operation.name", op, "extension.name", "notification-t"));
-            var official = new OpenTelemetryRequestHandlerDecorator(enriched, tp.get("a2a-java")) { };
+            var official = new OpenTelemetryRequestHandlerDecorator(enriched, tp.get("a2a-java"), OfficialServerStream.metricAdapter(mp.get("a2a-java"))) { };
 
             ExecutorService pool = Executors.newSingleThreadExecutor();
             var serverFinished = new CountDownLatch(1);
             try {
                 pool.submit(() -> {
                     try (Socket conn = serverSocket.accept()) {
+                        var request = MessageSendParams.builder().message(Message.builder().messageId("disconnect")
+                                .role(Message.Role.ROLE_USER).parts(List.of(new TextPart("synthetic")))
+                                .metadata(Map.of("demo.extension.name", "notification-t")).build()).build();
                         var stream = OfficialServerStream.wrap(
                                 official.onMessageSendStream(
-                                        FailureConcurrencyProofTest.request("disconnect"),
+                                        request,
                                         new ServerCallContext(null, new HashMap<>(), Set.of())),
-                                observe, card, FailureConcurrencyProofTest.request("disconnect"),
+                                observe, card, request,
                                 new OfficialServerStream.State());
                         Flow.Publisher<String> sse = downstream -> stream.subscribe(new Flow.Subscriber<>() {
                             @Override public void onSubscribe(Flow.Subscription s) { downstream.onSubscribe(s); }
@@ -157,9 +368,11 @@ class StreamDisconnectAndAsyncProofTest {
                         try {
                             HttpMockAgentServer.writeStreamingResponse(
                                     conn.getOutputStream(),
-                                    new RestHandler.HTTPRestStreamingResponse(sse));
+                                    new RestHandler.HTTPRestStreamingResponse(sse),
+                                    mode.equals("timeout") ? 1 : HttpMockAgentServer.STREAM_TIMEOUT_SECONDS,
+                                    TimeUnit.SECONDS);
                         } catch (IOException expectedDisconnect) {
-                            // Expected when client closes socket mid-stream.
+                            streamFailure.set(expectedDisconnect);
                         }
                     } catch (Throwable unexpected) {
                         serverError.set(unexpected);
@@ -178,12 +391,17 @@ class StreamDisconnectAndAsyncProofTest {
                     }
                     assertNotNull(line);
                     assertTrue(firstEventSent.await(5, TimeUnit.SECONDS));
-                    // Abruptly close client TCP socket mid-stream.
-                    client.setSoLinger(true, 0);
+                    if (mode.equals("disconnect")) client.setSoLinger(true, 0);
+                    else {
+                        clientClosed.countDown();
+                        while (reader.readLine() != null) { }
+                    }
                 }
                 clientClosed.countDown();
                 assertTrue(serverFinished.await(10, TimeUnit.SECONDS));
                 assertNull(serverError.get());
+                assertNotNull(streamFailure.get());
+                if (mode.equals("timeout")) assertEquals("A2A stream timed out", streamFailure.get().getMessage());
             } finally {
                 pool.shutdownNow();
             }
@@ -192,12 +410,25 @@ class StreamDisconnectAndAsyncProofTest {
             var spans = exported.getFinishedSpanItems();
             var entry = spans.stream().filter(s -> s.getName().equals("SendStreamingMessage") && s.getKind() == SpanKind.SERVER).findFirst().orElseThrow();
             var end = spans.stream().filter(s -> s.getName().equals("SendStreamingMessage-end") && s.getKind() == SpanKind.SERVER).findFirst().orElseThrow();
-            assertTrue(upstreamCancelled.get(), "upstream subscription should be cancelled after client disconnect");
+            assertEquals(!mode.equals("error"), upstreamCancelled.get());
             assertEquals("notification-t", entry.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")));
-            assertEquals(StatusCode.OK, end.getStatus().getStatusCode());
-            assertEquals(Boolean.TRUE, end.getAttributes().get(AttributeKey.booleanKey("a2a.stream.cancelled")));
+            assertEquals(mode.equals("error") ? StatusCode.ERROR : StatusCode.OK, end.getStatus().getStatusCode());
+            assertEquals(!mode.equals("error") ? Boolean.TRUE : null, end.getAttributes().get(AttributeKey.booleanKey("a2a.stream.cancelled")));
+            assertEquals("notification-t", end.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")));
+            assertTrue(spans.stream().filter(s -> s.getName().equals("SendStreamingMessage-event"))
+                    .anyMatch(s -> "notification-t".equals(s.getAttributes().get(
+                            AttributeKey.stringKey("gen_ai.agent.a2at.extension.name")))));
             assertEquals("SendStreamingMessage", end.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2a.operation.name")));
             assertTrue(end.getLinks().stream().anyMatch(link -> link.getSpanContext().getSpanId().equals(entry.getSpanId())));
+            var metric = metrics.collectAllMetrics().stream().filter(m -> m.getName().equals("gen_ai.agent.a2a.streaming.duration")).findFirst().orElseThrow();
+            var points = metric.getHistogramData().getPoints();
+            assertEquals(1, points.size());
+            var point = points.iterator().next();
+            assertEquals(1, point.getCount());
+            assertEquals(mode.equals("error") ? "error" : mode.equals("timeout") ? "timeout" : null, point.getAttributes().get(AttributeKey.stringKey("error.type")));
+            assertEquals(mode.equals("disconnect") ? "cancelled" : mode, point.getAttributes().get(AttributeKey.stringKey("a2a.stream.outcome")));
+            assertEquals("SendStreamingMessage", point.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.a2a.operation.name")));
+            mp.forceFlush().join(10, TimeUnit.SECONDS);
         }
     }
 

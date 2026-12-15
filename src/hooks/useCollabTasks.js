@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from 'react';
 import { getObsConfig, isObsApiConfigured, loadRuntimeConfig } from '../lib/config';
 import { createObsClient } from '../services/obs-api';
 import { buildCharts, buildListMeta, buildListTask, buildTask } from '../services/obs-adapter';
+import { fetchRunMetrics } from '../services/prom-query';
 
 // 单次加载的运行条数上限：防止接口异常（游标不前进）时无限翻页
 const MAX_LIST_ROWS = 5000;
@@ -97,8 +98,14 @@ export function useCollabTasks() {
         reload();
     }, [reload]);
 
-    /** 拉取某个运行的详情（trace / logs / metrics 并行）。标识用 traceId（每次执行的 trace 唯一）。 */
-    const loadDetail = useCallback(async (id) => {
+    /**
+     * 拉取某个运行的详情（trace / logs / metrics 并行）。标识用 traceId（每次执行的 trace 唯一）。
+     * metrics 走 run 窗口（windowMin:0）并经 fetchRunMetrics 预填指标卡快照缓存：
+     * 页面渲染后卡片 0 请求直接取数，不再发第二次 metrics 查询。
+     * 预取缓存键必须用 runId（卡片 useRunMetric 取 task.runId 查缓存），故由调用方
+     * 一并传入；列表行缺 runId 时退回 traceId（缓存不命中，卡片会再查一次，同旧行为）。
+     */
+    const loadDetail = useCallback(async (id, prefetchRunId) => {
         const my = ++seq.current;
         setDetail({ loading: true, error: null, task: null, id });
         if (!isObsApiConfigured()) {
@@ -113,7 +120,7 @@ export function useCollabTasks() {
                 client.getWorkflow(id),
                 client.getTrace(id),
                 client.getLogs(id, { limit: 200 }),
-                client.getMetrics(id, { windowMin: 5, step: '15s' }),
+                fetchRunMetrics(client, prefetchRunId || id),
             ]);
             if (my !== seq.current) return;
             const task = buildTask(summary, trace, logs, metrics);

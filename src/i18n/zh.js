@@ -134,6 +134,7 @@ export const zh = {
     'ov.exec.business': '业务观测',
     'ov.exec.businessTitle': '查看业务观测：工作流执行、协商与通知、Token 用量',
     'ov.exec.note': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号，点击「{button}」进入业务指标页面。',
+    'ov.exec.noteRaw': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号。',
 
     /* ── 业务观测页面 ── */
     'bv.back': '‹ 返回列表',
@@ -507,7 +508,7 @@ export const zh = {
     'rs.mv.wf24hTitle': '近 24h · 同类型工作流耗时',
     'rs.mv.wf24hLoading': '正在查询近 24h…',
     'rs.mv.wf24hEmpty': '近 24h 无本类型观测。',
-    'rs.mv.wf24hStats': '执行 {n} 次 · 平均 {avg} ms',
+    'rs.mv.wf24hStats': '执行 {n} 次 · 平均 {avg} s',
     'rs.mv.wfStatus.running': '运行中',
     'rs.mv.wfCnt24hTitle': '近 24h · 所有类型工作流状态数量分布',
     'rs.mv.wfCnt24hEmpty': '近 24h 无工作流观测。',

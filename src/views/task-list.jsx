@@ -24,6 +24,8 @@ const COLUMN_PERCENTS = Object.fromEntries(COLUMNS.map((column) => [column.key, 
 const COLUMN_STORAGE_KEY = 'openan.observation-center.task-list.columnPercents';
 // 与 index.css 中 .obs-task-list 的 column-gap 保持一致
 const COLUMN_GAP = '8px';
+/** 执行列表操作列里的「业务观测」入口暂时隐藏；恢复入口时改为 true。 */
+const BUSINESS_ENTRY_SHOWN = false;
 
 /** 除最后一列外，每列的宽度里都留出一个列间距，所以各列百分比加上列间距正好占满表格宽度。 */
 function buildGridTemplate(widths) {
@@ -526,7 +528,9 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                                         <span className="obs-task-dur">{tTokens != null ? fmtInt(tTokens) : '—'}</span>
                                         <span className="obs-task-actions">
                                             <button type="button" className="obs-btn obs-task-action" onClick={(e) => { e.stopPropagation(); onOpen(row); }} title={t('ov.exec.rawSignalsTitle')}>{t('ov.exec.rawSignals')}</button>
-                                            <button type="button" className="obs-btn obs-task-action obs-task-action-biz" onClick={(e) => { e.stopPropagation(); onOpenBusiness(row); }} title={t('ov.exec.businessTitle')}>{t('ov.exec.business')}</button>
+                                            {BUSINESS_ENTRY_SHOWN && (
+                                                <button type="button" className="obs-btn obs-task-action obs-task-action-biz" onClick={(e) => { e.stopPropagation(); onOpenBusiness(row); }} title={t('ov.exec.businessTitle')}>{t('ov.exec.business')}</button>
+                                            )}
                                         </span>
                                     </div>
                                 );
@@ -534,7 +538,9 @@ export function TaskListView({ loading, error, dataset, onOpen, onOpenBusiness, 
                             {filtered.length === 0 && <div className="obs-list-empty"><p>{t('ov.exec.noMatch')}</p></div>}
                         </div>
                     </div>
-                    <div className="obs-panel-note">{t('ov.exec.note', { shown: filtered.length, total, button: t('ov.exec.business') })}</div>
+                    <div className="obs-panel-note">{BUSINESS_ENTRY_SHOWN
+                        ? t('ov.exec.note', { shown: filtered.length, total, button: t('ov.exec.business') })
+                        : t('ov.exec.noteRaw', { shown: filtered.length, total })}</div>
                 </div>
                 </>
             )}

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { agentLabel, listSeparator, t } from '../i18n';
 import { fmtMs } from '../lib/format';
 import { deriveAgentTopology, layerGraph } from '../services/agent-topology';
+import { isA2aProtocolSpan } from '../services/trace-metrics';
 
 /**
  * 协作拓扑图：分层 DAG 布局（层级由真实 span 跨 service 父子链推导）。
@@ -21,11 +22,15 @@ function shortNameOf(svc) {
     return first || svc;
 }
 
-/** service -> 该服务 spans 里出现过的 gen_ai.agent.name 集合（用于 token/步骤归属） */
+/** service -> 该服务的 Agent 名集合（token/步骤归属）。
+ *  CLIENT 协议 Span 上的 gen_ai.agent.name 是被调用的远端 Agent，不是发起方自己
+ *  （trace-metrics callerAgentOf 同口径），必须排除——否则被委派 Agent 的 token
+ *  会被加进发起方节点（如 waimo 节点 = WAIMO + Transport 的和）。 */
 function agentNamesOf(spans, svc) {
     const names = new Set();
     for (const s of spans) {
         if (s.service !== svc) continue;
+        if (s.kind === 'CLIENT' && isA2aProtocolSpan(s)) continue;
         const n = s.tags['gen_ai.agent.name'];
         if (n) names.add(n);
     }
@@ -65,8 +70,8 @@ function deriveTopology(spans) {
         return { from, to, ...e };
     });
 
-    const { layers } = layerGraph(services, edges);
-    return { services, layers, edges };
+    const { layers, backEdges } = layerGraph(services, edges);
+    return { services, layers, edges, backEdges };
 }
 
 /** token 指标按 Agent 汇总：agent 显示名 -> {input, output} */
@@ -101,7 +106,7 @@ function stepsOf(spans, svc) {
 
 export function TopologyGraph({ task }) {
     const spans = task.trace?.spans || [];
-    const { services, layers, edges } = deriveTopology(spans);
+    const { services, layers, edges, backEdges } = deriveTopology(spans);
     const tokens = tokenByAgent(task.signals);
     const svgRef = useRef(null);
     const dragRef = useRef(null);
@@ -112,18 +117,24 @@ export function TopologyGraph({ task }) {
     const ROW_H = 128;
     // 节点边框有一半画在矩形外面，画布上下各留 1 个单位，避免边框被裁掉；除此之外不留空白
     const MARGIN = 1;
+    // 回边（layerGraph 判定的指回上游调用）：走画布上方预留带里的弧线，每条一条纵带。
+    // 旧版从源底边直连目标顶边，向上穿过源自身和中间各层节点，这是「边遮挡节点」的主因。
+    const isBack = (e) => backEdges.has(`${e.from}->${e.to}`);
+    const backList = edges.filter(isBack);
+    const backIndex = new Map(backList.map((e, i) => [`${e.from}->${e.to}`, i]));
+    const TOP = backList.length ? 44 + (backList.length - 1) * 18 : MARGIN;
     const layerCount = Math.max(layers.length, 1);
     // 画布高度到最后一行节点的底边为止，最后一行不再按整行高度计算
-    const H = (layerCount - 1) * ROW_H + NODE_H + MARGIN * 2;
+    const H = TOP + (layerCount - 1) * ROW_H + NODE_H + MARGIN;
     const W = Math.max(560, Math.max(...layers.map((row) => row.length), 1) * (NODE_W + 70) + 60);
 
-    // 自动布局位置：层内均分，第一行紧贴画布顶部
+    // 自动布局位置：层内均分，第一行从回边弧线预留带下方开始
     const autoPos = new Map();
     layers.forEach((row, l) => {
         row.forEach((svc, i) => {
             autoPos.set(svc, {
                 x: (W / (row.length + 1)) * (i + 1) - NODE_W / 2,
-                y: MARGIN + l * ROW_H,
+                y: TOP + l * ROW_H,
             });
         });
     });
@@ -149,7 +160,10 @@ export function TopologyGraph({ task }) {
     };
     const endDrag = () => { dragRef.current = null; };
 
-    // 边几何：源节点底边中点 -> 目标节点顶边中点；标签放在靠近目标端 72% 处，同源多条边左右交错
+    // 边几何：非回边按两节点相对位置选锚点（自动布局下恒为向下 = 源底边中点 → 目标顶边中点，
+    // 拖动后按上下/并排换顶底/左右侧锚点，保证不穿过节点自身）；标签放两锚点连线中点
+    // （向下边的中点落在层间通道内，通道无节点）；同源多条边左右交错。
+    // 回边走画布上方预留带的虚线弧线（同业务观测页 AgentTopologyGraph 的画法）。
     const nodeCenter = (pos) => ({ cx: pos.x + NODE_W / 2, top: pos.y, bottom: pos.y + NODE_H });
     const bySource = new Map();
     edges.forEach((e) => {
@@ -180,14 +194,12 @@ export function TopologyGraph({ task }) {
 
                 {edges.map((e) => {
                     const posOf = (svc) => dragPos[svc] || autoPos.get(svc);
-                    const from = nodeCenter(posOf(e.from));
-                    const to = nodeCenter(posOf(e.to));
+                    const fromPos = posOf(e.from);
+                    const toPos = posOf(e.to);
+                    const from = nodeCenter(fromPos);
+                    const to = nodeCenter(toPos);
                     const idx = (bySource.get(e.from) || []).indexOf(e);
                     const stagger = (idx - ((bySource.get(e.from) || []).length - 1) / 2) * 34;
-                    const x1 = from.cx, y1 = from.bottom;
-                    const x2 = to.cx + stagger * 0.4, y2 = to.top;
-                    const lx = x1 + (x2 - x1) * 0.72 + stagger;
-                    const ly = y1 + (y2 - y1) * 0.72;
                     const err = e.errors > 0;
                     const exts = e.exts.size ? [...e.exts].join(listSeparator()) : '';
                     const title = t('rs.topo.edgeTitle', {
@@ -198,6 +210,51 @@ export function TopologyGraph({ task }) {
                         avg: fmtMs(e.count ? e.totalMs / e.count : 0),
                         spans: e.spans,
                     }) + (exts ? t('rs.topo.edgeExts', { exts }) : '');
+                    const label = `×${e.count} · ${fmtMs(e.count ? e.totalMs / e.count : 0)}${e.errors ? ` · ✕${e.errors}` : ''}`;
+
+                    if (isBack(e)) {
+                        // 回边弧线：源顶边中点 → 上方预留带 → 目标顶边中点；同列时左偏出弧
+                        const x1 = from.cx;
+                        const x2 = to.cx;
+                        const y1 = from.top;
+                        const y2 = to.top;
+                        const lift = Math.min(y1, y2) - 40 - backIndex.get(`${e.from}->${e.to}`) * 18;
+                        const bend = x1 === x2 ? -70 : 0;
+                        return (
+                            <g key={`${e.from}->${e.to}`}>
+                                <title>{title}</title>
+                                <path
+                                    d={`M${x1} ${y1} C ${x1 + bend} ${lift}, ${x2 + bend} ${lift}, ${x2} ${y2}`}
+                                    fill="none"
+                                    stroke={err ? '#dc2626' : '#2563eb'} strokeWidth={err ? 2 : 1.6}
+                                    strokeDasharray="5 4"
+                                    markerEnd={err ? 'url(#obs-arrow-back)' : 'url(#obs-arrow)'} opacity="0.85"
+                                />
+                                <text x={(x1 + x2) / 2 + bend / 2} y={lift + 12} textAnchor="middle" className="obs-topo-edge-label" fill={err ? '#dc2626' : 'currentColor'}>
+                                    {label}
+                                </text>
+                            </g>
+                        );
+                    }
+
+                    let x1, y1, x2, y2;
+                    if (toPos.y >= fromPos.y + NODE_H) {
+                        // 目标在下方：底 → 顶（自动布局的常态）
+                        x1 = from.cx; y1 = from.bottom;
+                        x2 = to.cx + stagger * 0.4; y2 = to.top;
+                    } else if (toPos.y + NODE_H <= fromPos.y) {
+                        // 目标在上方（拖动后）：顶 → 底，不从自己身体里穿出去
+                        x1 = from.cx; y1 = from.top;
+                        x2 = to.cx + stagger * 0.4; y2 = to.bottom;
+                    } else {
+                        // 并排（拖动后）：就近侧边相连
+                        const right = to.cx >= from.cx;
+                        x1 = right ? fromPos.x + NODE_W : fromPos.x; y1 = fromPos.y + NODE_H / 2;
+                        x2 = right ? toPos.x : toPos.x + NODE_W; y2 = toPos.y + NODE_H / 2;
+                    }
+                    // 标签在两锚点连线中点：向下边落在层间通道（无节点），并排边落在两节点之间
+                    const lx = x1 + (x2 - x1) * 0.72 + stagger;
+                    const ly = (y1 + y2) / 2;
                     return (
                         <g key={`${e.from}->${e.to}`}>
                             <title>{title}</title>
@@ -207,7 +264,7 @@ export function TopologyGraph({ task }) {
                                 markerEnd={err ? 'url(#obs-arrow-back)' : 'url(#obs-arrow)'} opacity="0.85"
                             />
                             <text x={lx} y={ly} textAnchor="middle" className="obs-topo-edge-label" fill={err ? '#dc2626' : 'currentColor'}>
-                                ×{e.count} · {fmtMs(e.count ? e.totalMs / e.count : 0)}{e.errors ? ` · ✕${e.errors}` : ''}
+                                {label}
                             </text>
                         </g>
                     );

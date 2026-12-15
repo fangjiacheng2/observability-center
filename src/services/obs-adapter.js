@@ -319,6 +319,15 @@ export function buildTask(summary, trace, logs, metrics) {
     const traceMetrics = resolveBusinessMetrics(deriveBusinessMetrics(spans), { agents: psopAgents });
     const agents = traceMetrics.agents;
     const tokens = traceMetrics.tokens;
+    // Metric token：Prometheus 的 gen_ai_client_inference_usage_*_tokens_total，
+    // 取每条 series 最后一个采样值求和（与 Metric 页签 SpecMetricCard 同一数据源）
+    const metricTokenTotal = sumMetricTokens(metrics?.signals);
+    // Trace token：trace span 上 gen_ai.usage.* 的总和
+    const traceTokenTotal = tokens.reduce((a, tk) => a + tk.tokens, 0);
+    // 详情页 token 总数 = trace token + metric token；两者都无时为 undefined
+    const tokenTotal = (traceTokenTotal > 0 || metricTokenTotal > 0)
+        ? traceTokenTotal + metricTokenTotal
+        : undefined;
 
     const agentsStats = {};
     for (const s of spans) {
@@ -354,6 +363,7 @@ export function buildTask(summary, trace, logs, metrics) {
         steps,
         substeps: traceMetrics.substeps,
         tokens,
+        tokenTotal,
         spanCount: summary.spanCount ?? spans.length,
         trace: {
             traceID: summary.traceId || spans[0]?.traceID || '',
@@ -555,6 +565,27 @@ export function sumListTokens(tokens) {
     return values.length ? values.reduce((a, v) => a + v, 0) : undefined;
 }
 
+/**
+ * Metric token 总数：从 getMetrics 响应的 signals 里取
+ * gen_ai_client_inference_usage_{input,output}_tokens_total 每条 series 的
+ * 最后一个采样值求和。Prometheus 无数据时返回 0。
+ */
+export function sumMetricTokens(signals) {
+    let total = 0;
+    for (const sg of signals || []) {
+        const name = sg.metric || '';
+        if (!/_tokens_total$/.test(name)) continue;
+        for (const ser of sg.series || []) {
+            const vals = ser.values || [];
+            if (!vals.length) continue;
+            const last = vals[vals.length - 1];
+            const v = Array.isArray(last) ? Number(last[1]) : Number(last.value);
+            if (Number.isFinite(v)) total += v;
+        }
+    }
+    return total;
+}
+
 /** 列表页用：把列表项映射为行摘要（不拉详情，保证列表快速）。 */
 export function buildListTask(it) {
     return {
@@ -573,7 +604,13 @@ export function buildListTask(it) {
         stepCount: typeof it.stepCount === 'number' ? it.stepCount : undefined,   // 本次执行实际执行的步骤数（来自运行报告）
         steps: Array.isArray(it.steps) ? it.steps : undefined,
         automated: typeof it.automated === 'boolean' ? it.automated : undefined,   // 执行级自动化标记；接口未返回时为 undefined
-        tokenTotal: sumListTokens(it.tokens),                                     // tokens 字段里发起方和接收方两侧的输入输出之和；没有数据时为 undefined
+        tokenTotal: (() => {
+            const trace = sumListTokens(it.tokens);
+            const metric = typeof it.metricTokens === 'number' ? it.metricTokens
+                : (it.tokens && typeof it.tokens.metricTokens === 'number' ? it.tokens.metricTokens : 0);
+            if (typeof trace === 'number' || metric > 0) return (trace || 0) + metric;
+            return undefined;
+        })(),                                     // tokens 字段里发起方和接收方两侧的输入输出之和；没有数据时为 undefined
         _summary: true,
     };
 }

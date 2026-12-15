@@ -267,3 +267,6 @@ bash scripts/linux/demo.sh storage stop
 ```
 
 更多细节：[Demo 运行机制](docs/DEMO_RUNTIME_GUIDE.md)、[分层 PSOP 说明](docs/LAYERED_PSOP_REFACTOR_PLAN.md)、[本地存储查看指南](docs/LOCAL_STORAGE_VIEWING.md) 和 [Query Service](../observability-query-service/README.md)。
+
+
+耗时指标使用秒。`sdk-lock.json` 暂时锁定已推送到 fork 的 SDK 提交；SDK 修改合入主仓后，将仓库地址切回主仓并重新生成指标目录。

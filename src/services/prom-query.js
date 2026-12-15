@@ -39,16 +39,29 @@ export const METRIC_RETENTION_MS = 48 * 60 * 60 * 1000;
  * 重选同一 run 直接命中（0 请求）。失败不缓存，下次挂载即重试。
  * windowMin: 0 覆盖 obs-api 默认注入的 5 分钟固定窗 → 服务端 _metric_window 走
  * run 窗口分支（startedAt-15s ~ startedAt+duration+30s）；step 沿用 obs-api 默认 15s。
+ * 请求统一经 fetchRunMetrics 发出：详情加载（useCollabTasks loadDetail）与卡片快照
+ * 共用同一次 getMetrics——点开详情不再查两遍（原先 loadDetail 一次 windowMin:5、
+ * 快照一次 windowMin:0，参数不同缓存不互通）。
  */
 const SNAPSHOT_TTL_MS = 60_000;
-const snapshotCache = new Map(); // runId → { promise, ts }
+const snapshotCache = new Map(); // runId → { raw, ts }
+
+/**
+ * 发起/复用 run 级 metrics 请求（windowMin: 0），返回原始响应 promise。
+ * loadDetail 与 loadRunSnapshot 共用：同一 run 60s 内只发一次。
+ */
+export function fetchRunMetrics(client, runId) {
+    const hit = snapshotCache.get(runId);
+    if (hit && Date.now() - hit.ts < SNAPSHOT_TTL_MS) return hit.raw;
+    if (snapshotCache.size > 20) snapshotCache.clear();
+    const entry = { raw: client.getMetrics(runId, { windowMin: 0 }), ts: Date.now() };
+    entry.raw.catch(() => snapshotCache.delete(runId)); // 传输失败不缓存；软错误（res.error）由 loadRunSnapshot 清
+    snapshotCache.set(runId, entry);
+    return entry.raw;
+}
 
 function loadRunSnapshot(client, runId) {
-    const hit = snapshotCache.get(runId);
-    if (hit && Date.now() - hit.ts < SNAPSHOT_TTL_MS) return hit.promise;
-    if (snapshotCache.size > 20) snapshotCache.clear();
-    const entry = { promise: null, ts: Date.now() };
-    entry.promise = client.getMetrics(runId, { windowMin: 0 })
+    return fetchRunMetrics(client, runId)
         .then((res) => {
             if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
             const byMetric = new Map();
@@ -61,8 +74,6 @@ function loadRunSnapshot(client, runId) {
             snapshotCache.delete(runId);
             throw e;
         });
-    snapshotCache.set(runId, entry);
-    return entry.promise;
 }
 
 /**
@@ -500,7 +511,7 @@ export function dimTabLabel(metric, label) {
 
 /** 桶列头：下边界显示层取整（数据不动，设计 §4.2）。 */
 export function bucketHeader(lower) {
-    const num = lower >= 10000 ? `${Math.round(lower / 1000)}k` : lower >= 100 ? Math.round(lower) : Math.round(lower * 10) / 10;
+    const num = lower >= 10000 ? `${Math.round(lower / 1000)}k` : lower >= 100 ? Math.round(lower) : lower >= 1 ? Math.round(lower * 10) / 10 : Number(lower.toPrecision(3));
     return `≥${num}`;
 }
 
@@ -511,7 +522,7 @@ const MAX_COLS = 10;
  * 显示网格：bucketGridCells（min-scale 归并）之上逐级粗化。
  * 粗化 = 格宽 ×2（native 网格族降一档，2^(k/32) 与 2^(k/16) 边界嵌套），
  * 归并即相邻格计数相加——无损、确定性、跨 run 稳定。
- * 条件 = 列数超上限，或相邻列显示标签重复：bucketHeader 是绝对取整粒度（<100 保留 1 位小数），
+ * 条件 = 列数超上限，或相邻列显示标签重复：bucketHeader 是绝对取整粒度（小于 1 时保留 3 位有效数字），
  * 而桶下界是等比数列；数据集中时桶距小于取整粒度，多个真实不同的下界会显示成同一个数
  * （如 ≥0.2 ×4），此时继续翻倍桶距直到标签互不相同。
  */

@@ -242,6 +242,8 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
         long streamStarted = System.nanoTime();
         AtomicReference<Throwable> streamFailure = new AtomicReference<>();
         AtomicReference<EventKind> lastEvent = new AtomicReference<>();
+        Object extension = params.message() != null && params.message().metadata() != null
+                ? params.message().metadata().get("demo.extension.name") : null;
         List<ClientEvent> events = java.util.Collections.synchronizedList(new ArrayList<>());
         CountDownLatch completed = new CountDownLatch(1);
         CountDownLatch streamClosed = new CountDownLatch(1);
@@ -258,7 +260,10 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
                 try {
                     if (observe != null && update instanceof EventKind value) {
                         lastEvent.set(value);
-                        var span = observe.borrowA2ASpan(Span.current(), "SendStreamingMessage-event", Map.of());
+                        Map<String, Object> extensionAttrs = extension instanceof String name && !name.isBlank()
+                                ? Map.of("extension.name", name) : Map.of();
+                        var span = observe.borrowA2ASpan(Span.current(), "SendStreamingMessage-event", extensionAttrs);
+                        observe.enrichA2ASpan(Span.current(), "SendStreamingMessage-event", extensionAttrs);
                         if (span != null) recordClientResponse(agentCard, "SendStreamingMessage-event", params, value, span);
                     }
                     ClientEvent event = toClientEvent((EventKind) update);
@@ -284,6 +289,7 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
             if (observe != null) {
                 Map<String, Object> values = new LinkedHashMap<>();
                 values.put("operation.name", "SendStreamingMessage");
+                if (extension instanceof String name && !name.isBlank()) values.put("extension.name", name);
                 if (error != null) values.put("error.type", error.getClass().getName());
                 else if (lastEvent.get() != null) values.put("response", A2AObservationAttributes.response(lastEvent.get()));
                 observe.enrichA2ASpan(Span.current(), "SendStreamingMessage-end", values);

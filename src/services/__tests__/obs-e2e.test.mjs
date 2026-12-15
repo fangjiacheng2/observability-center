@@ -5,6 +5,7 @@ import { getObsConfig, isObsApiConfigured } from '../../lib/config.js';
 import { createObsClient } from '../obs-api.js';
 import { buildTask, buildListTask, buildListMeta, buildCharts } from '../obs-adapter.js';
 import { resolveMetricCharts, toLineChart, toHistogram, metricAvailability } from '../metric-map.js';
+import { fetchRunMetrics } from '../prom-query.js';
 import { METRIC_GROUPS } from '../../metric-catalog.generated.js';
 
 // --- IP is injected from OUTSIDE the code, exactly like a deployment would ---
@@ -48,8 +49,10 @@ check('list -> meta aggregates', meta.total === list.aggregates.total && typeof 
 
 const runId = list.items[0].runId;
 const t0 = Date.now();
+// metrics 走生产入口 fetchRunMetrics（windowMin:0 → 服务端 run 窗口分支），
+// 与 loadDetail/指标卡快照同一条路径，而非已废弃的 5 分钟固定窗直查
 const [summary, trace, logs, metrics] = await Promise.all([
-    client.getWorkflow(runId), client.getTrace(runId), client.getLogs(runId, { limit: 200 }), client.getMetrics(runId, { windowMin: 5, step: '15s' }),
+    client.getWorkflow(runId), client.getTrace(runId), client.getLogs(runId, { limit: 200 }), fetchRunMetrics(client, runId),
 ]);
 const elapsed = Date.now() - t0;
 check('detail: 4 endpoints fetched in parallel', [summary, trace, logs, metrics].every((x) => x && typeof x === 'object'), `${elapsed}ms`);

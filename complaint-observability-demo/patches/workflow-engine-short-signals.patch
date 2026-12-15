@@ -16,6 +16,17 @@ index edbc5da..629ab41 100644
 @@ -78 +78 @@ public final class WorkflowObservability {
 -        "gen_ai.agent.a2at.step",
 +        "step",
+@@ -89 +89 @@
+-    observe.metric("step.duration", elapsedMillis(step.startedNanos), metricAttributes);
++    observe.metric("step.duration", elapsedSeconds(step.startedNanos), metricAttributes);
 @@ -121 +121 @@ public final class WorkflowObservability {
 -        "gen_ai.agent.a2at.workflow",
 +        "workflow",
+@@ -127 +127 @@
+-    observe.metric("workflow.duration", elapsedMillis(workflowStartedNanos), metric);
++    observe.metric("workflow.duration", elapsedSeconds(workflowStartedNanos), metric);
+@@ -177,2 +177,2 @@
+-  private static long elapsedMillis(long startedNanos) {
+-    return java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedNanos);
++  private static double elapsedSeconds(long startedNanos) {
++    return (System.nanoTime() - startedNanos) / 1_000_000_000.0;

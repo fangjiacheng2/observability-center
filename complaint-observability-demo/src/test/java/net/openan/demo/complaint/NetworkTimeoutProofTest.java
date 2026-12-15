@@ -33,7 +33,14 @@ class NetworkTimeoutProofTest {
  @org.junit.jupiter.api.RepeatedTest(3) void streamReadTimeout() throws Exception {
 
   var exported=InMemorySpanExporter.create(); var reader=InMemoryMetricReader.create();
-  try(var provider=SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exported)).build(); var meter=SdkMeterProvider.builder().registerMetricReader(reader).build(); var socket=new ServerSocket(0,20,InetAddress.getByName("127.0.0.1"))) {
+  var meterBuilder=SdkMeterProvider.builder().registerMetricReader(reader);
+  String endpoint=System.getenv("A2A_METRIC_TEST_OTLP_ENDPOINT");
+  if (endpoint != null && !endpoint.isBlank()) {
+   var exporter=io.opentelemetry.exporter.otlp.metrics.OtlpGrpcMetricExporter.builder().setEndpoint(endpoint).build();
+   meterBuilder.setResource(io.opentelemetry.sdk.resources.Resource.getDefault().merge(io.opentelemetry.sdk.resources.Resource.create(io.opentelemetry.api.common.Attributes.of(io.opentelemetry.api.common.AttributeKey.stringKey("service.name"),"a2a-network-timeout-proof",io.opentelemetry.api.common.AttributeKey.stringKey("service.instance.id"),UUID.randomUUID().toString()))));
+   meterBuilder.registerMetricReader(io.opentelemetry.sdk.metrics.export.PeriodicMetricReader.builder(exporter).build());
+  }
+  try(var provider=SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exported)).build(); var meter=meterBuilder.build(); var socket=new ServerSocket(0,20,InetAddress.getByName("127.0.0.1"))) {
    var otel=OpenTelemetrySdk.builder().setTracerProvider(provider).setMeterProvider(meter).build();
    var ctor=net.openan.observability.Observability.class.getDeclaredConstructor(OpenTelemetry.class);ctor.setAccessible(true);var observe=ctor.newInstance(otel);
    var method=HttpMockAgentServer.class.getDeclaredMethod("buildAgentCard",String.class,String.class);method.setAccessible(true);var card=(org.a2aproject.sdk.spec.AgentCard)method.invoke(null,"timeout-agent","http://127.0.0.1:"+socket.getLocalPort());
@@ -54,6 +61,7 @@ class NetworkTimeoutProofTest {
    var metric=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.client.operation.duration")).findFirst().orElseThrow();
    assertEquals(1,metric.getHistogramData().getPoints().stream().mapToLong(p->p.getCount()).sum());
    assertEquals("error",metric.getHistogramData().getPoints().iterator().next().getAttributes().get(io.opentelemetry.api.common.AttributeKey.stringKey("error.type")));
+   assertTrue(meter.forceFlush().join(10,TimeUnit.SECONDS).isSuccess());
   }
  }
 }

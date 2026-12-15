@@ -9,18 +9,18 @@
 
 /** 目录指标名 → 查询服务里的基名（不含 _count/_sum/_bucket 后缀）。 */
 const NAME_TO_BASE = {
-    'gen_ai.agent.a2at.workflow.duration': 'gen_ai_agent_a2at_workflow_duration_milliseconds',
+    'gen_ai.agent.a2at.workflow.duration': 'gen_ai_agent_a2at_workflow_duration_seconds',
     'gen_ai.agent.a2at.workflow.count': 'gen_ai_agent_a2at_workflow_count_total',
-    'gen_ai.agent.a2at.task.duration': 'gen_ai_agent_a2at_task_duration_milliseconds',
+    'gen_ai.agent.a2at.task.duration': 'gen_ai_agent_a2at_task_duration_seconds',
     'gen_ai.agent.a2at.task.count': 'gen_ai_agent_a2at_task_count_total',
-    'gen_ai.agent.a2at.step.duration': 'gen_ai_agent_a2at_step_duration_milliseconds',
+    'gen_ai.agent.a2at.step.duration': 'gen_ai_agent_a2at_step_duration_seconds',
     'gen_ai.agent.a2at.step.count': 'gen_ai_agent_a2at_step_count_total',
-    'gen_ai.agent.a2at.substep.duration': 'gen_ai_agent_a2at_substep_duration_milliseconds',
+    'gen_ai.agent.a2at.substep.duration': 'gen_ai_agent_a2at_substep_duration_seconds',
     'gen_ai.agent.a2at.substep.count': 'gen_ai_agent_a2at_substep_count_total',
     'gen_ai.client.inference.usage.input_tokens': 'gen_ai_client_inference_usage_input_tokens_total',
     'gen_ai.client.inference.usage.output_tokens': 'gen_ai_client_inference_usage_output_tokens_total',
     'gen_ai.agent.a2at.authorization.count': 'gen_ai_agent_a2at_authorization_count_total',
-    'gen_ai.agent.a2at.authorization.duration': 'gen_ai_agent_a2at_authorization_duration_milliseconds',
+    'gen_ai.agent.a2at.authorization.duration': 'gen_ai_agent_a2at_authorization_duration_seconds',
     'gen_ai.agent.a2at.notification.count': 'gen_ai_agent_a2at_notification_count_total',
     'gen_ai.agent.a2at.negotiation.count': 'gen_ai_agent_a2at_negotiation_count_total',
     'gen_ai.agent.a2at.negotiation.rounds': 'gen_ai_agent_a2at_negotiation_rounds',

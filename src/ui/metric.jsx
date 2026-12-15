@@ -20,8 +20,8 @@ export function MetricContent({ dim, task, charts }) {
             <>
                 <div className="obs-metric-grid">
                     <div className="obs-chip"><span className="obs-chip-value">{m.taskCount ?? '—'}</span><span className="obs-chip-label">{t('rs.m.taskCount')}</span></div>
-                    <div className="obs-chip"><span className="obs-chip-value">{fmtMs(dur.avg)}</span><span className="obs-chip-label">{t('rs.m.taskDurationAvg')}</span></div>
-                    <div className="obs-chip"><span className="obs-chip-value">{fmtMs(dur.p95)}</span><span className="obs-chip-label">{t('rs.m.taskP95')}</span></div>
+                    <div className="obs-chip"><span className="obs-chip-value">{fmtValue(dur.unit, dur.avg, t)}</span><span className="obs-chip-label">{t('rs.m.taskDurationAvg')}</span></div>
+                    <div className="obs-chip"><span className="obs-chip-value">{fmtValue(dur.unit, dur.p95, t)}</span><span className="obs-chip-label">{t('rs.m.taskP95')}</span></div>
                     <div className="obs-chip"><span className="obs-chip-value">{task.spanCount}</span><span className="obs-chip-label">{t('rs.m.spanCount')}</span></div>
                 </div>
                 <div className="obs-attr-row obs-attr-row-note">
