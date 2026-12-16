@@ -97,7 +97,7 @@ export function createObsClient({ baseUrl = '', timeoutMs = 20000, fetchImpl } =
         /** Workflow 列表：{ items, nextCursor, aggregates, facets, meta, partial, sourceStatus } */
         listWorkflows: (query = {}, opts = {}) => request(baseUrl, '/api/v1/observability/workflows', {
             method: 'POST', timeoutMs, fetchImpl,
-            body: { status: 'all', sort: 'startedAt', order: 'desc', limit: 50, ...query }, ...opts }),
+            body: { status: 'all', sort: 'startedAt', order: 'desc', ...query }, ...opts }),
 
         /** Workflow 详情：摘要 + PSOP 结构 */
         getWorkflow: (id, opts = {}) => request(baseUrl, `/api/v1/observability/workflows/${encodeURIComponent(id)}`, { timeoutMs, fetchImpl, ...opts }),

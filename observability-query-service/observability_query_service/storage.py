@@ -26,8 +26,9 @@ PostgreSQL (``psycopg2``) and MySQL (``pymysql``) are supported. They differ in 
 
 import json
 import os
+import re
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from .dbconfig import connection_settings, describe, mysql_params
 
@@ -159,12 +160,42 @@ def parse_time_range(query):
     """The requested window: ``from`` is inclusive and ``to`` is exclusive.
 
     Adjacent periods therefore never share a run, whichever side of midnight it started on.
+    A bound may be a calendar date (``2026-12-14``) instead of a timestamp: it is midnight of that
+    day in the zone named by ``timeZoneOffset`` (``+08:00``; UTC when the request does not name one).
     """
-    start = parse_timestamp(query["from"]) if query.get("from") else None
-    end = parse_timestamp(query["to"]) if query.get("to") else None
+    zone = parse_zone_offset(query.get("timeZoneOffset"))
+    start = parse_time_bound(query["from"], zone) if query.get("from") else None
+    end = parse_time_bound(query["to"], zone) if query.get("to") else None
     if start and end and start > end:
         raise InvalidQuery("'from' must not be later than 'to'")
     return start, end
+
+
+def parse_zone_offset(value):
+    """The zone of a calendar date: ``+08:00``, ``-0500`` or ``Z``; absent or empty means UTC."""
+    text = str(value or "").strip()
+    if not text:
+        return timezone.utc
+    if not re.fullmatch(r"(?:Z|[+-]\d{2}:?\d{2})", text):
+        raise InvalidQuery("'timeZoneOffset' must look like +08:00")
+    if text == "Z":
+        return timezone.utc
+    digits = text[1:].replace(":", "")
+    hours, minutes = int(digits[:2]), int(digits[2:])
+    if hours > 23 or minutes > 59:
+        raise InvalidQuery("'timeZoneOffset' must look like +08:00")
+    return timezone((-1 if text[0] == "-" else 1) * timedelta(hours=hours, minutes=minutes))
+
+
+def parse_time_bound(value, zone):
+    """A bound of the window: an ISO 8601 timestamp, or a calendar date that starts at midnight in ``zone``."""
+    text = str(value).strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        try:
+            return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=zone)
+        except ValueError as error:
+            raise InvalidQuery("invalid date: {!r}".format(value)) from error
+    return parse_timestamp(value)
 
 
 def to_iso(moment):

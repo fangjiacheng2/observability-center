@@ -46,6 +46,8 @@ class StoreContract:
         self.assertEqual([task["runId"] for task in self.storage.list_runs({"to": "2026-12-07T07:00:00Z"})], ["run-3"])
         self.assertEqual([task["runId"] for task in self.storage.list_runs({"from": "2026-12-07T07:00:00Z", "to": "2026-12-08T00:00:00Z"})],
                          ["run-1", "run-2"])
+        self.assertEqual([task["runId"] for task in self.storage.list_runs({"from": "2026-12-07", "to": "2026-12-08", "timeZoneOffset": "+08:00"})],
+                         ["run-1", "run-2", "run-3"])
         self.assertEqual([task["runId"] for task in self.storage.list_runs({"keyword": "%_"})], ["run-2"])
         self.assertEqual([task["runId"] for task in self.storage.list_runs({"keyword": "TYPE-B"})], ["run-3"])
         self.assertEqual([task["runId"] for task in self.storage.list_runs({"sort": "durationMs", "order": "asc"})], ["run-3", "run-1", "run-2"])

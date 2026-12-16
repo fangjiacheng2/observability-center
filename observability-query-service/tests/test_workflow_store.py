@@ -151,6 +151,23 @@ class TimestampTests(unittest.TestCase):
             with self.assertRaises(InvalidQuery):
                 parse_time_range(query)
 
+    def test_a_calendar_date_starts_at_midnight_in_the_zone_of_the_request(self):
+        start, end = parse_time_range({"from": "2026-12-14", "to": "2026-12-16", "timeZoneOffset": "+08:00"})
+        self.assertEqual((start.isoformat(), end.isoformat()), ("2026-12-14T00:00:00+08:00", "2026-12-16T00:00:00+08:00"))
+        self.assertEqual(end - start, timedelta(days=2))
+        self.assertEqual(parse_time_range({"from": "2026-12-14"})[0], datetime(2026, 12, 14, tzinfo=timezone.utc),
+                         "a date without a zone is a UTC day")
+        self.assertEqual(parse_time_range({"from": "2026-12-14", "timeZoneOffset": "-05:00"})[0].isoformat(),
+                         "2026-12-14T00:00:00-05:00")
+        self.assertEqual(parse_time_range({"from": "2026-12-14T00:00:00+08:00", "timeZoneOffset": "-05:00"})[0].isoformat(),
+                         "2026-12-14T00:00:00+08:00", "a timestamp keeps its own zone")
+
+    def test_an_impossible_date_or_zone_is_rejected(self):
+        for query in ({"from": "2026-13-01"}, {"from": "2026-02-30"}, {"from": "2026-12-14", "timeZoneOffset": "8"},
+                      {"from": "2026-12-14", "timeZoneOffset": "+25:00"}, {"from": "2026-12-14", "timeZoneOffset": "+08:60"}):
+            with self.subTest(query=query), self.assertRaises(InvalidQuery):
+                parse_time_range(query)
+
 
 class StorageStatementTests(unittest.TestCase):
     def test_select_filters_by_time_range_and_the_other_terms(self):
@@ -446,6 +463,12 @@ class StoredListTests(unittest.TestCase):
         self.assertEqual([item["runId"] for item in page["items"]], [], "a run that starts at 'to' is outside the window")
         self.assertEqual(self.service.list_workflows({})["meta"]["window"], {"from": None, "to": None})
 
+    def test_a_calendar_date_window_resolves_to_the_midnights_of_that_zone(self):
+        page = self.service.list_workflows({"from": "2026-12-05", "to": "2026-12-06", "timeZoneOffset": "+08:00"})
+        self.assertEqual(page["meta"]["window"], {"from": "2026-12-04T16:00:00Z", "to": "2026-12-05T16:00:00Z"})
+        self.assertEqual([item["runId"] for item in page["items"]], ["run-1", "run-0"],
+                         "run-0 started at 23:00 UTC on the 4th, which is already the 5th in the zone")
+
     def test_pages_follow_the_cursor(self):
         query = {"from": "2026-12-04T00:00:00Z", "to": "2026-12-08T00:00:00Z", "limit": 3}
         first = self.service.list_workflows(query)
@@ -454,6 +477,18 @@ class StoredListTests(unittest.TestCase):
         self.assertEqual([item["runId"] for item in second["items"]], ["run-0"])
         self.assertIsNone(second["nextCursor"])
         self.assertEqual(self.service.list_workflows({**query, "cursor": "missing"})["items"], [])
+
+    def test_without_a_limit_every_matching_run_is_returned(self):
+        page = self.service.list_workflows({})
+        self.assertEqual([item["runId"] for item in page["items"]], ["run-3", "run-2", "run-1", "run-0"])
+        self.assertIsNone(page["nextCursor"])
+        self.assertIsNone(self.service.list_workflows({"limit": None})["nextCursor"])
+
+    def test_a_limit_is_honoured_without_an_upper_bound(self):
+        self.assertEqual(len(self.service.list_workflows({"limit": 1000})["items"]), 4)
+        self.assertEqual(self.service.list_workflows({"limit": 2})["nextCursor"], "run-2")
+        with self.assertRaises(InvalidQuery):
+            self.service.list_workflows({"limit": 0})
 
     def test_the_other_filters_and_the_sort_are_passed_to_the_store(self):
         page = self.service.list_workflows({"status": "error"})
@@ -618,7 +653,8 @@ class HandlerTests(unittest.TestCase):
         self.assertEqual([item["runId"] for item in page["items"]], ["live-1"])
 
     def test_invalid_request_gets_a_400_instead_of_a_closed_connection(self):
-        for body in (json.dumps({"from": "soon"}), json.dumps({"limit": "many"}), "not json", "[1, 2]"):
+        for body in (json.dumps({"from": "soon"}), json.dumps({"limit": "many"}), json.dumps({"from": "2026-12-14", "timeZoneOffset": "8"}),
+                     "not json", "[1, 2]"):
             status, error = self.post(body)
             self.assertEqual(status, 400, body)
             self.assertEqual(error["error"]["code"], "INVALID_ARGUMENT", body)

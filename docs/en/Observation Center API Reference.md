@@ -55,9 +55,9 @@ Configuration methods and priority are covered in
 
 | Constraint | Description |
 |---|---|
-| List size | `limit` capped at 100 (default 50); values above are clamped to 100 |
+| List size | `limit` is optional: without it every matching run is returned and `nextCursor` is `null`; with it the list is paged by that size, with no upper bound |
 | Log size | `limit` defaults to 100; the plugin requests 200 |
-| No pagination traversal | Responses include `nextCursor`; the plugin currently does not use the cursor |
+| Pagination | Responses include `nextCursor`; there is a next page only when the request carries a `limit`. The plugin sends none unless one is configured |
 | Request timeout | 20000 ms by default (configurable via `timeoutMs`) |
 | Detail aggregation | One detail load calls 4 interfaces in parallel (see "Typical Calling Flow"); any failure fails the whole load |
 | Metric retention | Prometheus metrics are retained for 48 h; past that the Metric cards show an "metrics expired" degraded hint (not counted as a query failure) — Trace / Log remain queryable |
@@ -89,15 +89,18 @@ method; the UI currently does not consume it (contract reserved).
 
 `POST <baseUrl>/api/v1/observability/workflows`
 
-**Request body** (JSON; every field has a default, the plugin only overrides
-`limit` by default):
+**Request body** (JSON; every field has a default; the plugin sends the time
+window of the selected period and no `limit`):
 
 | Field | Type | Default | Description |
 |---|---|---|---|
+| `from` | string | none | Start of the window, inclusive: an ISO 8601 timestamp, or a calendar date such as `2026-12-14` for midnight of that day |
+| `to` | string | none | End of the window, exclusive; same forms as `from` |
+| `timeZoneOffset` | string | `Z` | The zone a calendar date is a day of, for example `+08:00`; a timestamp that carries its own zone is not affected |
 | `status` | string | `"all"` | Status filter |
 | `sort` | string | `"startedAt"` | Sort field |
 | `order` | string | `"desc"` | Sort direction |
-| `limit` | number | `50` | Number of entries (1–100) |
+| `limit` | number | none | Page size; without it every matching run is returned. No upper bound |
 
 **Response**:
 
@@ -613,7 +616,7 @@ loads 4 interfaces in parallel by `traceId`:
 
 ```text
 enter /observation
-  └─ POST /api/v1/observability/workflows        { limit: 50 }        → list + summary cards
+  └─ POST /api/v1/observability/workflows        { from, to, timeZoneOffset }  → list + summary cards
 
 open a task (by traceId)
   ├─ GET  /api/v1/observability/workflows/{id}                        → summary + psop

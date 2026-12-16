@@ -98,7 +98,7 @@ Trace ID 优先来自对应的 `.storage.json` 报告，否则通过 OpenSearch 
 
 - 建库、建表：配置的数据库不存在时，服务启动时自动创建它（与 orchestration-center 一致），随后自动创建 `observability_workflow_run` 表。连接串或配置文件里的账号因此需要建库权限（PostgreSQL 为 CREATEDB，MySQL 为对应数据库的 CREATE 权限）和目标库中的建表权限，自动创建的库归该账号所有。账号没有建库权限而库又不存在时，服务照常启动并回退为实时读取，日志会说明原因；建好库后重启服务即可。建议为观测数据单独建库和账号，不要使用平台库的超级用户。
 - 同步：后台线程每 `OBS_SYNC_INTERVAL_SECONDS` 秒（默认 60）同步一次，设为 `0` 关闭。只有新出现的运行、摘要未完成的运行（开始后 72 小时内）和最近 10 分钟内开始的运行会重新读取 trace，其余运行不再访问 Jaeger。主机进程和 Pod 读取同一份报告目录时，只在一个进程里开启同步。
-- 查询：列表接口的 `from` 包含起点，`to` 不包含终点，相邻周期不会重复统计同一次运行；`aggregates` 和 `facets` 覆盖筛选出的全部运行。响应的 `meta.window` 带回实际查询的区间（UTC，未设置的边界为 `null`）。时间参数或请求体不合法时返回 400。`meta.source` 标明列表来自哪个数据库（`postgresql` 或 `mysql`）。
+- 查询：列表接口的 `from` 包含起点，`to` 不包含终点，相邻周期不会重复统计同一次运行；`aggregates` 和 `facets` 覆盖筛选出的全部运行。`from` 和 `to` 可以是 ISO 时间戳，也可以是日期（如 `2026-12-14`）；日期表示该时区当天的零点，时区由 `timeZoneOffset`（如 `+08:00`）给出，不传时按 UTC。不传 `limit` 时一次返回全部运行。响应的 `meta.window` 带回实际查询的区间（UTC，未设置的边界为 `null`）。时间参数或请求体不合法时返回 400。`meta.source` 标明列表来自哪个数据库（`postgresql` 或 `mysql`）。
 - 降级：数据库不可用时，列表回退为实时读取，并把 `sourceStatus` 中的 `storage` 标为 `unavailable`。trace 已过期的运行，详情接口使用库内保存的摘要。
 - 驱动：`psycopg2-binary` 和 `PyMySQL` 是可选依赖，运行查询服务的每个 Python 环境都需要安装所用数据库的驱动：`pip install observability-query-service[postgresql]` 或 `pip install observability-query-service[mysql]`。
 

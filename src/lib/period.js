@@ -87,13 +87,31 @@ export function calendarPeriodKeys(type, count) {
     return keys;
 }
 
+/** 本地时间的日期（YYYY-MM-DD）。 */
+function localDate(d) {
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** 本地时间与 UTC 的偏移（±HH:MM），例如东八区是 +08:00。 */
+function zoneOffset(d) {
+    const minutes = Math.abs(d.getTimezoneOffset());
+    return `${d.getTimezoneOffset() > 0 ? '-' : '+'}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
+}
+
 /**
- * 列表的时间窗口，返回 ISO 时间：从上一周期的起点到所选周期的终点。
- * 起点包含、终点不包含，所以相邻的周期不会共用同一次运行；多取上一周期是为了页面的环比。
+ * 列表的时间窗口：从上一周期的起点到所选周期的终点，起点包含、终点不包含，
+ * 所以相邻的周期不会共用同一次运行；多取上一周期是为了页面的环比。
+ *
+ * 周期的起点都是本地时间的零点，所以窗口只传日期（YYYY-MM-DD），并用 timeZoneOffset 说明按哪个时区划分一天。
+ * 夏令时切换当天的偏移与平日不同，两个边界的偏移不一致时改传带时区的本地时间。
  */
 export function periodWindow(type, key) {
     const start = periodStart(type, keyToDate(key, type));
     const end = periodEnd(type, start);
     const prevStart = periodStart(type, keyToDate(prevPeriodKey(type, start), type));
-    return { from: prevStart.toISOString(), to: end.toISOString() };
+    if (zoneOffset(prevStart) === zoneOffset(end)) {
+        return { from: localDate(prevStart), to: localDate(end), timeZoneOffset: zoneOffset(end) };
+    }
+    const stamp = (d) => `${localDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${zoneOffset(d)}`;
+    return { from: stamp(prevStart), to: stamp(end) };
 }

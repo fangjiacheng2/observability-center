@@ -79,23 +79,27 @@ await check('prevPeriodKey: 上一个周期的 key', () => {
     assert.equal(p.prevPeriodKey('year', local(2026, 6, 1)), '2025');
 });
 
-await check('periodWindow: 从上一周期的起点到所选周期的终点，ISO 时间，起点包含、终点不包含', () => {
-    const day = p.periodWindow('day', '2026-12-14');
-    assert.deepEqual(day, { from: local(2026, 12, 13).toISOString(), to: local(2026, 12, 15).toISOString() });
-    const week = p.periodWindow('week', '2026-W53');
-    assert.deepEqual(week, { from: local(2026, 12, 21).toISOString(), to: local(2027, 1, 4).toISOString() });
-    assert.deepEqual(p.periodWindow('month', '2026-12'), { from: local(2026, 11, 1).toISOString(), to: local(2027, 1, 1).toISOString() });
-    assert.deepEqual(p.periodWindow('quarter', '2026-Q4'), { from: local(2026, 7, 1).toISOString(), to: local(2027, 1, 1).toISOString() });
-    assert.deepEqual(p.periodWindow('year', '2026'), { from: local(2025, 1, 1).toISOString(), to: local(2027, 1, 1).toISOString() });
-    // 窗口正好覆盖上期和本期两个周期，没有缝隙也没有重叠
+await check('periodWindow: 只传日期并带时区偏移，从上一周期的起点到所选周期的终点', () => {
+    const zone = (d) => {
+        const minutes = Math.abs(d.getTimezoneOffset());
+        return `${d.getTimezoneOffset() > 0 ? '-' : '+'}${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    };
+    const offset = zone(local(2026, 12, 14));
+    assert.deepEqual(p.periodWindow('day', '2026-12-14'), { from: '2026-12-13', to: '2026-12-15', timeZoneOffset: offset });
+    assert.deepEqual(p.periodWindow('week', '2026-W53'), { from: '2026-12-21', to: '2027-01-04', timeZoneOffset: offset });
+    assert.deepEqual(p.periodWindow('month', '2026-12'), { from: '2026-11-01', to: '2027-01-01', timeZoneOffset: offset });
+    assert.deepEqual(p.periodWindow('quarter', '2026-Q4'), { from: '2026-07-01', to: '2027-01-01', timeZoneOffset: offset });
+    assert.deepEqual(p.periodWindow('year', '2026'), { from: '2025-01-01', to: '2027-01-01', timeZoneOffset: offset });
+    // 把日期和偏移还原成时刻，正好是按本地时间算出的上期起点和本期终点；两个边界偏移不同时（夏令时切换）改传带时区的时间
     for (const type of TYPES) {
         const key = p.periodKeyOf(type, local(2026, 6, 17));
         const window = p.periodWindow(type, key);
         const start = p.periodStart(type, p.keyToDate(key, type));
         const end = p.periodEnd(type, start);
         const prevStart = p.periodStart(type, p.keyToDate(p.prevPeriodKey(type, start), type));
-        assert.equal(Date.parse(window.from), prevStart.getTime(), type);
-        assert.equal(Date.parse(window.to), end.getTime(), type);
+        const moment = (bound) => (window.timeZoneOffset ? Date.parse(`${bound}T00:00:00${window.timeZoneOffset}`) : Date.parse(bound));
+        assert.equal(moment(window.from), prevStart.getTime(), `${type}: 窗口起点不是上一周期的起点`);
+        assert.equal(moment(window.to), end.getTime(), `${type}: 窗口终点不是本期终点`);
         assert.ok(prevStart < start && start < end, type);
     }
 });

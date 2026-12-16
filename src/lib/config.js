@@ -3,7 +3,7 @@
  *
  * 覆盖方式（优先级从高到低）：
  *   1. URL 查询参数        ?obsApi=https://host  &obsInsecure=1
- *   2. 全局变量            window.__OPENAN_OBS_API__ = { baseUrl, insecure, timeoutMs, limit }
+ *   2. 全局变量            window.__OPENAN_OBS_API__ = { baseUrl, insecure, timeoutMs }
  *   3. 部署期配置文件      plugins/observation-center/runtime-config.json 的 { obsApi: {...} }
  *                          —— 随插件部署、不打进 bundle；换环境只改这个文件（主要方式，见文件底部）
  *   4. 构建期注入          window.__OPENAN_OBS_DATA_URL__（旧：指向静态 JSON 的地址）
@@ -17,14 +17,13 @@ const DEFAULTS = {
     baseUrl: '',          // '' = 与门户同源，走门户 nginx 反代；非空 = 直连查询服务
     insecure: false,      // 自签名证书时跳过校验（浏览器端无法真正跳过，仅用于提示；Node/脚本可用）
     timeoutMs: 20000,
-    listLimit: 50,
 };
 
 function trimSlash(url) {
     return String(url || '').trim().replace(/\/+$/, '');
 }
 
-/** 把某个来源的 {baseUrl, insecure, timeoutMs, limit} 规范化。
+/** 把某个来源的 {baseUrl, insecure, timeoutMs} 规范化。
  *  enabled=true 的条件：来源里出现了 baseUrl 字段。
  *    - 纯空白 / 缺失        -> 不启用（视为未配置）
  *    - 空字符串 ''          -> 启用且同源（仅 allowEmptyBaseUrl 的来源：查询参数、全局变量、部署期配置文件）
@@ -48,7 +47,6 @@ function normalize(src, { allowEmptyBaseUrl = false } = {}) {
     }
     if (src.insecure === true) out.insecure = true;
     if (Number.isFinite(Number(src.timeoutMs)) && Number(src.timeoutMs) > 0) out.timeoutMs = Number(src.timeoutMs);
-    if (Number.isFinite(Number(src.limit)) && Number(src.limit) > 0) out.listLimit = Math.min(Number(src.limit), 100);
     return out;
 }
 
@@ -59,7 +57,6 @@ function readQueryOverrides() {
     const src = {};
     if (params.has('obsApi')) src.baseUrl = params.get('obsApi');     // ?obsApi= （空值）= 同源反代
     if (params.get('obsInsecure') === '1') src.insecure = true;
-    if (params.has('obsLimit')) src.limit = Number(params.get('obsLimit'));
     return normalize(src, { allowEmptyBaseUrl: true });
 }
 
@@ -101,7 +98,7 @@ export function isObsApiConfigured() {
  * plugins/observation-center/runtime-config.json 随插件产物一起部署，但不打进 bundle。
  * 换环境只改这个文件，代码与构建产物都不变 —— 这是地址解耦的主要方式。
  *
- *   { "obsApi": { "baseUrl": "https://<query-service-host>", "timeoutMs": 20000, "limit": 50 } }
+ *   { "obsApi": { "baseUrl": "https://<query-service-host>", "timeoutMs": 20000 } }
  *
  * 文件不存在（404）是正常情况：表示该环境未接入查询服务，使用模拟数据。
  * */

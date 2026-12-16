@@ -147,14 +147,15 @@ components:
     WorkflowQuery:
       type: object
       properties:
-        from: { type: string, format: date-time, description: "Only runs that started at or after this time." }
-        to: { type: string, format: date-time, description: "Only runs that started before this time; the end is exclusive, so adjacent periods never share a run." }
+        from: { type: string, description: "Only runs that started at or after this time: an ISO 8601 timestamp, or a calendar date such as 2026-12-14 that is midnight of that day in the zone of timeZoneOffset." }
+        to: { type: string, description: "Only runs that started before this time; the end is exclusive, so adjacent periods never share a run. Takes the same forms as from." }
+        timeZoneOffset: { type: string, example: "+08:00", description: "The zone of a calendar date in from or to, as +08:00, -05:00 or Z. Defaults to UTC. A timestamp that carries its own zone is not affected." }
         status: { type: string, enum: [all, success, error], default: all }
         workflowType: { type: string }
         keyword: { type: string, description: Fuzzy search over runId, workflowId, workflowType, and name }
         sort: { type: string, enum: [startedAt, durationMs], default: startedAt }
         order: { type: string, enum: [asc, desc], default: desc }
-        limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        limit: { type: integer, minimum: 1, nullable: true, description: "Page size. Absent or null returns every matching run and nextCursor is null; there is no upper bound." }
         cursor: { type: string }
     TokenSide:
       type: object

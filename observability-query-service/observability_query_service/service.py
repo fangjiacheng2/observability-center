@@ -102,14 +102,15 @@ class WorkflowQueryService:
     def page_of(self, tasks, query):
         """Aggregates and facets over every matching run, then the requested page of them.
 
-        The second value says whether any matching run has no complete summary.
+        Without a ``limit`` every matching run is returned and there is no next page. The second
+        value says whether any matching run has no complete summary.
         """
         limit = self.page_limit(query)
         remaining = self.after_cursor(tasks, query.get("cursor"))
-        page = remaining[:limit]
+        page = remaining if limit is None else remaining[:limit]
         result = {
             "items": [self.summary(task) for task in page],
-            "nextCursor": None if len(remaining) <= limit else page[-1]["runId"],
+            "nextCursor": None if limit is None or len(remaining) <= limit else page[-1]["runId"],
             "aggregates": self.aggregates(tasks),
             "facets": {"workflowTypes": self.workflow_type_facets(tasks)},
         }
@@ -122,10 +123,16 @@ class WorkflowQueryService:
 
     @staticmethod
     def page_limit(query):
+        """The page size that was asked for, or None for every matching run; the size has no upper bound."""
+        if query.get("limit") is None:
+            return None
         try:
-            return min(max(int(query.get("limit", 20)), 1), 100)
+            limit = int(query["limit"])
         except (TypeError, ValueError) as error:
             raise InvalidQuery("'limit' must be an integer") from error
+        if limit < 1:
+            raise InvalidQuery("'limit' must be at least 1")
+        return limit
 
     @staticmethod
     def after_cursor(tasks, cursor):

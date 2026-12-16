@@ -48,9 +48,9 @@ URL 拼接规则、请求参数、响应形态、错误语义，以及插件适�
 
 | 约束 | 说明 |
 |---|---|
-| 列表条数 | `limit` 上限 100（默认 50），超出按 100 截断 |
+| 列表条数 | `limit` 可选：不传时返回筛选出的全部运行，`nextCursor` 为 `null`；传入时按该条数分页，没有上限 |
 | 日志条数 | `limit` 默认 100，插件实际请求 200 |
-| 无分页遍历 | 响应含 `nextCursor`，插件当前未使用游标翻页 |
+| 分页遍历 | 响应含 `nextCursor`，只有请求带了 `limit` 时才有下一页；插件默认不传 `limit` |
 | 指标保留期 | Prometheus 指标保留 48h；超期后 Metric 卡片显示「指标已过期」降级提示（不算查询失败），Trace / Log 仍可查询 |
 | 请求超时 | 默认 20000ms（`timeoutMs` 可配置） |
 | 详情聚合 | 一次详情加载并行调用 4 个接口（见「典型调用流程」），任一失败则整体失败 |
@@ -79,14 +79,17 @@ URL 拼接规则、请求参数、响应形态、错误语义，以及插件适�
 
 `POST <baseUrl>/api/v1/observability/workflows`
 
-**请求体**（JSON，各字段均有默认值，插件默认仅覆盖 `limit`）：
+**请求体**（JSON，各字段均有默认值；插件发送所选周期的时间窗口，不传 `limit`）：
 
 | 字段 | 类型 | 默认值 | 说明 |
 |---|---|---|---|
+| `from` | string | 无 | 时间窗口的起点（包含）：ISO 时间戳，或日期（如 `2026-12-14`，表示该时区当天零点） |
+| `to` | string | 无 | 时间窗口的终点（不包含），写法同 `from` |
+| `timeZoneOffset` | string | `Z` | 日期按哪个时区划分一天，如 `+08:00`；带时区的时间戳不受影响 |
 | `status` | string | `"all"` | 状态筛选 |
 | `sort` | string | `"startedAt"` | 排序字段 |
 | `order` | string | `"desc"` | 排序方向 |
-| `limit` | number | `50` | 返回条数（1–100） |
+| `limit` | number | 无 | 每页条数；不传时返回全部运行，没有上限 |
 
 **响应**：
 
@@ -556,7 +559,7 @@ Agent 子步骤终态次数，按 Agent 和执行状态统计。属性同上
 
 ```text
 进入 /observation
-  └─ POST /api/v1/observability/workflows        { limit: 50 }        → 列表 + 汇总卡片
+  └─ POST /api/v1/observability/workflows        { from, to, timeZoneOffset }  → 列表 + 汇总卡片
 
 点开任务（按 traceId）
   ├─ GET  /api/v1/observability/workflows/{id}                        → 摘要 + psop

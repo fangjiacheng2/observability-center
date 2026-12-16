@@ -156,7 +156,7 @@ flowchart TB
 Configuration priority (high → low):
 
 1. URL query parameters: `?obsApi=<host>&obsInsecure=1&obsLimit=<n>` (ad-hoc debugging)
-2. Global variable: `window.__OPENAN_OBS_API__ = { baseUrl, timeoutMs, limit }`
+  2. Global variable: `window.__OPENAN_OBS_API__ = { baseUrl, timeoutMs }`
 3. Deployment-time configuration file: `plugins/observation-center/runtime-config.json` (**the standard way to switch environments**; not bundled, real values never committed; see `runtime-config.template.json` for the template)
 4. Legacy global variable: `window.__OPENAN_OBS_DATA_URL__` (non-`.json` addresses are treated as baseUrl)
 5. Built-in defaults (disabled → mock data)

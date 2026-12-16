@@ -8,13 +8,14 @@ import { fetchRunMetrics } from '../services/prom-query';
 const MAX_LIST_ROWS = 5000;
 
 /**
- * 拉取时间窗口内的全部运行。窗口为 [from, to)，起点包含、终点不包含，由列表页按所选周期算出；
- * 接口按页返回，沿 nextCursor 继续取；aggregates、facets 等汇总对整个窗口有效，各页相同。
+ * 拉取时间窗口内的全部运行。窗口为 [from, to)，起点包含、终点不包含，由列表页按所选周期算出：
+ * from 和 to 是日期，timeZoneOffset 说明按哪个时区划分一天。
+ * 接口按页返回时沿 nextCursor 继续取；aggregates、facets 等汇总对整个窗口有效，各页相同。
  */
-async function loadList(client, cfg, range) {
-    const query = { limit: cfg.listLimit };
-    if (range?.from) query.from = range.from;
-    if (range?.to) query.to = range.to;
+async function loadList(client, range) {
+    // 不传 limit：接口一次返回窗口内的全部运行。仍沿 nextCursor 取下一页，兼容按页返回的旧版查询服务
+    const query = {};
+    if (range) Object.assign(query, range);
     const items = [];
     const seen = new Set();
     let list = null;
@@ -42,7 +43,7 @@ export function useCollabTasks() {
     const [state, setState] = useState({ loading: true, error: null, dataset: null, source: null });
     const [detail, setDetail] = useState({ loading: false, error: null, task: null, id: null });
     const seq = useRef(0);
-    // 列表的时间窗口（{ from, to }，ISO 时间，起点包含、终点不包含）：由列表页按所选周期设置，设置时触发加载
+    // 列表的时间窗口：{ from, to } 为日期，timeZoneOffset 为时区偏移（由列表页按所选周期设置），起点包含、终点不包含；设置时触发加载
     const rangeRef = useRef(null);
     // 已加载数据的来源：模拟数据不随时间窗口变化，切换周期时不重复请求
     const sourceRef = useRef(null);
@@ -68,7 +69,7 @@ export function useCollabTasks() {
             // 先标记数据源：即使请求失败，UI 也能如实显示「查询服务 · 连接失败」，而不是误报成模拟数据
             sourceRef.current = 'api';
             setState((s) => ({ ...s, source: 'api' }));
-            const { list, items, nextCursor } = await loadList(client, cfg, rangeRef.current);
+            const { list, items, nextCursor } = await loadList(client, rangeRef.current);
             if (my !== seq.current) return;
             const meta = buildListMeta(list);
             // 列表页只需要摘要；详情在用户选中后再拉
@@ -92,7 +93,7 @@ export function useCollabTasks() {
     // 窗口没有变化时不重复请求（例如从详情页返回列表）；模拟数据不随窗口变化，也不重复请求
     const setRange = useCallback((range) => {
         const current = rangeRef.current;
-        if (current && current.from === range.from && current.to === range.to) return;
+        if (current && ['from', 'to', 'timeZoneOffset'].every((key) => current[key] === range[key])) return;
         rangeRef.current = range;
         if (sourceRef.current === 'mock') return;
         reload();
