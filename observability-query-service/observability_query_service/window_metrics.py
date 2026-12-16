@@ -8,6 +8,7 @@
 import json
 import math
 import re
+from concurrent import futures
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
@@ -16,7 +17,9 @@ from .repository import SourceUnavailable
 
 MAX_SERIES = 20000
 MAX_SAMPLES = 200000
+# 单片窗口上限：>24h 的请求按 24h 片切片（见 query_window）；总片数由 MAX_SLICES 封顶
 MAX_WINDOW_SECONDS = 86400
+MAX_SLICES = 366
 BASELINE_SECONDS = 3600
 INTERNAL_LABELS = {"__name__", "service_name", "instance", "otel_start_ns", "otel_metric_kind", "otel_metric_unit", "le"}
 
@@ -138,16 +141,31 @@ def _overlapping(rows):
 
 
 def query_window(repository, query):
+    """窗口查询入口：跨度 ≤ 24h 走单片直查（原行为不变）；更长跨度按 24h 片切片并行
+    查询后按 dimensions 合并。护栏按片生效（单片序列/样本上限）；总片数由 MAX_SLICES
+    封顶；片与片首尾相接（(from,to] 半开拼接），跨片样本不重不漏。"""
     if not isinstance(query, dict):
         raise ValueError("body must be an object")
     start, end = _timestamp(query.get("from")), _timestamp(query.get("to"))
-    if end <= start or end - start > MAX_WINDOW_SECONDS:
-        raise ValueError("window must be positive and at most 24 hours")
+    if end <= start:
+        raise ValueError("window must be positive")
     service = query.get("service")
     if "service" in query and (not isinstance(service, str) or not service.strip() or len(service) > 200):
         raise ValueError("service must be a nonempty string of at most 200 characters")
     kind, names = _metric_names(repository, query.get("metric"), query.get("type"))
     expected_kind = kind if query.get("metric") not in repository.METRICS and query.get("type") else None
+    if end - start <= MAX_WINDOW_SECONDS:
+        return _single_window(repository, query, start, end, kind, names, service, expected_kind)
+    bounds = _slice_bounds(start, end)
+    if len(bounds) > MAX_SLICES:
+        raise ValueError("window must span at most %d daily slices" % MAX_SLICES)
+    with futures.ThreadPoolExecutor(max_workers=8) as pool:
+        jobs = [pool.submit(_single_window, repository, query, slice_start, slice_end, kind, names, service, expected_kind)
+                for slice_start, slice_end in bounds]
+        return _merge_window_results(query, kind, [job.result() for job in jobs])
+
+
+def _single_window(repository, query, start, end, kind, names, service, expected_kind):
     rows = [_samples(repository, name, service, start, end) for name in names]
     if sum(map(len, rows)) > MAX_SERIES or sum(len(r.get("values") or r.get("histograms") or []) for group in rows for r in group) > MAX_SAMPLES:
         raise ValueError("query exceeds the series or sample limit")
@@ -189,6 +207,77 @@ def query_window(repository, query):
     else:
         result["groups"] = _gauges(rows[0], start, end, all_services=service is None)
     return result
+
+
+def _slice_bounds(start, end):
+    """按 24h 片切 (start, end]：片与片首尾相接，末片可短于 24h。"""
+    day = Decimal(86400)
+    bounds = []
+    current = start
+    while current < end:
+        following = min(current + day, end)
+        bounds.append((current, following))
+        current = following
+    return bounds
+
+
+def _merge_window_results(query, kind, results):
+    """按 dimensions 合并各片 groups：counter 的 value 求和；histogram 的 count/sum 与
+    bucket 计数求和（任一有效片缺桶且计数为正 → 整体降级 buckets=None，同单片口径，
+    避免画缺执行的直方图）；gauge 取观测时间最新的片。单片 value 为 None 的片不贡献
+    数值、reasons 并入合并质量；全片皆无效的组数值置 None。partial 取或。"""
+    merged = {"scope": "service", "window": {"from": query["from"], "to": query["to"], "bounds": "(from,to]"},
+              "metric": query["metric"], "type": kind, "groups": [],
+              "partial": any(result.get("partial") for result in results),
+              "sourceStatus": {"metric": {"status": "ready" if any(result.get("groups") for result in results) else "empty"}}}
+    parts = {}
+    for result in results:
+        for group in result.get("groups") or []:
+            parts.setdefault(tuple(sorted(group.get("dimensions", {}).items())), []).append(group)
+    for key, group_parts in parts.items():
+        reasons = set()
+        units = []
+        for group in group_parts:
+            reasons.update(group.get("quality", {}).get("reasons", []))
+            if group.get("unit") is not None and group["unit"] not in units:
+                units.append(group["unit"])
+        field = "value" if kind == "counter" else "count"
+        valid = [group for group in group_parts if group.get(field) is not None]
+        if kind == "counter":
+            merged["groups"].append({
+                "dimensions": dict(key),
+                "value": sum(group["value"] for group in valid) if valid else None,
+                "unit": units[0] if len(units) == 1 else None,
+                "quality": {"status": "incomplete", "reasons": sorted(reasons | {"delivery_unknown"}),
+                            "deliveryEvidence": "unknown"}})
+        elif kind == "histogram":
+            count = sum(group["count"] for group in valid)
+            total = sum(group["sum"] for group in valid)
+            buckets = {}
+            degraded = False
+            for group in valid:
+                if group.get("buckets") is None:
+                    if group["count"] > 0:
+                        degraded = True
+                    continue
+                for bucket in group["buckets"]:
+                    edge = (bucket["lower"], bucket["upper"], bucket["boundary"])
+                    buckets[edge] = buckets.get(edge, 0) + bucket["count"]
+            merged["groups"].append({
+                "dimensions": dict(key),
+                "count": count if valid else None,
+                "unit": units[0] if len(units) == 1 else None,
+                "sum": total if valid else None,
+                "average": total / count if valid and count else None,
+                "buckets": None if degraded or not valid else
+                           [{"lower": lower, "upper": upper, "boundary": boundary, "count": value}
+                            for (lower, upper, boundary), value in sorted(buckets.items())],
+                "quality": {"status": "incomplete", "reasons": sorted(reasons | {"delivery_unknown"}),
+                            "deliveryEvidence": "unknown"}})
+        else:
+            latest = max(group_parts, key=lambda group: float(group.get("observedAtUnixSeconds") or 0))
+            merged["groups"].append(latest)
+    return merged
 
 
 def _gauges(rows, start, end, all_services=False):

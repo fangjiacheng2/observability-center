@@ -18,6 +18,8 @@
 import argparse
 import json
 import math
+import os
+import random
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -189,6 +191,61 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+def failure_progress(requests, scenario_dir):
+    """Estimate failed workflow progress from executed steps and PSOP step counts."""
+    spans = [span for req in requests['/v1/traces'] for resource in req.resource_spans
+             for scope in resource.scope_spans for span in scope.spans]
+    roots = [span for span in spans if span.name == 'workflow' and not span.parent_span_id]
+    if len(roots) != 1:
+        raise ValueError(f'expected one root workflow span, found {len(roots)}')
+    root = roots[0]
+    status_key = 'gen_ai.agent.a2at.workflow.status'
+    step_status_key = 'gen_ai.agent.a2at.workflow.step.status'
+    if attributes(root.attributes).get(status_key) != 'failed':
+        return 1.0
+
+    definitions = {}
+    for path in Path(scenario_dir).glob('*.json'):
+        definition = json.loads(path.read_text(encoding='utf-8'))
+        if definition.get('id') and isinstance(definition.get('steps'), list):
+            definitions[definition['id']] = definition['steps']
+    children = {}
+    for span in spans:
+        children.setdefault(span.parent_span_id, []).append(span)
+
+    def progress(workflow):
+        workflow_id = attributes(workflow.attributes).get('gen_ai.agent.a2at.workflow.id')
+        steps = definitions.get(workflow_id)
+        if not steps:
+            raise ValueError(f'no PSOP step definition for failed workflow {workflow_id!r}')
+        direct = [span for span in children.get(workflow.span_id, []) if span.name.startswith('step.')]
+        if not direct:
+            raise ValueError(f'no step spans for failed workflow {workflow_id!r}')
+        completed = sum(attributes(span.attributes).get(step_status_key) == 'completed' for span in direct)
+        failed = [span for span in direct if attributes(span.attributes).get(step_status_key) == 'failed']
+        if len(failed) != 1:
+            raise ValueError(f'expected one failed step in workflow {workflow_id!r}, found {len(failed)}')
+        descendants = list(children.get(failed[0].span_id, []))
+        nested = []
+        while descendants:
+            span = descendants.pop()
+            if span.name == 'workflow':
+                nested.append(span)
+                continue
+            descendants.extend(children.get(span.span_id, []))
+        partial = (sum(progress(child) if attributes(child.attributes).get(status_key) == 'failed'
+                       else 1.0 for child in nested) / len(nested)) if nested else 0.5
+        return min(1.0, (completed + partial) / len(steps))
+
+    return progress(root)
+
+
+def simulated_duration(base, variation, seed=None):
+    if base <= 0 or not 0 <= variation < 1:
+        raise ValueError('duration must be positive and variation must be in [0, 1)')
+    return max(1, round(base * random.Random(seed).uniform(1 - variation, 1 + variation)))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--port-file', required=True)
@@ -198,6 +255,9 @@ def main():
     p.add_argument('--run-id', default='')
     p.add_argument('--duration', type=int, required=True)
     args = p.parse_args()
+    variation = float(os.environ.get('OPENAN_SIMULATED_VARIATION', '0.15'))
+    seed = os.environ.get('OPENAN_SIMULATED_SEED')
+    duration = simulated_duration(args.duration, variation, seed)
     endpoint = urlparse(args.target)
     if endpoint.scheme != 'http' or not endpoint.netloc:
         raise ValueError('collector endpoint must be an insecure OTLP gRPC http://host:port URL')
@@ -218,9 +278,13 @@ def main():
         thread.join()
         if server.failure:
             raise RuntimeError(f'capture failed: {server.failure}')
-        count, factor, instances = replay(server.requests, args.duration, args.target, args.run_id)
+        progress = failure_progress(server.requests, Path(__file__).parents[1] / 'src' / 'main' / 'resources' / 'scenario')
+        duration = max(1, round(duration * progress))
+        count, factor, instances = replay(server.requests, duration, args.target, args.run_id)
         Path(args.result_file).write_text(json.dumps({'status': 'ok', 'spans': count, 'scale': factor,
-                                                      'metricInstances': instances}), encoding='utf-8')
+                                                      'metricInstances': instances, 'simulatedDurationSeconds': duration,
+                                                      'durationVariation': variation, 'durationSeed': seed,
+                                                      'failureProgress': progress}), encoding='utf-8')
     except Exception as error:
         Path(args.result_file).write_text(f'error: {error}\n', encoding='utf-8')
         raise

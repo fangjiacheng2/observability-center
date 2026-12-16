@@ -281,7 +281,9 @@ p = pathlib.Path(sys.argv[1])
 report = json.loads(p.read_text(encoding='utf-8'))
 report['timeMode'] = 'simulated'
 report['isolatedMetricRunId'] = p.stem
-report['metricInstances'] = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))['metricInstances']
+result = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))
+for key in ('metricInstances', 'simulatedDurationSeconds', 'durationVariation', 'durationSeed', 'failureProgress'):
+    report[key] = result[key]
 tmp = p.with_name(p.name + '.simulated.tmp')
 tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
 tmp.replace(p)

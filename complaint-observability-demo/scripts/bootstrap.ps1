@@ -42,7 +42,7 @@ function Sync-LockedRepository {
 
     $newClone = -not (Test-Path -LiteralPath (Join-Path $Path '.git'))
     if ($newClone) {
-        & git clone --no-checkout $Repository $Path
+        & git -c core.autocrlf=false clone --no-checkout $Repository $Path
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
@@ -65,7 +65,7 @@ function Sync-LockedRepository {
         }
         & git fetch --depth 1 origin $Commit
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        & git checkout --detach $Commit
+        & git -c core.autocrlf=false checkout --detach $Commit
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $actual = (git rev-parse HEAD).Trim()
         if ($actual -ne $Commit) {
@@ -94,11 +94,6 @@ if ($WorkflowSource) {
 } else {
     $workflowRoot = Join-Path $vendorRoot 'workflow-engine-sdk-java'
     Sync-LockedRepository $workflowRoot $lock.'workflow-engine-sdk-java'.repository $lock.'workflow-engine-sdk-java'.commit
-    $workflowPatch = Join-Path $demoRoot 'patches/workflow-engine-short-signals.patch'
-    & git -C $workflowRoot apply --unidiff-zero --check $workflowPatch
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-    & git -C $workflowRoot apply --unidiff-zero $workflowPatch
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
 if (-not $SkipAuxiliarySources) {

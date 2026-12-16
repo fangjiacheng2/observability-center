@@ -209,17 +209,21 @@ def verify_stream_links(run_id, jaeger_url=DEFAULT_JAEGER):
         query = urlencode({"query.serviceName": service, "query.startTimeMin": start.isoformat(),
                            "query.startTimeMax": end.isoformat(), "query.searchDepth": 200})
         summaries = _get_json(jaeger + "/api/v3/trace-summaries?" + query).get("summaries", [])
-        found = {"SendStreamingMessage-event": 0, "SendStreamingMessage-end": 0}
+        found = {"SendStreamingMessage-event": set(), "SendStreamingMessage-end": set()}
+        candidates = list(main_spans)
         for item in summaries:
             name = item.get("rootOperationName")
             if name not in found:
                 continue
             trace = _get_json(jaeger + "/api/v3/traces/" + item["traceId"])
-            for span in _jaeger_spans(trace):
-                if span["name"] == name and span["kind"] == kind and any(
-                        link.get("traceId") == parent["traceId"] and link.get("spanId") == parent["spanId"]
-                        for link in span.get("links", [])):
-                    found[name] += 1
+            candidates.extend(_jaeger_spans(trace))
+        for span in candidates:
+            name = span["name"]
+            if name in found and span["kind"] == kind and any(
+                    link.get("traceId") == parent["traceId"] and link.get("spanId") == parent["spanId"]
+                    for link in span.get("links", [])):
+                found[name].add((span["traceId"], span["spanId"]))
+        found = {name: len(ids) for name, ids in found.items()}
         if found["SendStreamingMessage-event"] < 2 or found["SendStreamingMessage-end"] != 1:
             raise ValueError(f"{service}: linked stream spans missing: {found}")
         counts[service] = found

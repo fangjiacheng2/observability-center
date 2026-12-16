@@ -16,6 +16,8 @@
 #    under the License.
 import importlib.util
 import math
+import json
+import tempfile
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -26,6 +28,52 @@ spec.loader.exec_module(module)
 
 
 class ReplayTest(unittest.TestCase):
+    def test_duration_variation_is_bounded_and_seeded(self):
+        first = module.simulated_duration(1800, .15, 'example')
+        self.assertEqual(first, module.simulated_duration(1800, .15, 'example'))
+        self.assertTrue(1530 <= first <= 2070)
+        self.assertNotEqual(first, module.simulated_duration(1800, .15, 'another'))
+        self.assertEqual(1800, module.simulated_duration(1800, 0, 'example'))
+        with self.assertRaises(ValueError):
+            module.simulated_duration(1800, 1)
+
+    def test_failure_progress_uses_nested_failed_step(self):
+        requests = {path: [] for path in module.REQUESTS}
+        trace = module.trace_service_pb2.ExportTraceServiceRequest()
+        scope = trace.resource_spans.add().scope_spans.add()
+        requests['/v1/traces'].append(trace)
+
+        def span(name, sid, parent, attrs):
+            value = scope.spans.add(name=name, span_id=bytes([sid]) * 8,
+                                    parent_span_id=bytes([parent]) * 8 if parent else b'')
+            for key, text in attrs.items():
+                value.attributes.add(key=key).value.string_value = text
+            return value
+
+        workflow_status = 'gen_ai.agent.a2at.workflow.status'
+        workflow_id = 'gen_ai.agent.a2at.workflow.id'
+        step_status = 'gen_ai.agent.a2at.workflow.step.status'
+        root = span('workflow', 1, 0, {workflow_id: 'root', workflow_status: 'failed'})
+        span('step.first', 2, 1, {step_status: 'completed'})
+        span('step.second', 3, 1, {step_status: 'failed'})
+        span('SendMessage', 4, 3, {})
+        span('workflow', 5, 4, {workflow_id: 'child', workflow_status: 'failed'})
+        span('step.first', 6, 5, {step_status: 'completed'})
+        span('step.second', 7, 5, {step_status: 'failed'})
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / 'root.json').write_text(json.dumps({'id': 'root', 'steps': [{}, {}, {}]}), encoding='utf-8')
+            (path / 'child.json').write_text(json.dumps({'id': 'child', 'steps': [{}, {}, {}, {}]}), encoding='utf-8')
+            self.assertAlmostEqual((1 + (1 + .5) / 4) / 3, module.failure_progress(requests, path))
+            span('workflow', 8, 4, {workflow_id: 'child', workflow_status: 'completed'})
+            self.assertAlmostEqual((1 + (1 + (1 + .5) / 4) / 2) / 3, module.failure_progress(requests, path))
+            root.attributes[1].value.string_value = 'completed'
+            self.assertEqual(1.0, module.failure_progress(requests, path))
+            root.attributes[1].value.string_value = 'failed'
+            (path / 'child.json').unlink()
+            with self.assertRaisesRegex(ValueError, 'no PSOP step definition'):
+                module.failure_progress(requests, path)
+
     def test_scales_trace_logs_and_native_histogram_together(self):
         requests = {path: [] for path in module.REQUESTS}
         trace = module.trace_service_pb2.ExportTraceServiceRequest()

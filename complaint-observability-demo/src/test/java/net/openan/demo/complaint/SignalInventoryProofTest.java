@@ -64,7 +64,7 @@ class SignalInventoryProofTest {
     assertEquals(Set.of("a2at.observability", "a2a-java"), streamMetric.stream().map(m->m.getInstrumentationScopeInfo().getName()).collect(java.util.stream.Collectors.toSet()));
     for (var metric : streamMetric) assertEquals(1,metric.getHistogramData().getPoints().stream().mapToLong(p->p.getCount()).sum());
     var substepDuration=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2at.substep.duration")).findFirst().orElseThrow();
-    assertEquals("ms",substepDuration.getUnit());
+    assertEquals("s",substepDuration.getUnit());
     assertEquals(2,substepDuration.getHistogramData().getPoints().stream().mapToLong(p->p.getCount()).sum());
     var substepCount=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2at.substep.count")).findFirst().orElseThrow();
     assertEquals(2,substepCount.getLongSumData().getPoints().stream().mapToLong(p->p.getValue()).sum());

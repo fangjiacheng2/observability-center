@@ -44,8 +44,8 @@ multi-agent collaboration through **collaboration task traces**:
   filtering) → task detail (collaboration topology on the left; Metric / Trace /
   Log / Signal Dictionary tabs on the right);
 - **Three observation dimensions**: A2A-T Messages / Collaborative Workflow /
-  Agent dimension blocks run through the signal tabs, covering **18 A2A-T
-  signals** (10 message / 4 workflow / 4 agent);
+  Agent dimension blocks run through the signal tabs, covering **41 observation
+  signals** (Metric 17 / Trace 19 / Log 5);
 - **Third-party component entry cards**: self-hosted Langfuse (v4) / Grafana /
   Prometheus sites.
 
@@ -70,11 +70,13 @@ English labels into the portal i18n at load time.
 | Category | Capability |
 |---|---|
 | Collaboration task traces | Period dashboard (KPI deltas / type aggregation / trend charts) + execution list (status / automation filters) → detail: topology + three-dimension metrics |
-| Collaboration topology | SVG topology (coordinator agent → participating agents); edges aggregate per Trace Span: message flows, streaming callbacks (dashed), polling; errors in red |
-| Three-dimension metrics | A2A-T Messages / Collaborative Workflow / Agent dimension blocks; 18 signal cards (per-category column charts with stacked failure segments and hover breakdowns) |
+| Collaboration topology | SVG topology (coordinator agent → participating agents); edges aggregate per Trace Span: message flows, streaming callbacks (dashed), polling, back-edges as arcs; errors in red |
+| Three-dimension metrics | A2A-T Messages / Collaborative Workflow / Agent dimension blocks; 17 Metric signal cards (per-category column charts with stacked failure segments and hover breakdowns) |
+| Business view | E2E KPI (duration / step success rate / human-handoff / token) + Workflow / A2A-T / Agent execution tabs; step timeline with agent topology and automation badges |
 | Span tree | Nested by parentSpanID (derived from time ranges when absent); nodes carry kind badges, signal-ID chips, and expandable associated logs |
 | Dual data sources | Query-service live data (OTLP + Prometheus range) or built-in mock data (automatic fallback) |
 | Runtime configuration | Zero hardcoded addresses; 5-level configuration priority (URL params / globals / deployment-time file / legacy global / defaults) |
+| Bilingual (zh / en) | All UI text, chart labels, signal names, and attribute descriptions are bilingual; menu labels registered into the portal i18n at bundle load time |
 | Third-party entry cards | Three cards open the self-hosted sites in a new tab; the "About ↗" footer link opens the component's official site |
 
 ## Quick Start
@@ -185,7 +187,7 @@ Clicking a card opens the corresponding self-hosted site in a new tab; the
 |---|---|
 | [Overall Design (Chinese)](docs/DESIGN.md) | Architecture, data flow, and key design decisions |
 | [User Guide](docs/en/Observation%20Center%20User%20Guide.md) | Features, startup, runtime configuration, operating steps, FAQ |
-| [API Reference](docs/en/Observation%20Center%20API%20Reference.md) | Query-service interface contract, response formats, the 18-signal dictionary appendix |
+| [API Reference](docs/en/Observation%20Center%20API%20Reference.md) | Query-service interface contract, response formats, dictionary appendix of 17 Metric signals |
 | [Development Guide](docs/en/Observation%20Center%20Development%20Guide.md) | Code layering, measured adapter conventions, mock data, tests |
 | [Build and Deployment](docs/en/Observation%20Center%20Build%20and%20Deployment.md) | Build artifacts, portal integration, environment switching, troubleshooting |
 | [MAINTAINERS.md](MAINTAINERS.md) | Maintainer list |

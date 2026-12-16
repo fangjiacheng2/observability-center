@@ -29,8 +29,9 @@
 
 import { t } from '../i18n/index.js';
 
-/** Prometheus 指标保留期；超期显示「指标已过期」降级提示，不算查询失败。 */
-export const METRIC_RETENTION_MS = 48 * 60 * 60 * 1000;
+/** Prometheus 指标保留期（local-storage 栈 compose 的 --storage.tsdb.retention.time=1y，
+ *  2026-12-15 起生效）；超期显示「指标已过期」降级提示，不算查询失败。 */
+export const METRIC_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
 
 /**
  * Run 级指标快照：一次 getMetrics（不带 metric 过滤）拉回服务端全部指标序列并按
@@ -359,26 +360,27 @@ export function countGrid(filtered, rowLabel, colLabel) {
     return { rowKeys, colKeys, cellMap, rowTotals };
 }
 
-/* ---------------- workflow 24h 窗口直方图（/api/v1/observability/metrics/window） ---------------- */
+/* ---------------- workflow 周期窗口直方图（/api/v1/observability/metrics/window） ---------------- */
 
 const WINDOW_TTL_MS = 60_000;
-const windowCache = new Map(); // service|type → { promise, ts }
+const windowCache = new Map(); // 键含周期键 → { promise, ts }
 
 /**
- * workflow.count 的 24h 窗口分布：不指定 service（跨全部服务，后端已支持，
- * dimensions 含 service_name 但不消费），groups 按 (type, status) 聚合。
- * 解析逻辑在 parseWindowCounts（供单测锚定）。返回
+ * workflow.count 的周期窗口分布：跨全部服务（后端已支持，dimensions 含 service_name
+ * 但不消费），groups 按 (type, status) 聚合。from/to 由调用方按周期日历边界计算
+ * （lib/period.js 的 periodBounds）；超 24h 跨度由服务端按日切片聚合，请求超时放宽到 60s。
+ * 缓存键带 periodKey（过去周期 to 固定天然稳定；当前周期 to=now 随时间移动，60s TTL
+ * 防重复打）；失败清键重试。解析逻辑在 parseWindowCounts（供单测锚定）。返回
  * { from, to, types, statuses, cells }（cells: Map<'type|status' → count>）。
- * 60s TTL 缓存；失败清键重试。
  */
-export async function fetchWorkflowWindowCounts(client, { typeLabel, statusLabel, windowMs = 24 * 3600 * 1000 }) {
-    const key = 'workflow-count-all';
+export async function fetchWorkflowWindowCounts(client, { typeLabel, statusLabel, from, to, periodKey }) {
+    const key = `workflow-count|${periodKey}`;
     const hit = windowCache.get(key);
     if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
-    const to = new Date();
-    const from = new Date(to.getTime() - windowMs);
+    const spanMs = to - from;
+    const opts = spanMs > 24 * 3600 * 1000 ? { timeoutMs: 60_000 } : undefined;
     const entry = { promise: null, ts: Date.now() };
-    entry.promise = client.getMetricWindow({ metric: 'workflowCount', from: from.toISOString(), to: to.toISOString() })
+    entry.promise = client.getMetricWindow({ metric: 'workflowCount', from: from.toISOString(), to: to.toISOString() }, opts)
         .then((res) => {
             if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
             const parsed = parseWindowCounts(res, { typeLabel, statusLabel });
@@ -414,23 +416,24 @@ export function parseWindowCounts(res, { typeLabel, statusLabel }) {
 }
 
 /**
- * workflow.duration 的 24h 窗口统计：groups 按 typeLabel 过滤、跨组求和。
+ * workflow.duration 的周期窗口统计：groups 按 typeLabel 过滤、跨组求和。
  * 解析逻辑在 parseWindowHistogram（供单测锚定）。返回
  * { from, to, count, sum, buckets: [{lower, upper, count}, ...] | null }；
  * buckets 为 null = 接口未返回桶（窗口桶差值未覆盖 / 组内桶全无效），或任一
  * count>0 的组未贡献有效桶（部分缺桶，画直方图会缺执行）——调用方都降级为统计行。
  * 线上桶格式（query-service /metrics/window 实测）：{lower, upper, count} 对象，
  * lower/upper 为字符串数值（全精度 float），boundary 忽略。
- * 60s TTL 缓存：该查询回看 24h + 1h 基线，比 run 快照重，避免逐卡重复打。
+ * from/to 由调用方按周期日历边界计算（lib/period.js 的 periodBounds）；超 24h 跨度
+ * 由服务端按日切片聚合，请求超时放宽到 60s。缓存键带 periodKey；60s TTL。
  */
-export async function fetchWorkflowWindowHistogram(client, { service, type, typeLabel, windowMs = 24 * 3600 * 1000 }) {
-    const key = `${service}|${type}`;
+export async function fetchWorkflowWindowHistogram(client, { service, type, typeLabel, from, to, periodKey }) {
+    const key = `${service}|${type}|${periodKey}`;
     const hit = windowCache.get(key);
     if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
-    const to = new Date();
-    const from = new Date(to.getTime() - windowMs);
+    const spanMs = to - from;
+    const opts = spanMs > 24 * 3600 * 1000 ? { timeoutMs: 60_000 } : undefined;
     const entry = { promise: null, ts: Date.now() };
-    entry.promise = client.getMetricWindow({ service, metric: 'workflowDuration', from: from.toISOString(), to: to.toISOString() })
+    entry.promise = client.getMetricWindow({ service, metric: 'workflowDuration', from: from.toISOString(), to: to.toISOString() }, opts)
         .then((res) => {
             if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
             const parsed = parseWindowHistogram(res, { type, typeLabel });

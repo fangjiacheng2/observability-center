@@ -115,3 +115,12 @@ export function periodWindow(type, key) {
     const stamp = (d) => `${localDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${zoneOffset(d)}`;
     return { from: stamp(prevStart), to: stamp(end) };
 }
+
+/** 详情页指标窗口边界：周期起点 ~ min(周期终点, now)。
+ * 过去周期完整闭合（如上周 = 上周一 00:00 ~ 周日 24:00）；当前周期截到当下。 */
+export function periodBounds(type, key) {
+    const date = keyToDate(key, type);
+    const start = periodStart(type, date);
+    const end = periodEnd(type, date);
+    return { start, end: end <= new Date() ? end : new Date() };
+}

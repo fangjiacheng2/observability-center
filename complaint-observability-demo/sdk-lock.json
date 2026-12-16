@@ -1,9 +1,9 @@
 {
   "workflow-engine-sdk-java": {
     "repository": "https://github.com/project-openan/workflow-engine-sdk-java.git",
-    "commit": "f359dc1d941a62fc1ab29fba1cf586e04aadb219",
+    "commit": "40844d090c0c837cc42b5d3296997d4ac52b4fd0",
     "mavenCoordinate": "net.openan.workflow.sdk:workflow-engine:0.1.0-SNAPSHOT",
-    "note": "Build with patches/workflow-engine-short-signals.patch until the engine adopts the current observability signal names."
+    "note": "Includes automation callbacks and current observability signal names."
   },
   "a2a-t-sdk-java": {
     "repository": "https://github.com/project-openan/a2a-t-sdk-java.git",
@@ -26,10 +26,10 @@
     "path": "mockagent"
   },
   "observability-sdk-java": {
-    "repository": "https://github.com/cnafan/observability-sdk-java.git",
-    "commit": "c33f998e815a410ed72f8ced39662d74cebf49e7",
+    "repository": "https://github.com/project-openan/observability-sdk-java.git",
+    "commit": "74d0298e3b9dd02d8ca94a3e7fefcddeb682244b",
     "mavenCoordinate": "net.openan:observability-sdk:0.1.0-SNAPSHOT",
-    "note": "Temporary fork pin for seconds-based duration metrics; switch back to project-openan after the SDK changes merge."
+    "note": "Includes the current official A2A integration and seconds-based duration metrics."
   },
   "scenario": {
     "source": "https://github.com/project-openan/observability-sdk-java/pull/29",

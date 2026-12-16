@@ -6,7 +6,7 @@ import { PromHistogram } from './charts';
 import { AttrChip, DimensionBlock } from './common';
 import { SignalValueList } from './dict';
 import { SpecMetricCard } from './finalized-metric-cards';
-import { MetricViewsCard } from './metric-views';
+import { MetricViewsCard, WindowPeriodContext } from './metric-views';
 import { agentLabel, dimLabel, dimNote, metricDesc, t } from '../i18n';
 
 export function MetricContent({ dim, task, charts }) {
@@ -176,13 +176,14 @@ function MetricCard({ metric, task, usingApi, dataset }) {
  * 顶部一行采集信息，下面按维度（协作工作流 / A2A-T 消息 / Agent）分区展示各自的指标卡片，
  * 区块顺序 DIM_TAB_ORDER 与 Log 页页签共用（lib/constants.jsx）。
  */
-export function MetricPromTab({ task, dataset, charts = null }) {
+export function MetricPromTab({ task, dataset, charts = null, period = null }) {
     const usingApi = !!charts;
     const collection = dataset?.collection;
     const allMetrics = METRIC_GROUPS.flatMap((g) => g.metrics);
     const rangeLabel = collection ? (collection.windowMin >= 60 ? `${collection.windowMin / 60}h` : `${collection.windowMin}m`) : '5m';
     return (
-        <>
+        <WindowPeriodContext.Provider value={period}>
+            <>
             <div className="obs-attr-row obs-attr-row-note">
                 <span className="obs-attr-row-label">{t('rs.m.collection')}</span>
                 <AttrChip k={t('rs.m.interval')} v={collection?.intervalSec ? `${collection.intervalSec}s` : '15s'} />
@@ -204,6 +205,7 @@ export function MetricPromTab({ task, dataset, charts = null }) {
                     </DimensionBlock>
                 );
             })}
-        </>
+            </>
+        </WindowPeriodContext.Provider>
     );
 }

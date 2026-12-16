@@ -143,8 +143,9 @@ the `psop` workflow structure:
 
 `psop.steps` holds the workflow step definitions (step name, owning agent,
 automation flags, …); the business observation page's step timeline is derived
-from it, while token usage is derived from the Metric interface's signals
-(Appendix B).
+from it, while token usage is derived from both Trace span `gen_ai.usage.*`
+attributes and the Metric interface's `gen_ai_client_inference_usage_*_tokens_total`
+signals (Appendix B).
 
 ## 4. Trace Query Interface
 
@@ -306,7 +307,7 @@ measured behavior):
 
 ## Appendix A: Data Signal Dictionary
 
-The 17 A2A-T signals exposed by the observability SDK (source: the signal
+The 17 Metric signals exposed by the observability SDK (source: the signal
 catalogs `a2at.yaml` / `workflow.yaml` / `agent.yaml`), grouped by detail-page
 dimension: A2A-T messages 9 / collaborative workflow 4 / agent 4.
 
@@ -627,11 +628,13 @@ open a task (by traceId)
 ```
 
 Once all four succeed, the adapter assembles the full task view (the business
-observation steps / tokens are also derived from it); any failure shows the
+observation steps / tokens are also derived from it; token total = Trace
+`gen_ai.usage.*` sum + Metric `gen_ai_client_inference_usage_*_tokens_total`
+sum via `tokens.metricTokens`); any failure shows the
 error and troubleshooting hints on the detail page.
 
 **The Metric tab fetches metrics through a separate run-level snapshot**
-(shared by the 17 signal cards in API mode):
+(shared by the 17 Metric signal cards in API mode):
 
 ```text
 enter the Metric tab

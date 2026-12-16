@@ -91,9 +91,16 @@ src/
 │  ├─ metric-map.js             Catalog name → series base name mapping
 │  │                            (NAME_TO_BASE) + chart data resolution; no longer
 │  │                            consumed by the UI — serves tests and availability checks
-│  └─ prom-query.js             Metric tab run-level metric snapshot (60 s TTL / 48 h
-│                                expiry) + the generic fetchMetricRows fetcher
-│                                (duration / count / sum / value shapes)
+│  ├─ prom-query.js             Metric tab run-level metric snapshot (60 s TTL / 48 h
+│  │                            expiry) + fetch functions (fetchMetricHistograms /
+│  │                            fetchMetricSeries / fetchWorkflowWindowHistogram /
+│  │                            fetchWorkflowWindowCounts + countGrid / cascadePool
+│  │                            dimension-aggregation utilities)
+│  ├─ trace-metrics.js          Business metrics aggregated from Trace for a single run
+│  │                            (A2A call stats, token summation, step success/failure);
+│  │                            consumed by the business view
+│  └─ agent-topology.js         Collaboration topology layering (longest-path layering +
+│  │                            back-edge detection); consumed by the topology component
 ├─ lib/
 │  ├─ config.js                 Runtime configuration entry: 5-level priority,
 │  │                            async runtime-config.json loading
@@ -101,16 +108,21 @@ src/
 │  │                            agent/task-type display names
 │  ├─ urls.js                   Third-party component address resolution (global override)
 │  ├─ net-error.js              Network error explanations (detail-page troubleshooting hints)
+│  ├─ attr-order.js             Attribute key sort comparator (catalog order first, others last)
 │  └─ format.js / span.js / token-attrs.js   Formatting and span/attribute utilities
-├─ metric-catalog.generated.js   18-signal dictionary (@generated, committed to git):
+├─ metric-catalog.generated.js   dictionary of 17 Metric signals (@generated, committed to git):
 │                                grouping / series base names / attribute details /
 │                                bilingual meanings / card display spec
 ├─ metric-catalog.overlay.js     Display overlay: zh desc text + card deltas
 │                                (category / caption / merge / order); wins over the
 │                                defaults derived from yaml
-├─ i18n/menu-labels.js          Menu label registration in zh/en (see 5.3)
+├─ i18n/
+│  ├─ index.js                  Lightweight i18n: t() / hasText() / locale detection / useLocale hook
+│  ├─ zh.js                     Chinese text dictionary
+│  ├─ en.js                     English text dictionary
+│  └─ menu-labels.js            Menu label registration in zh/en (see 5.3)
 ├─ ui/                          Presentation components (charts / trace / logs / topology /
-│                               inspector / log-tab / dict / metric / finalized-metric-cards /
+│                               inspector / log-tab / dict / metric / metric-views /
 │                               third-party / …)
 └─ brand-icons.js               Simple Icons brand icons (CC0)
 scripts/gen-mock-tasks.mjs      Built-in mock data generation (runs at build time, see 4.3)
@@ -127,8 +139,22 @@ lib/config.js (configuration resolution; the only place that knows "where the ad
         → services/obs-adapter (view models: buildListTask / buildTask / buildCharts)
            → views / ui rendering
 
-Metric tab (API mode): services/prom-query (run snapshot + the generic fetchMetricRows)
-  → the SpecMetricCard in ui/finalized-metric-cards.jsx (card-spec-driven rendering)
+Metric tab (API mode): services/prom-query (run snapshot + fetchMetricHistograms /
+  fetchMetricSeries / fetchWorkflowWindow* fetch functions)
+  → ui/metric-views.jsx (three-category metric view: workflow single-value + histogram + count grid)
+
+Business view: services/trace-metrics (Trace → business metric aggregation) +
+  services/agent-topology (topology layering)
+  → views/business-view.jsx rendering
+
+Detail Metric prefetch: entering a detail page merges into a single getMetrics
+  request (windowMin: 0 overrides the default 5-min window, using the run
+  window branch), 60s TTL cache (tab switching / re-selecting the same run
+  hits cache with zero requests; failures are not cached, re-mount retries)
+
+Stream span linking: cross-trace linked stream spans are attached to the
+  initiating span by link identity; stream events are grouped by source span;
+  A2A-T extension names are propagated to linked stream spans
 ```
 
 Layer responsibilities (keep them when changing code):
@@ -138,7 +164,9 @@ Layer responsibilities (keep them when changing code):
 | `lib/config.js` | The only entry point for environment information; `getObsConfig()` recomputes on every call (easy to test, hot-updatable) |
 | `services/obs-api.js` | Knows only baseUrl, no environment information; errors uniformly raise `ApiError` |
 | `services/obs-adapter.js` | Pure functions; shape conversion only — no requests, no config access |
-| `services/metric-map.js` | Name and chart data mapping; `NAME_TO_BASE` serves tests and availability checks (the catalog's `prom` field is now the wire base name itself) |
+| `services/prom-query.js` | Run-level metric snapshot (60 s TTL); fetch functions consumed by metric-views, covering histogram / counter / count-grid shapes |
+| `services/trace-metrics.js` | Pure functions; aggregates business metrics from Trace for a single run (A2A call stats, token summation, step success/failure), consumed by the business view |
+| `services/agent-topology.js` | Pure functions; collaboration topology layering (longest-path + back-edge detection), back-edges drawn as arcs and excluded from layering; agent attribution excludes remote service names, taking only the actual executor |
 | `hooks/useCollabTasks.js` | Data-source arbitration; decides by the source the list actually loaded with (not the config's transient value), guaranteeing detail and list stay on the same source |
 
 ### 4.2 Extending Runtime Configuration
@@ -211,6 +239,7 @@ output; a non-zero exit code means failure):
 ```bash
 # Unit tests (assertions against the real response snapshot obs-api-sample.json; no network)
 node src/services/__tests__/obs-adapter.test.mjs          # adapter: hierarchy derivation / log categorization / metric aggregation
+node src/services/__tests__/sum-metric-tokens.test.mjs     # sumMetricTokens: Prometheus token summation
 node src/services/__tests__/metric-availability.test.mjs  # catalog ↔ query-service signal availability
 node src/services/__tests__/prom-rows.test.mjs            # fetchMetricRows: row structure and ordering for the 4 shapes
 node src/services/__tests__/count-grid.test.mjs           # count views: cascade narrowing and row/column aggregation

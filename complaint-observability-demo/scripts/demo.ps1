@@ -450,6 +450,10 @@ function Invoke-SimulatedOnce([string]$TargetScenario, [string]$TargetCase, [str
         if ($proxy.ExitCode -ne 0 -or -not (Test-Path $result)) { throw "Simulation replay failed; see $dir\stderr.log" }
         $resultData = Get-Content -LiteralPath $result -Raw -Encoding utf8 | ConvertFrom-Json
         Set-JsonProperty $report 'metricInstances' $resultData.metricInstances
+        Set-JsonProperty $report 'simulatedDurationSeconds' $resultData.simulatedDurationSeconds
+        Set-JsonProperty $report 'durationVariation' $resultData.durationVariation
+        Set-JsonProperty $report 'durationSeed' $resultData.durationSeed
+        Set-JsonProperty $report 'failureProgress' $resultData.failureProgress
         Save-Report $report $reportPath
         Get-Content $result -Encoding utf8
     } finally {

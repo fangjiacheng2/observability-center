@@ -61,14 +61,14 @@ flowchart TB
 
 | 领域对象 | 来源 | 视图模型 | 关键转换 |
 |---|---|---|---|
-| 协作任务（运行） | 列表/详情接口摘要 | `task`（摘要 + `psop` + 派生字段） | `psop.steps` → 业务观测步骤时间线；metrics 信号 → Token 明细；任务/步骤自动化标记取自 Trace span 属性 |
+| 协作任务（运行） | 列表/详情接口摘要 | `task`（摘要 + `psop` + 派生字段） | `psop.steps` → 业务观测步骤时间线；Trace span `gen_ai.usage.*` + metrics 信号 → Token 明细（`tokenTotal` = trace + metric）；任务/步骤自动化标记取自 Trace span 属性 |
 | Span | Trace 接口 OTLP `resourceSpans` | 扁平 span 列表 + 挂接树 | 层级按时间区间推导（无 `parentSpanId`）；操作名映射；`kind`/`status` 规范化 |
 | 日志 | Log 接口 OTLP LogRecord | 按维度分类的日志列表 | 类别按事件名精确匹配五个标准事件（未匹配归原生日志）；时间对齐所属 span |
 | 指标 | Metric 接口 Prometheus range | 17 张指标卡数据 | 序列基名对账（`NAME_TO_BASE`）；histogram 均值前端计算 |
 
 **维度归属**是贯穿三个信号视图的组织轴：`message`（A2A-T 消息，9 信号）/
 `workflow`（协作工作流，4 信号）/ `agent`（Agent，4 信号）；Log 页另加
-`native`（非信号目录事件）。17 个信号的定义（OTel 名、线上基名、属性、双语
+`native`（非信号目录事件）。17 个 Metric 信号的定义（OTel 名、线上基名、属性、双语
 含义、card 展示 spec）集中在 `src/metric-catalog.generated.js`
 （`scripts/gen-catalog.mjs` 从 SDK 信号目录 yaml 生成，见决策 9），是字典页与
 [API 参考](zh/观测中心API参考.md) 附录 A 的事实源。
@@ -228,6 +228,6 @@ overlay 生成（决策 9）；API 模式 17 张卡全部由 `SpecMetricCard`（
 |---|---|
 | [README_zh.md](../README_zh.md) | 速览与索引 |
 | [用户指南](zh/用户指南.md) | 功能、启动、配置、操作步骤、FAQ |
-| [API 参考](zh/观测中心API参考.md) | 查询服务契约 + 18 信号字典（附录 A）+ 实测约定（附录 B） |
+| [API 参考](zh/观测中心API参考.md) | 查询服务契约 + 17 个 Metric 信号字典（附录 A）+ 实测约定（附录 B） |
 | [开发指南](zh/开发指南.md) | 代码结构、扩展点、测试 |
 | [构建与部署](zh/插件构建与部署.md) | 构建产物、门户集成、换环境、排错 |

@@ -612,7 +612,18 @@ catch {
     $rawResults.log.error = $_.Exception.Message
 }
 
-if (-not $metricFound) { $failures.Add('No matching metric sample was found') }
+if ($metricFound -and $null -ne $rawResults.trace.details) {
+    $instances = @($rawResults.trace.details.result.resourceSpans | Where-Object {
+        @($_.resource.attributes | Where-Object { $_.key -eq 'service.name' -and $_.value.stringValue -eq $ServiceName }).Count -gt 0
+    } | ForEach-Object {
+        $_.resource.attributes | Where-Object { $_.key -eq 'service.instance.id' } | ForEach-Object { $_.value.stringValue }
+    } | Where-Object { $_ } | Sort-Object -Unique)
+    $metricFound = @($rawResults.metric.response.data.result | Where-Object {
+        ($_.metric.service_name -eq $ServiceName -or $_.metric.'service.name' -eq $ServiceName) -and
+        $instances -contains $_.metric.instance -and @($_.values).Count -gt 0
+    }).Count -gt 0
+} else { $metricFound = $false }
+if (-not $metricFound) { $failures.Add('No metric sample matched the service instance in this run trace') }
 if (-not $traceFound) { $failures.Add('No matching trace was found') }
 if (-not $traceRelationFound) { $failures.Add('Trace parent relationship was not verified') }
 if (-not $logFound) { $failures.Add('No matching run_id log was found') }

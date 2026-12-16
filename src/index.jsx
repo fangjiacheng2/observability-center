@@ -23,6 +23,8 @@ export default function ObservationCenterPlugin() {
     // 概览页选中的周期类型和周期。保存在最外层，进入详情页再返回时选择仍然保留
     const [periodType, setPeriodType] = useState('day');
     const [periodKey, setPeriodKey] = useState('');
+    // 详情页窗口周期快照：点开详情时定格列表页当前 (periodType, periodKey)，返回改选后再进重新快照
+    const [detailPeriod, setDetailPeriod] = useState(null);
     const backToList = () => { setSelected(null); setView(null); };
 
     // 选中一个任务：API 模式下按需拉取详情（trace/logs/metrics）。
@@ -31,6 +33,7 @@ export default function ObservationCenterPlugin() {
     const openTask = (task, nextView) => {
         setSelected(task);
         setView(nextView);
+        setDetailPeriod({ type: periodType, key: periodKey });
         // metrics 预取用 runId（指标卡快照的缓存键），其余详情接口用 traceId
         if (usingApi) tasks.loadDetail(task.traceId, task.runId);
     };
@@ -81,6 +84,7 @@ export default function ObservationCenterPlugin() {
                     loading={detailLoading}
                     error={detailError}
                     charts={tasks.detail.charts}
+                    period={detailPeriod}
                 />
             ) : (
                 <TaskListView

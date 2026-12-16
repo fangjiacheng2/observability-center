@@ -50,7 +50,7 @@ Portal[OpenAN Portal 插件] -->|POST /api/v1/observability/workflows| Query[Obs
 
 通用查询使用 Prometheus 中的实际名称；OTLP 写入时可能按单位添加后缀，例如 Gauge `queue_depth` 的单位为 `1` 时，本地 Prometheus 3.7.3 将其转换为 `queue_depth_ratio`。
 
-窗口为 `(from,to]`，最长 24 小时，最多回看一小时寻找基线。Counter 和 Histogram 按业务标签分组并分别计算每个实例和累计周期；native Histogram 返回 `count`、`sum` 和 `average`，`buckets` 返回非累计桶的下界、上界、边界类型及窗口计数（边界类型沿用 Prometheus 的 0/1/2/3 编码）。Gauge 按实例返回窗口内最后一个样本及其时间，不自动对实例求和，也不保证该值仍然是当前值。缺失身份、起点或基线、重置或样本无效时，受影响组的值为 `null`。空结果不会被转换成零。非单调 Sum、Delta、经典 Histogram 窗口查询尚未实现。Histogram 的 count 须为非负且不下降；sum 可以随负值观测下降。
+窗口为 `(from,to]`。不超过 24 小时的窗口单片直查；更长跨度按 24 小时切片（片与片首尾相接、总片数最多 366，约一年）分别查询后按 dimensions 合并：Counter 对各片 value 求和，Histogram 合并各片 count、sum 与桶计数，Gauge 取观测时间最新的一片。每片最多回看一小时寻找基线。Counter 和 Histogram 按业务标签分组并分别计算每个实例和累计周期；native Histogram 返回 `count`、`sum` 和 `average`，`buckets` 返回非累计桶的下界、上界、边界类型及窗口计数（边界类型沿用 Prometheus 的 0/1/2/3 编码）。Gauge 按实例返回窗口内最后一个样本及其时间，不自动对实例求和，也不保证该值仍然是当前值。缺失身份、起点或基线、重置或样本无效时，受影响组的值为 `null`。空结果不会被转换成零。非单调 Sum、Delta、经典 Histogram 窗口查询尚未实现。Histogram 的 count 须为非负且不下降；sum 可以随负值观测下降。
 
 `quality.status` 当前始终为 `incomplete`：服务端无法证明进程最后的指标已成功送达。即使结果有数值，也只是已观测样本的贡献；`sampled_boundary` 表示窗口边界按采样估算。旧数据缺少 `instance` 或 `otel_start_ns` 时也无法计算完整值。数据源查询失败时返回 `sourceStatus.metric.status=unavailable`。窗口查询不会改变现有 run 接口或 Portal。
 
@@ -82,9 +82,9 @@ Trace ID 优先来自对应的 `.storage.json` 报告，否则通过 OpenSearch 
 
 列表和详情从本次 Trace 读取根工作流的 `automated`，并按父子关系统计自身 `stepCount` 与包含嵌套工作流的 `totalStepCount`。缺少 Trace 或父子关系时返回 `null` 和对应的 `summaryStatus`。列表聚合的 `automationRate` 使用筛选后的全部执行作为分母，未上报状态计入 `automationUnknownCount`；分母为零时返回 `null`。
 
-`tokens` 按 CLIENT、SERVER 分别汇总主 A2A 操作 Span 的输入和输出属性，排除流事件及结束 Span。两侧可能代表不同模型调用，也可能反映同一调用；数据无法区分时不合并去重，也不推测缺失用量。该值始终标记 `partial`，Demo 的模型用量属于模拟估算，不能作为账单或完整执行消耗。
+`tokens` 按 CLIENT、SERVER 分别汇总主 A2A 操作 Span 的输入和输出属性，排除流事件及结束 Span。两侧可能代表不同模型调用，也可能反映同一调用；数据无法区分时不合并去重，也不推测缺失用量。该值始终标记 `partial`，Demo 的模型用量属于模拟估算，不能作为账单或完整执行消耗。当 Prometheus 有 `gen_ai_client_inference_usage_*_tokens_total` 采样数据时，`tokens.metricTokens` 写入该 run 窗口内 LLM 推理 token（输入+输出）的总和；前端 `tokenTotal` = trace 两侧之和 + `metricTokens`。`metricTokens` 在 Prometheus 不可用或无数据时不写入。
 
-没有 `.storage.json` 时，服务会根据已确认的 Trace ID 读取 Jaeger Span 的起止时间与数量。为适应短时运行的指标采集，默认窗口在 Trace 开始前扩展 15 秒、结束后扩展 30 秒；窗口内可能有其他运行的服务级样本。查询目录覆盖 SDK 的 18 类指标；流式及 token 指标仅在对应真实活动发生并产生样本时有值。
+没有 `.storage.json` 时，服务会根据已确认的 Trace ID 读取 Jaeger Span 的起止时间与数量。为适应短时运行的指标采集，默认窗口在 Trace 开始前扩展 15 秒、结束后扩展 30 秒；窗口内可能有其他运行的服务级样本。查询目录覆盖 SDK 的 17 类指标；流式及 token 指标仅在对应真实活动发生并产生样本时有值。
 
 日志查询匹配运行 ID，并在能够可靠确定 Trace ID 时同时匹配同一 Trace 的日志；一条日志即使同时满足两个条件也只返回一次。存储端未提供事件时间时 `timeUnixNano` 为 `0`，可使用 `observedTimestampUnixNano`；级别文本缺失时根据 OTLP 数字级别补充。默认最多返回 200 条，结果超过限制时 `partial` 为 `true`；当前尚不支持翻页。
 

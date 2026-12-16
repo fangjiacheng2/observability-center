@@ -1,5 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { getObsConfig } from '../lib/config';
+import { periodBounds, periodKeyOf } from '../lib/period';
 import { createObsClient } from '../services/obs-api';
 import {
     METRIC_RETENTION_MS,
@@ -36,6 +37,24 @@ import { metricDesc, t } from '../i18n';
 const STATUS_BLUE = '#2563eb';
 const STATUS_RED = '#dc2626';
 const STATUS_AMBER = '#d97706';
+
+/**
+ * 详情页窗口组件的周期上下文：{ type, key }（列表页周期看板在点开详情时的快照，
+ * index.jsx openTask 里定格，MetricPromTab 处 provide）。窗口组件深处卡片第 5 层，
+ * 用 context 免逐层穿 props。null = 无周期信息（mock 数据模式），窗口退化为最近 24h。
+ */
+export const WindowPeriodContext = createContext(null);
+
+/** 当前周期上下文 → 窗口边界与缓存键（key 为空 = 初始态，取该粒度的当前周期）。 */
+function useWindowBounds() {
+    const period = useContext(WindowPeriodContext);
+    return useMemo(() => {
+        const type = period?.type || 'day';
+        const key = period?.key || periodKeyOf(type, new Date());
+        const { start, end } = periodBounds(type, key);
+        return { from: start, to: end, periodKey: key };
+    }, [period?.type, period?.key]);
+}
 
 /** 非状态维度的直方图系列色板（固定序，按维度取值排序依次取色）。 */
 const SERIES_PALETTE = ['#2563eb', '#7c3aed', '#0891b2', '#059669', '#d97706', '#dc2626', '#db2777', '#65a30d', '#475569', '#9333ea'];
@@ -516,37 +535,39 @@ function WorkflowBody({ rows, metric, spans }) {
     );
 }
 
-/** workflow.count 的 24h 窗口热力图（卡级，堆叠在根值面板之后）：类型 × 状态数量分布，
+/** workflow.count 的周期窗口热力图（卡级，堆叠在根值面板之后）：类型 × 状态数量分布，
  *  automated / job 聚合掉；不传 service = 跨全部服务查询（后端已支持）。
- *  highlights = 根的 {type, status} 集合：命中表头高亮（蓝，同 tab 激活色系）。
+ *  窗口 = 列表页选中周期（context 快照，见 WindowPeriodContext）：过去周期完整闭合、
+ *  当前周期截到当下。highlights = 根的 {type, status} 集合：命中表头高亮（蓝，同 tab 激活色系）。
  *  表头词汇口径（刻意与根面板胶囊并存）：胶囊走用户词汇（「成功」，列表页口径，
  *  见 WF_STATUS_PILLS）；热力图行列头用 Prom label 原始值（completed / 类型串，
  *  与跨 run 聚合数据层对账口径一致），tooltip 放完整原始值。 */
 function WorkflowWindowCounts({ highlights = [] }) {
+    const { from, to, periodKey } = useWindowBounds();
     const hlTypes = new Set(highlights.map((h) => h.type));
     const hlStatuses = new Set(highlights.map((h) => h.status).filter(Boolean));
     const [state, setState] = useState({ status: 'loading' });
     useEffect(() => {
         let alive = true;
         setState({ status: 'loading' });
-        fetchWorkflowWindowCounts(createObsClient(getObsConfig()), { typeLabel: WF_TYPE_LABEL, statusLabel: WF_STATUS_LABEL })
+        fetchWorkflowWindowCounts(createObsClient(getObsConfig()), { typeLabel: WF_TYPE_LABEL, statusLabel: WF_STATUS_LABEL, from, to, periodKey })
             .then((r) => { if (alive) setState(r.cells.size ? { status: 'ok', ...r } : { status: 'empty' }); })
             .catch((e) => { if (alive) setState({ status: 'error', message: e?.message || String(e) }); });
         return () => { alive = false; };
-    }, []);
+    }, [from, to, periodKey]);
     const maxCell = state.status === 'ok' ? Math.max(1, ...[...state.cells.values()]) : 1;
     return (
         <div className="obs-mv-wf24h">
             <div className="obs-mv-wf24h-head">
-                <span className="obs-mv-wf24h-title">{t('rs.mv.wfCnt24hTitle')}</span>
+                <span className="obs-mv-wf24h-title">{t('rs.mv.wfCntTitle')}</span>
                 {state.status === 'ok' && (
                     <span className="obs-mv-wf24h-range" title={`${state.from} ~ ${state.to}`}>
                         {fmtTime(state.from).slice(0, -3)} ~ {fmtTime(state.to).slice(0, -3)}
                     </span>
                 )}
             </div>
-            {state.status === 'loading' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wf24hLoading')}</div>}
-            {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wfCnt24hEmpty')}</div>}
+            {state.status === 'loading' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wfCntLoading')}</div>}
+            {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wfCntEmpty')}</div>}
             {state.status === 'error' && <div className="obs-mv-wf24h-stats obs-wfd-error" role="alert">{t('rs.fmc.error', { message: state.message })}</div>}
             {state.status === 'ok' && (
                 <div className="obs-mv-table-scroll">
@@ -606,34 +627,40 @@ function statsLine(template, n, avg) {
     return parts;
 }
 
+/** workflow.duration 的周期窗口直方图（堆叠在根值面板下）：
+ *  窗口 = 列表页选中周期（context 快照，见 WindowPeriodContext），过去周期完整闭合、
+ *  当前周期截到当下。数据 = /metrics/window 的 workflowDuration（按根 type 过滤、
+ *  跨组求和，缓存键带周期键）；桶缺失时（接口未实现窗口差值 / 部分缺桶）降级为
+ *  「执行 N 次 · 平均 X s」统计行；时间窗展示给用户。 */
 function WorkflowWindow24h({ metric, service, type, markValue }) {
+    const { from, to, periodKey } = useWindowBounds();
     const [state, setState] = useState({ status: 'loading' });
     useEffect(() => {
         let alive = true;
         setState({ status: 'loading' });
-        fetchWorkflowWindowHistogram(createObsClient(getObsConfig()), { service, type, typeLabel: WF_TYPE_LABEL })
+        fetchWorkflowWindowHistogram(createObsClient(getObsConfig()), { service, type, typeLabel: WF_TYPE_LABEL, from, to, periodKey })
             .then((r) => { if (alive) setState(r.count > 0 ? { status: 'ok', ...r } : { status: 'empty' }); })
             .catch((e) => { if (alive) setState({ status: 'error', message: e?.message || String(e) }); });
         return () => { alive = false; };
-    }, [service, type]);
+    }, [service, type, from, to, periodKey]);
     return (
         <div className="obs-mv-wf24h">
             <div className="obs-mv-wf24h-head">
-                <span className="obs-mv-wf24h-title">{t('rs.mv.wf24hTitle')}</span>
+                <span className="obs-mv-wf24h-title">{t('rs.mv.wfTitle')}</span>
                 {state.status === 'ok' && (
                     <span className="obs-mv-wf24h-range" title={`${state.from} ~ ${state.to}`}>
                         {fmtTime(state.from).slice(0, -3)} ~ {fmtTime(state.to).slice(0, -3)}
                     </span>
                 )}
             </div>
-            {state.status === 'loading' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wf24hLoading')}</div>}
-            {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wf24hEmpty')}</div>}
+            {state.status === 'loading' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wfLoading')}</div>}
+            {state.status === 'empty' && <div className="obs-mv-wf24h-stats">{t('rs.mv.wfEmpty')}</div>}
             {state.status === 'error' && <div className="obs-mv-wf24h-stats obs-wfd-error" role="alert">{t('rs.fmc.error', { message: state.message })}</div>}
             {state.status === 'ok' && (state.buckets && state.buckets.length
                 ? <WindowBars buckets={state.buckets} metric={metric} markValue={markValue} />
                 : (
                     <div className="obs-mv-wf24h-stats">
-                        {statsLine(t('rs.mv.wf24hStats', { n: STATS_NUM, avg: STATS_AVG }), Math.round(state.count), (state.sum / state.count).toFixed(2))}
+                        {statsLine(t('rs.mv.wfStats', { n: STATS_NUM, avg: STATS_AVG }), Math.round(state.count), (state.sum / state.count).toFixed(2))}
                     </div>
                 ))}
         </div>

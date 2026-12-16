@@ -11,7 +11,7 @@ import { MetricPromTab } from '../ui/metric';
 import { TopologyGraph } from '../ui/topology';
 import { TraceContent } from '../ui/trace';
 
-export function TaskDetailView({ task, dataset, onBack, loading = false, error = null, charts = null }) {
+export function TaskDetailView({ task, dataset, onBack, loading = false, error = null, charts = null, period = null }) {
     const [signal, setSignal] = useState('metric'); // 顶层：metric | trace | log
     const [logFocus, setLogFocus] = useState(null); // 从 Trace 跳转 Log 时携带的 spanID 筛选（null = 显示全部日志）
     const [topoOpen, setTopoOpen] = useState(false); // 默认折叠为左侧窄条
@@ -103,7 +103,7 @@ export function TaskDetailView({ task, dataset, onBack, loading = false, error =
                             >{tab.label}</button>
                         ))}
                     </div>
-                    {signal === 'metric' && <MetricPromTab task={task} dataset={dataset} charts={charts} />}
+                    {signal === 'metric' && <MetricPromTab task={task} dataset={dataset} charts={charts} period={period} />}
                     {signal === 'trace' && (
                         <DimensionBlock label={t('rs.trace.block')} note={t('rs.trace.blockNote')}>
                             <TraceContent task={task} onJumpToLog={jumpToSpanLogs} />
