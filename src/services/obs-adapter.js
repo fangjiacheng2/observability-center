@@ -280,7 +280,6 @@ export function buildTask(summary, trace, logs, metrics) {
             name: l.eventName || 'log',
             category: categorizeLog(l.eventName),
             body: typeof l.body?.stringValue === 'string' ? l.body.stringValue : (l.body?.stringValue ?? ''),
-            service: attrs.agent || span?.service || '',
             spanID: l.spanId || span?.spanID || '',
             attributes: attrs,
         };
@@ -627,7 +626,6 @@ export function buildListMeta(list) {
         partial: !!list?.partial,
         sourceStatus: list?.sourceStatus || {},
         nextCursor: list?.nextCursor ?? null,
-        window: list?.meta?.window || null,   // 实际查询的时间区间 { from, to }，起点包含、终点不包含；未设置的边界为 null
     };
 }
 

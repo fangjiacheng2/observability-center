@@ -96,7 +96,7 @@ public final class RoleMain {
         try (ObservabilitySdk sdk = ObservabilitySdk.start(sdkConfig)) {
             Path env = Path.of(System.getProperty("demo.a2at.env", "src/main/resources/a2at/demo.env"));
             Observability observe = sdk.observe();
-            TaskTCodec taskT = new TaskTCodec(env, observe, spec.agentName());
+            TaskTCodec taskT = new TaskTCodec(env);
             DiagnosisCallbacks diagnosisCallbacks = spec == RoleSpec.WAIMO ? new DiagnosisCallbacks(observe) : null;
             observe.log("agent.lcm", LogSeverity.INFO, "Agent process starting",
                     lifecycleAttributes(spec, "starting"), (net.openan.observability.ObservationSpan) null);
@@ -107,13 +107,11 @@ public final class RoleMain {
                 AgentCard east = card(RoleSpec.EAST, "demo.east.url");
                 AgentCard transport = HttpMockAgentServer.agentCard(spec.agentName(), publicUrl);
                 AgentCard waimo = card(RoleSpec.WAIMO, "demo.waimo.url");
-                AgentCard selectedOmc = HttpMockAgentServer.agentCard(
-                        "Selected OMC Agent", west.supportedInterfaces().get(0).url());
                 ownedClient = DefaultWorkflowEngineClient.owning(
                         new A2ATransport(
-                                List.of(transport, west, east, selectedOmc, waimo),
+                                List.of(transport, west, east, waimo),
                                 new SocketA2AJavaClientRuntime(
-                                        config.getSendTimeoutSeconds(), observe, null, traceParents),
+                                        config.getSendTimeoutSeconds(), observe, null, traceParents, null, spec.agentName()),
                                 config),
                         config);
                 client = new LocalTaskWorkflowEngineClient(new HttpWorkflowEngineClient(ownedClient), observe, spec.agentName(), traceParents);
@@ -125,7 +123,7 @@ public final class RoleMain {
                                 taskT,
                                 client,
                                 traceParents,
-                                new LayeredTransportWorkflow(caseName, observe, taskT, client)),
+                                new LayeredTransportWorkflow(caseName, observe, taskT, client, west.name())),
                         port,
                         publicUrl,
                         shutdown::countDown);
@@ -134,7 +132,7 @@ public final class RoleMain {
                     WorkflowEngineClientConfig config = clientConfig();
                     ownedClient = DefaultWorkflowEngineClient.owning(
                             new A2ATransport(List.of(card(RoleSpec.TRANSPORT, "demo.transport.url")),
-                                    new SocketA2AJavaClientRuntime(config.getSendTimeoutSeconds(), observe, null, traceParents), config),
+                                    new SocketA2AJavaClientRuntime(config.getSendTimeoutSeconds(), observe, null, traceParents, null, spec.agentName()), config),
                             config);
                     client = new HttpWorkflowEngineClient(ownedClient);
                 }
@@ -180,7 +178,7 @@ public final class RoleMain {
                                             observe,
                                             null,
                                             traceParents,
-                                            diagnosisCallbacks),
+                                            diagnosisCallbacks, spec.agentName()),
                                     config),
                             config);
                     client = new LocalTaskWorkflowEngineClient(new HttpWorkflowEngineClient(ownedClient), observe, spec.agentName(), traceParents);
@@ -235,7 +233,7 @@ public final class RoleMain {
             String serviceName) throws IOException {
         Workflow workflow = loadWorkflow();
         Path env = Path.of(System.getProperty("demo.a2at.env", "src/main/resources/a2at/demo.env"));
-        TaskTCodec taskT = new TaskTCodec(env, observe, RoleSpec.WAIMO.agentName());
+        TaskTCodec taskT = new TaskTCodec(env);
         List<Map<String, Object>> events = new ArrayList<>();
         EventCallback callback = new EventCallback() {
             @Override

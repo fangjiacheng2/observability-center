@@ -48,13 +48,6 @@ final class A2AObservationAttributes {
 
     static Map<String, Object> outbound(AgentCard agentCard, MessageSendParams params) {
         Map<String, Object> attributes = fromMessage(agentCard.name(), params.message());
-        if (params.message() != null && params.message().metadata() != null
-                && params.message().metadata().get("demo.prompt_usage") instanceof Map<?, ?> usage) {
-            for (String key : List.of("usage.input_tokens", "usage.output_tokens", "gen_ai.provider.name", "gen_ai.response.model")) {
-                Object value = usage.get(key);
-                if (value != null) attributes.put(key, value);
-            }
-        }
         addText(attributes, "gen_ai.agent.version", agentCard.version());
         if (agentCard.supportedInterfaces() != null && !agentCard.supportedInterfaces().isEmpty()) {
             AgentInterface endpoint = agentCard.supportedInterfaces().get(0);
@@ -74,10 +67,8 @@ final class A2AObservationAttributes {
 
     static Map<String, Object> streamingEvent(AgentCard agentCard, MessageSendParams params, EventKind event) {
         Map<String, Object> attributes = new LinkedHashMap<>(outbound(agentCard, params));
-        // Prompt generation belongs to the stream call, not each received event.
-        for (String key : List.of("usage.input_tokens", "usage.output_tokens", "gen_ai.provider.name", "gen_ai.response.model")) {
-            attributes.remove(key);
-        }
+        attributes.remove("usage.input_tokens");
+        attributes.put("usage.output_tokens", messageTokens(response(event)));
         attributes.put("operation.name", "SendStreamingMessage");
         attributes.put("streaming-event", event.getClass().getSimpleName());
         attributes.put("response", response(event));
@@ -124,7 +115,9 @@ final class A2AObservationAttributes {
         List<String> extensions = message.extensions();
         if (extensions != null && !extensions.isEmpty()) addText(attributes, "extensions", String.join(",", extensions));
         if (message.parts() != null) attributes.put("parts.number", (long) message.parts().size());
-        attributes.put("request", requestMessage(message));
+        String request = requestMessage(message);
+        attributes.put("request", request);
+        attributes.put("usage.input_tokens", messageTokens(request));
         return attributes;
     }
 
@@ -143,6 +136,10 @@ final class A2AObservationAttributes {
         } catch (java.io.IOException | org.a2aproject.sdk.jsonrpc.common.json.JsonProcessingException error) {
             throw new IllegalStateException("Cannot serialize A2A request", error);
         }
+    }
+
+    static long messageTokens(String message) {
+        return StaticLlmClient.estimateTokens(message);
     }
 
     static String response(EventKind response) {

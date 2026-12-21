@@ -35,14 +35,27 @@ class ScenarioDefinitionTest {
 
     @Test
     void diagnosisAndRestorationUseTheOriginalPsopStepsInSeparatePhases() throws Exception {
-        Workflow diagnosis = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.DIAGNOSIS);
-        Workflow restoration = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.RESTORATION);
+        Workflow diagnosis = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.DIAGNOSIS, "West-GD NETSpirit");
+        Workflow restoration = LayeredTransportWorkflow.loadPhase(LayeredTransportWorkflow.Phase.RESTORATION, "West-GD NETSpirit");
         assertEquals(List.of("数据关联", "检索网络智能体", "双侧根因定位", "根因总结"),
                 diagnosis.getSteps().stream().map(step -> step.getName()).toList());
         assertEquals("授权校验", restoration.getSteps().get(0).getName());
         assertEquals(8, restoration.getSteps().size());
         assertTrue(restoration.getSteps().stream().anyMatch(step -> step.getName().equals("抢通方案上报")));
         assertTrue(restoration.getSteps().stream().anyMatch(step -> step.getName().equals("抢通结果上报")));
+    }
+
+    @Test
+    void selectedOmcPlaceholderResolvesToTheSelectedAgentForFullAndRestorationWorkflows() throws Exception {
+        for (var phase : new LayeredTransportWorkflow.Phase[] {null, LayeredTransportWorkflow.Phase.RESTORATION}) {
+            Workflow workflow = LayeredTransportWorkflow.loadPhase(phase, "East-GD NETSpirit");
+            for (String stepName : List.of("授权校验", "动网操作授权", "抢通执行")) {
+                var step = workflow.getSteps().stream().filter(s -> s.getName().equals(stepName)).findFirst().orElseThrow();
+                assertEquals("East-GD NETSpirit", step.getSubtasks().get(0).getAgent());
+            }
+            assertTrue(workflow.getSteps().stream().flatMap(s -> s.getSubtasks().stream())
+                    .noneMatch(task -> "Selected OMC Agent".equals(task.getAgent())));
+        }
     }
 
     @Test
@@ -74,7 +87,7 @@ class ScenarioDefinitionTest {
             assertTrue(Case2BusinessScenario.businessAttributes("agent", "step1", "skill").isEmpty());
             ComplaintControlPoint control = new ComplaintControlPoint(null, "run");
             assertEquals(false, control.workflowAutomated(true).orElseThrow());
-            assertEquals(false, control.stepAutomated("step4", true).orElseThrow());
+            assertEquals(false, control.stepAutomated("现场查询与维修指导", true).orElseThrow());
             assertEquals(true, control.stepAutomated("step1", true).orElseThrow());
             System.setProperty("demo.scenario", "broadband-assurance");
             assertEquals(true, control.workflowAutomated(true).orElseThrow());
@@ -112,15 +125,39 @@ class ScenarioDefinitionTest {
     }
 
     @Test
+    void benchmarkStepNamesAndTransitionsAreConsistent() throws Exception {
+        List<String> scenarios = List.of("mobile-fault", "broadband-assurance", "ig1501", "ig1501b",
+                "ig1501c", "ig1502a", "ig1503a", "ig1503d", "ig1504a", "ig1504b", "ig1505g",
+                "ig1521c", "ig1523a", "ig1523b", "ig1523d", "ig1523e", "ig1524b", "ig1525e", "ig1526a");
+        for (String scenario : scenarios) {
+            try (InputStream input = getClass().getResourceAsStream("/scenario/" + scenario + ".json")) {
+                var steps = JSON.readTree(input).path("steps");
+                var names = new java.util.HashSet<String>();
+                for (var step : steps) {
+                    String name = step.path("name").asText();
+                    assertTrue(!name.isBlank() && !name.matches("step[0-9]+[a-z]?"), scenario + ": " + name);
+                    assertTrue(names.add(name), scenario + " has duplicate step " + name);
+                }
+                for (var step : steps) {
+                    for (var next : step.path("next")) {
+                        String target = next.path("step").asText();
+                        assertTrue(target.equals("end") || names.contains(target), scenario + " has unknown target " + target);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void businessDelayTargetsThirtyMinutesAcrossSteps() throws Exception {
         assertEquals(890000, RoleMain.businessDelayMillis(load("/scenario/ig1523e.json"), "ig1523e"));
         assertEquals(590000, RoleMain.businessDelayMillis(load("/scenario/ig1503a.json"), "ig1503a"));
         assertEquals(247142, RoleMain.businessDelayMillis(load("/scenario/ig1504a.json"), "ig1504a"));
         assertEquals(95882, RoleMain.businessDelayMillis(load("/scenario/ig1504a.json"), "complaint"));
-        assertEquals(5_800_000, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step4", 400_000, 5_400_000));
+        assertEquals(5_800_000, ComplaintControlPoint.businessWaitMillis("mobile-fault", "现场查询与维修指导", 400_000, 5_400_000));
         assertEquals(400_000, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step3", 400_000, 5_400_000));
         assertEquals(400_000, ComplaintControlPoint.businessWaitMillis("ig1504a", "step4", 400_000, 5_400_000));
-        assertEquals(0, ComplaintControlPoint.businessWaitMillis("mobile-fault", "step4", 0, 0));
+        assertEquals(0, ComplaintControlPoint.businessWaitMillis("mobile-fault", "现场查询与维修指导", 0, 0));
     }
 
     private Workflow load(String resource) throws Exception {

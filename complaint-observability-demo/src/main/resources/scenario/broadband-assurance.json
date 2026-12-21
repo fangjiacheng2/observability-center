@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:53:37.676469",
   "steps": [
     {
-      "name": "step1",
+      "name": "服务体验评估",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -25,13 +25,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "修复方案上报",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "修复方案上报",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -44,13 +44,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "跨域评估与远程修复",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "跨域评估与远程修复",
       "type": "AllSuccess",
       "subtasks": [
         {

@@ -5,7 +5,7 @@
   "created_at": "2026-05-19T20:07:48.223753",
   "steps": [
     {
-      "name": "step1",
+      "name": "故障识别与诊断上报",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -25,13 +25,13 @@
       ],
       "next": [
         {
-          "step": "step3a",
+          "step": "诊断结果报告",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3a",
+      "name": "诊断结果报告",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -44,13 +44,13 @@
       ],
       "next": [
         {
-          "step": "step4a",
+          "step": "故障排查方案审查",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4a",
+      "name": "故障排查方案审查",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -63,13 +63,13 @@
       ],
       "next": [
         {
-          "step": "step5a",
+          "step": "触发故障修复",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5a",
+      "name": "触发故障修复",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -82,13 +82,13 @@
       ],
       "next": [
         {
-          "step": "step6a",
+          "step": "修复指令验证",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6a",
+      "name": "修复指令验证",
       "type": "AllSuccess",
       "subtasks": [
         {

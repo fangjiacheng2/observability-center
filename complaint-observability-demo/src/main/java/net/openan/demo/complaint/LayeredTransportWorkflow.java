@@ -45,16 +45,21 @@ final class LayeredTransportWorkflow {
     private final Observability observe;
     private final TaskTCodec taskT;
     private final WorkflowEngineClient client;
+    private final String selectedOmcAgent;
 
     enum Phase { DIAGNOSIS, RESTORATION }
     private static final Set<String> DIAGNOSIS_STEPS = Set.of("数据关联", "检索网络智能体", "双侧根因定位", "根因总结");
 
     LayeredTransportWorkflow(
-            String caseName, Observability observe, TaskTCodec taskT, WorkflowEngineClient client) {
+            String caseName, Observability observe, TaskTCodec taskT, WorkflowEngineClient client, String selectedOmcAgent) {
         this.caseName = caseName;
         this.observe = observe;
         this.taskT = taskT;
         this.client = client;
+        if (selectedOmcAgent == null || selectedOmcAgent.isBlank()) {
+            throw new IllegalArgumentException("selected OMC agent name is required");
+        }
+        this.selectedOmcAgent = selectedOmcAgent;
     }
 
     SendMessageResult execute(MessageContent request) {
@@ -64,7 +69,7 @@ final class LayeredTransportWorkflow {
     SendMessageResult execute(MessageContent request, Phase phase) {
         String runId = String.valueOf(request.metadata().getOrDefault("demo.run_id", "unknown"));
         try {
-            Workflow workflow = phase == null ? load() : loadPhase(phase);
+            Workflow workflow = loadPhase(phase, selectedOmcAgent);
             ExecutionResult result = ExecutePsop.builder()
                     .psop(workflow)
                     .engineClient(client)
@@ -96,19 +101,11 @@ final class LayeredTransportWorkflow {
         }
     }
 
-    private static Workflow load() throws IOException {
-        try (InputStream input = LayeredTransportWorkflow.class.getResourceAsStream(RESOURCE)) {
-            if (input == null) {
-                throw new IOException("Missing PSOP resource " + RESOURCE);
-            }
-            Map<String, Object> data = JSON.readValue(input, new TypeReference<>() {
-            });
-            return Workflow.fromMap(data);
-        }
-    }
-
     /** Selects phase steps from the original PSOP while preserving their internal routes. */
-    static Workflow loadPhase(Phase phase) throws IOException {
+    static Workflow loadPhase(Phase phase, String selectedOmcAgent) throws IOException {
+        if (selectedOmcAgent == null || selectedOmcAgent.isBlank()) {
+            throw new IllegalArgumentException("selected OMC agent name is required");
+        }
         try (InputStream input = LayeredTransportWorkflow.class.getResourceAsStream(RESOURCE)) {
             if (input == null) throw new IOException("Missing PSOP resource " + RESOURCE);
             Map<String, Object> data = JSON.readValue(input, new TypeReference<>() { });
@@ -117,8 +114,17 @@ final class LayeredTransportWorkflow {
             List<Map<String, Object>> selected = new ArrayList<>();
             for (Map<String, Object> raw : original) {
                 boolean diagnosis = DIAGNOSIS_STEPS.contains(String.valueOf(raw.get("name")));
-                if (diagnosis != (phase == Phase.DIAGNOSIS)) continue;
+                if (phase != null && diagnosis != (phase == Phase.DIAGNOSIS)) continue;
                 Map<String, Object> step = new LinkedHashMap<>(raw);
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> subtasks = (List<Map<String, Object>>) step.get("subtasks");
+                if (subtasks != null) {
+                    for (Map<String, Object> subtask : subtasks) {
+                        if ("Selected OMC Agent".equals(subtask.get("agent"))) {
+                            subtask.put("agent", selectedOmcAgent);
+                        }
+                    }
+                }
                 if (phase == Phase.DIAGNOSIS && "根因总结".equals(step.get("name"))) {
                     step.put("next", List.of(Map.of("step", "end", "condition", "")));
                 }

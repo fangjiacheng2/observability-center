@@ -1,6 +1,6 @@
 // Business metrics of one execution, derived from its trace (see 业务指标视图.md).
 // Run: node src/services/__tests__/trace-metrics.test.mjs
-import { businessMetrics, deriveBusinessMetrics, isCountedA2aSpan, isStreamingEventSpan } from '../trace-metrics.js';
+import { businessMetrics, deriveBusinessMetrics, isCountedA2aSpan, isStreamingEventSpan, spanAgentOf } from '../trace-metrics.js';
 
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -228,7 +228,7 @@ check('a call without usage attributes is told apart from one that reports zero'
 /* ---------- requester, responder and the times of the request and the response ---------- */
 check('a message names its requester and responder and the times of the request and the response', (() => {
     const operation = { 'gen_ai.agent.a2a.operation.name': 'SendMessage', [A + 'extension.name']: 'task-t' };
-    const sending = { ...span('K1c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': 'Agent B' }), startNs: 1e6, endNs: 5e6, service: 'caller-service' };
+    const sending = { ...span('K1c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': 'Agent A' }), startNs: 1e6, endNs: 5e6, service: 'caller-service' };
     const receiving = { ...span('K1', 'K1c', 'SendMessage', 'SERVER', { ...operation, 'gen_ai.agent.name': 'Agent B' }), startNs: 2e6, endNs: 4e6, service: 'receiver-service' };
     const r = deriveBusinessMetrics([...trace, sending, receiving]);
     const message = r.messages.find((x) => x.startOffsetMs === receiving.startOffsetMs);
@@ -249,11 +249,11 @@ check('a negotiation lists its requesters and responders and spans its messages 
         && negotiation.requesterServices.length === 0 && negotiation.responderServices.join(',') === 'svc'
         && negotiation.requestedAt === first.startNs / 1e6 && negotiation.respondedAt === last.endNs / 1e6;
 })());
-check('the usage of the sending side belongs to the agent that made the call, not to the agent it called', (() => {
+check('the usage of the sending side belongs to the agent named on the CLIENT span (the caller itself)', (() => {
     const sending = { ...span('K2c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage', 'gen_ai.agent.name': 'Agent Z', ...usage(5, 5) }) };
     const r = deriveBusinessMetrics([...trace, sending]);
-    return r.tokens.filter((tk) => tk.tokens === 5 && tk.agent === 'Agent A').length === 2
-        && r.tokenHolders.filter((holder) => holder.agent === 'Agent Z').length === 0;
+    return r.tokens.filter((tk) => tk.tokens === 5 && tk.agent === 'Agent Z').length === 2
+        && r.tokenHolders.filter((holder) => holder.agent === 'Agent Z').length === 1;
 })());
 
 
@@ -299,6 +299,36 @@ check('protocol calls list every counted call, including those without an extens
         && r.messages.length === r.protocolCalls.filter((call) => call.extension).length
         && r.protocolCalls.slice(0, 10).filter((call) => call.inError).length === 1 && r.protocolCalls[10].inError === true
         && r.protocolCalls[10].extension === '' && r.protocolCalls[10].operation === 'SendMessage' && r.protocolCalls[10].responderService === 'svc';
+})());
+
+/* ---------- spanAgentOf: the agent a span belongs to on the page (span tree chips, 属性查看器, 协作智能体 count) ---------- */
+// gen_ai.agent.name 即该 span 的业务角色：CLIENT=发起方、SERVER=接收方、substep=执行者
+// （SIGNAL_COVERAGE.md「identify A2A callers and receivers」起的语义）。spanAgentOf 只读
+// span 自身属性，无父子链依赖；无法确定发起方的 CLIENT span 按 demo 约定省略该属性
+const pageRows = [
+    span('W', '', 'workflow', 'INTERNAL'),
+    span('S1', 'W', 'step.s1', 'INTERNAL', { [A + 'workflow.step.owner_agent']: 'Agent A' }),
+    span('U1', 'S1', 'substep.u1', 'INTERNAL', { 'gen_ai.agent.name': 'Agent A' }),
+    span('C1c', 'U1', 'SendMessage', 'CLIENT', { 'gen_ai.agent.name': 'Agent A', 'gen_ai.agent.a2a.operation.name': 'SendMessage' }),
+    span('C1', 'C1c', 'SendMessage', 'SERVER', { 'gen_ai.agent.name': 'Remote Agent' }),
+    span('S2', 'W', 'step.s2', 'INTERNAL', { [A + 'workflow.step.owner_agent']: 'Agent B' }),
+    span('U2', 'S2', 'substep.u2', 'INTERNAL', { 'gen_ai.agent.name': 'Agent B' }),
+    span('C2c', 'U2', 'SendMessage', 'CLIENT', { 'gen_ai.agent.name': 'Agent B', 'gen_ai.agent.a2a.operation.name': 'SendMessage' }),
+    // 无法确定发起方的 CLIENT span 省略该属性：归不到任何 Agent
+    span('C3c', 'S2', 'SendMessage', 'CLIENT', { 'gen_ai.agent.a2a.operation.name': 'SendMessage' }),
+    span('E2', 'C2c', 'SendStreamingMessage-end', 'SERVER'),
+];
+const agentBySpan = new Map(pageRows.map((s) => [s.spanID, spanAgentOf(s)]));
+check('spanAgentOf: the gen_ai.agent.name of a span is its business role (CLIENT=caller, SERVER=receiver)',
+    agentBySpan.get('C1c') === 'Agent A' && agentBySpan.get('C2c') === 'Agent B' && agentBySpan.get('C1') === 'Remote Agent');
+check('spanAgentOf: a CLIENT span that omits the attribute belongs to no agent', agentBySpan.get('C3c') === '');
+check('spanAgentOf: a step belongs to its owner, a substep to the agent on it',
+    agentBySpan.get('S1') === 'Agent A' && agentBySpan.get('S2') === 'Agent B' && agentBySpan.get('U1') === 'Agent A');
+check('spanAgentOf: spans without agent information belong to no agent', agentBySpan.get('W') === '' && agentBySpan.get('E2') === '');
+check('the collaborating agent count of the span tree equals the participating agents of the business metrics', (() => {
+    const counted = new Set([...agentBySpan.values()].filter(Boolean));
+    const participating = deriveBusinessMetrics(pageRows).agents;
+    return counted.size === participating.length && participating.every((a) => counted.has(a));
 })());
 
 console.log(failed ? `\n${failed} FAILED` : '\nALL PASSED');

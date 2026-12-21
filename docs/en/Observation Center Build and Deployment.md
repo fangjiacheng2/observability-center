@@ -94,7 +94,8 @@ artifacts change**:
 {
   "obsApi": {
     "baseUrl": "https://<query-service-host>",
-    "timeoutMs": 20000
+    "timeoutMs": 20000,
+    "limit": 50
   }
 }
 ```

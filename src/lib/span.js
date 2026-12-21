@@ -10,6 +10,7 @@ export function buildSpanTree(spans) {
         byTraceAndId.set(key, matches);
     }
     const children = new Map();
+    const parentOf = new Map();
     const roots = [];
     for (const s of spans) {
         let parent = s.parentSpanID && byId.get(s.parentSpanID);
@@ -46,6 +47,7 @@ export function buildSpanTree(spans) {
             }
         }
         if (parent) {
+            parentOf.set(s.spanID, parent.spanID);
             if (!children.has(parent.spanID)) children.set(parent.spanID, []);
             children.get(parent.spanID).push(s);
         } else {
@@ -54,7 +56,9 @@ export function buildSpanTree(spans) {
     }
     for (const list of children.values()) list.sort((a, b) => a.startOffsetMs - b.startOffsetMs);
     roots.sort((a, b) => a.startOffsetMs - b.startOffsetMs);
-    return { roots, children };
+    // parentOf 基于上面最终确定的父子关系（含流事件 span 走 span link 重挂父的情况），
+    // 供沿父链查发起方的逻辑使用（如 trace-metrics 的 callerAgentOf）
+    return { roots, children, byId, parentOf };
 }
 
 /** workflow 语义 span 判定：tag 精确匹配 workflow.name / workflow.id

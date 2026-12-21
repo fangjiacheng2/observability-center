@@ -82,7 +82,6 @@ final class OfficialServerStream {
                 record.run();
             }
         }
-        private final AtomicReference<Map<String, ?>> usage = new AtomicReference<>(Map.of());
         private final AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
         private final AtomicReference<String> cancellationReason = new AtomicReference<>();
         void bind(Flow.Subscription value) {
@@ -100,11 +99,6 @@ final class OfficialServerStream {
             try (var scope = Context.current().with(OUTCOME, reason).makeCurrent()) { value.cancel(); }
         }
         Scope makeCurrent() { return Context.current().with(STATE, this).makeCurrent(); }
-    }
-
-    static void recordUsage(Map<String, ?> usage) {
-        State state = Context.current().get(STATE);
-        if (state != null && usage != null) state.usage.set(Map.copyOf(usage));
     }
 
     static Flow.Publisher<StreamingEventKind> wrap(Flow.Publisher<StreamingEventKind> upstream,
@@ -142,7 +136,6 @@ final class OfficialServerStream {
             @Override public void onError(Throwable error) {
                 if (!terminated.compareAndSet(false, true)) return;
                 Map<String, Object> attrs = new LinkedHashMap<>();
-                attrs.putAll(state.usage.get());
                 if (extension instanceof String name && !name.isBlank()) attrs.put("extension.name", name);
                 attrs.put("operation.name", "SendStreamingMessage");
                 attrs.put("error.type", error.getClass().getName());
@@ -152,7 +145,6 @@ final class OfficialServerStream {
             @Override public void onComplete() {
                 if (!terminated.compareAndSet(false, true)) return;
                 Map<String, Object> attrs = new LinkedHashMap<>();
-                attrs.putAll(state.usage.get());
                 if (extension instanceof String name && !name.isBlank()) attrs.put("extension.name", name);
                 attrs.put("operation.name", "SendStreamingMessage");
                 if (last.get() != null) attrs.put("response", A2AObservationAttributes.response(last.get()));

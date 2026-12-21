@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:50:44.214485",
   "steps": [
     {
-      "name": "step1",
+      "name": "单域故障产生与上报",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "单域故障自动处理",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "单域故障自动处理",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "多源故障信息汇聚",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "多源故障信息汇聚",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "跨域关联分析",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "跨域关联分析",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "故障定界与诊断",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "故障定界与诊断",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -94,13 +94,13 @@
       ],
       "next": [
         {
-          "step": "step6",
+          "step": "工单派发",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6",
+      "name": "工单派发",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -113,13 +113,13 @@
       ],
       "next": [
         {
-          "step": "step7",
+          "step": "现场辅助修复",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step7",
+      "name": "现场辅助修复",
       "type": "AllSuccess",
       "subtasks": [
         {

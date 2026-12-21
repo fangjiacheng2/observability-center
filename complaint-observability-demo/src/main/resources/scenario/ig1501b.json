@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:55:18.152628",
   "steps": [
     {
-      "name": "step1",
+      "name": "故障告警接收",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "自动故障诊断",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "自动故障诊断",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -44,13 +44,13 @@
       ],
       "next": [
         {
-          "step": "step3b",
+          "step": "故障报告上报",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3b",
+      "name": "故障报告上报",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -63,13 +63,13 @@
       ],
       "next": [
         {
-          "step": "step4b",
+          "step": "通知人工介入",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4b",
+      "name": "通知人工介入",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -82,13 +82,13 @@
       ],
       "next": [
         {
-          "step": "step5b",
+          "step": "链路状态人工诊断",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5b",
+      "name": "链路状态人工诊断",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -101,13 +101,13 @@
       ],
       "next": [
         {
-          "step": "step6b",
+          "step": "复杂故障辅助处理",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6b",
+      "name": "复杂故障辅助处理",
       "type": "AllSuccess",
       "subtasks": [
         {

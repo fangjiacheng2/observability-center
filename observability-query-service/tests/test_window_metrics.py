@@ -53,6 +53,21 @@ class WindowMetricTests(unittest.TestCase):
         with patch("observability_query_service.window_metrics._samples", return_value=[row]):
             self.assertIsNone(query_window(self.repo, self.query)["groups"][0]["value"])
 
+    def test_start_within_millisecond_rounding_tolerance_is_valid(self):
+        # Prometheus 样本 ts 毫秒截断可让首样本比纳秒精度的 otel_start_ns 早 <1ms：
+        # 差 2ms 以内不判 unknown_start（首样本 120s，起点 120.0009s）
+        row = series("one", 120000900000, [[120, "1"], [150, "1"]])
+        with patch("observability_query_service.window_metrics._samples", return_value=[row]):
+            group = query_window(self.repo, self.query)["groups"][0]
+        self.assertEqual(group["value"], 1)
+        self.assertNotIn("unknown_start", group["quality"]["reasons"])
+        # 起点比首样本晚 2ms 以上仍判 unknown_start（首样本 120s，起点 120.005s）
+        row = series("one", 120005000000, [[120, "1"], [150, "1"]])
+        with patch("observability_query_service.window_metrics._samples", return_value=[row]):
+            group = query_window(self.repo, self.query)["groups"][0]
+        self.assertIsNone(group["value"])
+        self.assertIn("unknown_start", group["quality"]["reasons"])
+
     def test_histogram_uses_weighted_average_and_rejects_invalid_samples(self):
         self.query["metric"] = "workflowDuration"
         rows = [[histogram_series("a", 110000000000, [(120, 1, 3)]),

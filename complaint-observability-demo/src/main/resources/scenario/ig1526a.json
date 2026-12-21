@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:57:10.290604",
   "steps": [
     {
-      "name": "step1",
+      "name": "发起节能意图探索",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "节能仿真与目标评估",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "节能仿真与目标评估",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "获取探索报告",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "获取探索报告",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "生成节能意图",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "生成节能意图",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "交付节能意图",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "交付节能意图",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -94,13 +94,13 @@
       ],
       "next": [
         {
-          "step": "step6",
+          "step": "评估节能效果",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6",
+      "name": "评估节能效果",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -113,13 +113,13 @@
       ],
       "next": [
         {
-          "step": "step7",
+          "step": "获取履约报告",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step7",
+      "name": "获取履约报告",
       "type": "AllSuccess",
       "subtasks": [
         {

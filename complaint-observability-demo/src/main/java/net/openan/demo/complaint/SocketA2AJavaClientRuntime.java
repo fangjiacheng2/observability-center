@@ -81,6 +81,7 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
     private final ObservationSpan traceParent;
     private final TraceParentRegistry traceParents;
     private final DiagnosisCallbacks diagnosisCallbacks;
+    private final String callerAgent;
 
     SocketA2AJavaClientRuntime(long timeoutSeconds) {
         this(timeoutSeconds, null, null);
@@ -105,6 +106,11 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
 
     SocketA2AJavaClientRuntime(long timeoutSeconds, Observability observe, ObservationSpan traceParent,
             TraceParentRegistry traceParents, DiagnosisCallbacks diagnosisCallbacks) {
+        this(timeoutSeconds, observe, traceParent, traceParents, diagnosisCallbacks, null);
+    }
+
+    SocketA2AJavaClientRuntime(long timeoutSeconds, Observability observe, ObservationSpan traceParent,
+            TraceParentRegistry traceParents, DiagnosisCallbacks diagnosisCallbacks, String callerAgent) {
         if (timeoutSeconds <= 0 || timeoutSeconds > Integer.MAX_VALUE / 1000L) {
             throw new IllegalArgumentException("timeoutSeconds must be positive and fit an int");
         }
@@ -113,6 +119,7 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
         this.traceParent = traceParent;
         this.traceParents = traceParents;
         this.diagnosisCallbacks = diagnosisCallbacks;
+        this.callerAgent = callerAgent;
     }
 
     @Override
@@ -343,6 +350,9 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
         Map<String, Object> metadata = params.message() == null || params.message().metadata() == null
                 ? Map.of() : params.message().metadata();
         Map<String, Object> attributes = new LinkedHashMap<>(A2AObservationAttributes.outbound(agentCard, params));
+        attributes.remove("gen_ai.agent.name");
+        attributes.remove("gen_ai.agent.version");
+        if (callerAgent != null && !callerAgent.isBlank()) attributes.put("gen_ai.agent.name", callerAgent);
         addExtensionAttributes(attributes, metadata);
         return attributes;
     }
@@ -354,7 +364,8 @@ final class SocketA2AJavaClientRuntime implements A2AJavaClientRuntime {
             span.attributes(A2AObservationAttributes.streamingEvent(card, params, event));
             logA2AResponse(params, event, span);
         } else {
-            span.attributes(Map.of("response", A2AObservationAttributes.response(event)));
+            String responseBody = A2AObservationAttributes.response(event);
+            span.attributes(Map.of("response", responseBody, "usage.output_tokens", A2AObservationAttributes.messageTokens(responseBody)));
             if (!operation.startsWith("SendStreamingMessage")) logA2AResponse(params, event, span);
         }
     }

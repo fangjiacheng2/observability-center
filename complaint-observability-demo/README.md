@@ -18,25 +18,25 @@
 以下命令均从本目录 `complaint-observability-demo` 执行。
 
 1. 安装 JDK 21、Maven、Git；Linux 脚本还需要 Bash、Python 3 和 curl。Windows 脚本使用 PowerShell 7（`pwsh`）。
-2. 准备已包含 `observability-sdk-a2a-java`、`observability-sdk-a2at-llm` 及官方 A2A 1.5.1 Span 适配的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。`sdk-lock.json` 已更新指向支持官方 A2A 1.5.1 集成的 SDK 提交；如需使用本地源码，请显式传参或使用已安装的兼容 Maven 依赖。
+2. 准备已包含 `observability-sdk-a2a-java` 和官方 A2A 1.5.1 Span 适配的 Observability Java SDK，以及支持自动化状态回调的 Workflow Engine 源码。`sdk-lock.json` 固定的引擎提交按秒记录 workflow 和 step 时长；使用自备源码或已安装的 Maven 依赖时，也需要包含这一修复。旧版本可能将毫秒值标记为秒，导致指标比 Trace 大约 1000 倍。
 3. 要在 Portal 查看 Trace、Log、Metric，需要启动 Collector、存储和查询服务。启用遥测时，四进程脚本默认设置 `OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram` 以匹配查询服务的 Native Histogram 指标查询；只检查业务执行时可不启动存储，但不会向 Collector 导出数据。
 4. 四进程默认使用本机 `9101`–`9104` 端口，请确保端口空闲。每次使用新的 `RunId`：脚本根据报告文件是否存在判断运行完成，重复使用旧 ID 可能读到旧报告。
 
 ### Windows：安装 SDK 依赖
 
-如果本机尚未安装兼容依赖，可指定源码目录，使用独立 Maven 版本，避免覆盖已有 snapshot：
+如果本机尚未安装兼容依赖，可指定源码目录，使用独立的 1.0.0 版本，避免影响其他版本：
 
 ```powershell
 .\scripts\bootstrap.ps1 `
   -ObservabilitySource 'C:\path\to\observability-sdk-java' `
   -WorkflowSource 'C:\path\to\workflow-engine-sdk-java' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT' `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0' `
+  -WorkflowEngineVersion '1.0.0' `
   -SkipAuxiliarySources
 ```
 
-脚本会构建并安装指定的 SDK、两个采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。
+脚本会构建并安装指定的 SDK、A2A 采集模块和引擎，然后运行 Demo 单元测试。`-SkipAuxiliarySources` 跳过额外源码克隆；Maven 仍需解析 A2A-T SDK 等依赖。
 
 下方 Windows 示例假设以上版本已安装；如果使用其他版本，请替换三个版本参数。`bootstrap.ps1` 在不指定源码时会按 `sdk-lock.json` 克隆和检出依赖，现有 `.vendor` 仓库有未提交修改时会停止。
 
@@ -46,20 +46,18 @@ Linux 运行脚本使用 Maven 本地仓库中已安装的依赖，不会执行 
 
 ```bash
 # 在 observability-sdk-java 根目录执行
-mvn -B -ntp install -Drevision=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
-mvn -B -ntp -f observability-sdk-a2a-java/pom.xml install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.version=0.1.0-demo-SNAPSHOT -DskipTests
-mvn -B -ntp -f observability-sdk-a2at-llm/pom.xml install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.version=0.1.0-demo-SNAPSHOT -DskipTests
+mvn -B -ntp install -Drevision=1.0.0 -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
 
 # 在 workflow-engine-sdk-java 根目录执行
-mvn -B -ntp -pl workflow-engine -am install -Drevision=0.1.0-demo-SNAPSHOT -Dobservability.sdk.version=0.1.0-demo-SNAPSHOT -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
+mvn -B -ntp -pl workflow-engine -am install -Drevision=1.0.0 -Dobservability.sdk.version=1.0.0 -DskipTests -Dcheckstyle.skip=true -Dmaven.javadoc.skip=true -Dmaven.source.skip=true
 ```
 
 运行 Demo 前回到 `complaint-observability-demo`，并指定安装时使用的版本：
 
 ```bash
-export WORKFLOW_ENGINE_VERSION=0.1.0-demo-SNAPSHOT
-export OBSERVABILITY_VERSION=0.1.0-demo-SNAPSHOT
-export OBSERVABILITY_INTEGRATION_VERSION=0.1.0-demo-SNAPSHOT
+export WORKFLOW_ENGINE_VERSION=1.0.0
+export OBSERVABILITY_VERSION=1.0.0
+export OBSERVABILITY_INTEGRATION_VERSION=1.0.0
 ```
 
 ### 启动本地存储（按需）
@@ -100,12 +98,12 @@ export OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponentia
 ```powershell
 python -m pip install -r .\scripts\requirements-simulated.txt
 .\scripts\demo.ps1 run -Scenario complaint -Simulated -RunId "sim-complaint-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 # 全部 20 个场景按顺序生成
 .\scripts\demo.ps1 run -Scenario all -Simulated -RunId "sim-batch-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 ```bash
@@ -142,9 +140,9 @@ Windows 示例运行个人业务投诉场景 `ig1504a`，启用遥测并写入�
 
 ```powershell
 .\scripts\demo.ps1 run -Scenario ig1504a -RunId 'demo-ig1504a-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 Linux 示例使用上面设置的版本变量：
@@ -159,9 +157,9 @@ bash scripts/linux/demo.sh run --scenario ig1504a --run-id demo-ig1504a-001 --te
 
 ```powershell
 .\scripts\demo.ps1 run -Scenario all -RunId 'demo-batch-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 ```bash
@@ -178,13 +176,13 @@ bash scripts/linux/demo.sh run --scenario all --run-id demo-batch-001 --telemetr
 
 ```powershell
 .\scripts\demo.ps1 run -Scenario complaint -Case authorization-denied -RunId 'demo-denied-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 .\scripts\demo.ps1 run -Scenario complaint -Case diagnosis-failed -RunId 'demo-diagnosis-failed-001' -EnableTelemetry `
-  -WorkflowEngineVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityVersion '0.1.0-demo-SNAPSHOT' `
-  -ObservabilityIntegrationVersion '0.1.0-demo-SNAPSHOT'
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
 ```
 
 ```bash

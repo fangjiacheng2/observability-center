@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:52:26.565478",
   "steps": [
     {
-      "name": "step1",
+      "name": "故障检测与诊断",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "本地自愈",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "本地自愈",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "上报诊断结果",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "上报诊断结果",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "创建扩容计划与派单",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "创建扩容计划与派单",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step7",
+          "step": "现场维修",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step7",
+      "name": "现场维修",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -94,13 +94,13 @@
       ],
       "next": [
         {
-          "step": "step8",
+          "step": "现场操作确认",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step8",
+      "name": "现场操作确认",
       "type": "AllSuccess",
       "subtasks": [
         {

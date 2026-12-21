@@ -62,9 +62,9 @@ OpenSearch 索引 `a2at-logs-v2` 中当前覆盖三类日志：
 
 抢通任务产生 `gen_ai_agent_a2a_streaming_duration_seconds_{bucket,count,sum}`，以及 `SendStreamingMessage`、`SendStreamingMessage-event` 和 `SendStreamingMessage-end` Span；事件及结束 Span 是各自 CLIENT 或 SERVER 调用 Span 的子节点。诊断结果经 Demo 配置的 webhook 发送 A2A `TaskStatusUpdateEvent`，发送侧产生带故事消息 #10 和业务标识的 `SendPushNotification` Span；接收侧的 `demo.webhook.received` 日志关联发送 Span。方案和执行报告的 OMC 原始消息是本地 fixture；转发给 WAIMO 的 #14/#16 由恢复任务的 A2A 流以 `TaskArtifactUpdateEvent` 承载。
 
-Token 指标 `gen_ai_client_inference_usage_input_tokens_total` 和 `gen_ai_client_inference_usage_output_tokens_total` 由四进程中的模拟模型调用产生。每次调用根据请求消息、JSON Schema 和响应文本估算用量：汉字按一个 token、其他字符按每四个字符约一个 token 计数。`gen_ai.provider.name=demo.mock` 和 `gen_ai.request.model=demo-static-model` 标识模拟来源。这是演示用的近似值，不代表实际模型分词或计费；指标按服务和时间窗口查询，不能视为单次 workflow 的精确用量。
+Token 指标 `gen_ai_client_inference_usage_input_tokens_total` 和 `gen_ai_client_inference_usage_output_tokens_total` 用于 Agent 业务模型调用，不包含 A2A-T 模型消耗。东西侧区域诊断使用模拟业务模型，并按诊断请求和固定诊断结果估算输入、输出用量；`gen_ai.request.model=demo-agent-model` 标识该模拟业务模型。A2A-T 内部 LLM 用量不写入 Agent Token 指标或 A2A Span。
 
-A2A Span 的 `gen_ai.usage.input_tokens` / `gen_ai.usage.output_tokens` 只记录可归属且能够在 Span 生命周期内取得的模拟调用：CLIENT 可记录发出消息前为该消息生成提示词的累计估算；SERVER 可记录其仍处于活动状态时完成的 Task-T 校验。诊断任务以异步方式受理时，SERVER Span 可能在后台校验完成前结束，因此不能保证每个 SERVER Span 都包含该阶段用量；模型指标仍由实际模拟调用产生。两侧代表不同模型调用，不应视作同一笔用量的重复记录。并非所有调用都执行模型操作：例如抢通流复用已有提示词，CLIENT 侧没有新的提示词生成，因此不填 Token 值。`demo-static-model` 和 `demo.mock` 表示估算数据来源。
+A2A Span 的 `gen_ai.usage.input_tokens` 表示请求消息序列化 JSON 的估算 Token 数（不包含 demo 内部 metadata），`gen_ai.usage.output_tokens` 表示响应事件序列化 JSON 的估算 Token 数。流式场景逐事件记录响应大小，不能把客户端和服务端同一条消息的值相加。估算规则为汉字每个计 1，其余 Unicode 字符每 4 个计 1（向上取整）；这是消息大小的统一近似口径，不代表模型分词或模型用量。
 
 诊断 webhook 的 `SendPushNotification` Span 除任务 ID、上下文 ID、事件类型和传输方式外，还记录实际发送方 Agent 名称、版本、操作名、脱敏后的状态更新 JSON 和 HTTP 响应状态摘要。状态更新携带模拟诊断结果及 Task-T 输出内容。未注册的推送配置、未产生的消息 ID 与模型用量不会编造。
 
@@ -175,3 +175,5 @@ Invoke-RestMethod 'http://127.0.0.1:19200/a2at-logs-v2/_count'
 成功完成的四进程模拟场景没有人工介入：workflow 结束时标记 `workflow.automated=true`，已完成的 step 和 substep 标记对应的 `automated=true`。失败并不等于转人工，Demo 对失败或未知状态不填写该字段；如果业务真实发生人工介入，应由业务侧提供 `false`。只有 workflow 自动化状态作为 workflow 指标维度，step 和 substep 状态仅用于 Trace 和日志。
 
 日志事件名使用 OpenTelemetry LogRecord 的 `EventName`，Data Prepper 2.17.0 将其存为 OpenSearch 顶层 `eventName`；查询服务继续兼容旧日志的 `attributes.event.name`。升级采集组件前不要部署移除了重复属性的 SDK。
+
+HTTP 调用的 CLIENT span 使用发起调用的业务角色作为 `gen_ai.agent.name`，SERVER span 使用接收请求的业务角色；Workflow Engine 所在角色发起的请求使用该角色名称。部分 benchmark 角色共用进程时，SERVER 从请求中的目标业务角色确定名称。无法确定发起方的内存模式 CLIENT span 省略该属性。

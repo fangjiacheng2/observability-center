@@ -81,7 +81,7 @@ export function AttrInspector({ sel, onJumpToLog = null }) {
     const attrValRefs = useRef(new Map());
     // 标题按所选对象的类别在渲染时生成，语言切换后随之更新
     const title = sel?.kind === 'span'
-        ? t('rs.trace.spanAttrsTitle', { op: sel.spanRef.operationName, agent: agentLabel(sel.spanRef.service) })
+        ? t('rs.trace.spanAttrsTitle', { op: sel.spanRef.operationName, agent: sel.agent ? agentLabel(sel.agent) : '—' })
         : sel?.kind === 'log'
             ? t('rs.log.attrsTitle')
             : t('rs.inspector.title');

@@ -31,6 +31,29 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 class SignalInventoryProofTest {
+ @Test void workflowAndStepDurationsUseSeconds() throws Exception {
+  var spans=InMemorySpanExporter.create();var reader=InMemoryMetricReader.create();
+  try(var tp=SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(spans)).build();
+      var mp=SdkMeterProvider.builder().registerMetricReader(reader).build()) {
+   var otel=OpenTelemetrySdk.builder().setTracerProvider(tp).setMeterProvider(mp).build();
+   var ctor=net.openan.observability.Observability.class.getDeclaredConstructor(OpenTelemetry.class);
+   ctor.setAccessible(true);
+   var observation=new dev.openan.workflow.engine.observability.WorkflowObservability(
+       ctor.newInstance(otel),new dev.openan.workflow.engine.model.Workflow(),"duration-test");
+   var step=observation.startStep(new dev.openan.workflow.engine.model.WorkflowStep(),0);
+   Thread.sleep(100);
+   observation.finishStep(step,true,null);
+   observation.finishWorkflow(true,null);
+   for(String kind:List.of("workflow","step")) {
+    var metric=reader.collectAllMetrics().stream().filter(m->m.getName().equals("gen_ai.agent.a2at."+kind+".duration")).findFirst().orElseThrow();
+    var span=spans.getFinishedSpanItems().stream().filter(s->s.getName().equals(kind.equals("workflow")?"workflow":"step.unnamed")).findFirst().orElseThrow();
+    double seconds=(span.getEndEpochNanos()-span.getStartEpochNanos())/1_000_000_000.0;
+    double measured=metric.getHistogramData().getPoints().iterator().next().getSum();
+    assertEquals("s",metric.getUnit());
+    assertTrue(measured>0 && measured<seconds*2,"duration metric="+measured+", span="+seconds);
+   }
+  }
+ }
  @org.junit.jupiter.api.RepeatedTest(12) void officialSignalsPreserveObservedSuccessInventory() throws Exception {
   {
    boolean nativeMode = true;

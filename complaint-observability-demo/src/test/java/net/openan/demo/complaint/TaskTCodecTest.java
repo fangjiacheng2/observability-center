@@ -100,6 +100,9 @@ class TaskTCodecTest {
                 .parts(new org.a2aproject.sdk.spec.TextPart(encoded.promptText()))
                 .metadata(metadata).extensions(List.of(encoded.extensionUri())).build();
         String request = A2AObservationAttributes.requestMessage(message);
+        var attrs = A2AObservationAttributes.inbound("agent", "1", message);
+        assertEquals(StaticLlmClient.estimateTokens(request), attrs.get("usage.input_tokens"));
+        assertTrue(!attrs.containsKey("usage.output_tokens"));
         var tree = new com.fasterxml.jackson.databind.ObjectMapper().readTree(request).path("message");
         assertEquals("message-1", tree.path("messageId").asText());
         assertTrue(tree.path("metadata").has(encoded.extensionUri()));

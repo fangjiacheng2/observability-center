@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:54:07.464999",
   "steps": [
     {
-      "name": "step1",
+      "name": "自动故障识别与修复",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "现场维修工单派发",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "现场维修工单派发",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "现场工程师调度",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "现场工程师调度",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "设备状态查询与测试",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "设备状态查询与测试",
       "type": "AllSuccess",
       "subtasks": [
         {

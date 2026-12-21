@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:55:14.152623",
   "steps": [
     {
-      "name": "step1",
+      "name": "下发网络优化意图",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "汇报优化结果",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "汇报优化结果",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "传递扩容意图",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "传递扩容意图",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "现场信息查询",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "现场信息查询",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "IP查询与任务分派",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "IP查询与任务分派",
       "type": "AllSuccess",
       "subtasks": [
         {

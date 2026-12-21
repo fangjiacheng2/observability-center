@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:52:00.278288",
   "steps": [
     {
-      "name": "step1",
+      "name": "投诉受理",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -25,13 +25,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "工单分析与分类",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "工单分析与分类",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -44,13 +44,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "跨域故障定界",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "跨域故障定界",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -63,13 +63,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "现网故障检查",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "现网故障检查",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -82,13 +82,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "单域定位与处置决策",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "单域定位与处置决策",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -101,13 +101,13 @@
       ],
       "next": [
         {
-          "step": "step6",
+          "step": "现场状态查询",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6",
+      "name": "现场状态查询",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -120,13 +120,13 @@
       ],
       "next": [
         {
-          "step": "step7",
+          "step": "现场操作指导",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step7",
+      "name": "现场操作指导",
       "type": "AllSuccess",
       "subtasks": [
         {

@@ -31,7 +31,7 @@ flowchart LR
 | West-GD NETSpirit | 否 | A 端 OMC 诊断；当前 fixture 也作为 Selected OMC 承接授权和抢通 | `complaint-west` |
 | East-GD NETSpirit | 否 | Z 端 OMC 诊断 | `complaint-east` |
 
-`Selected OMC Agent` 是此 demo 的确定性映射，当前指向 West-GD NETSpirit 的 HTTP 地址。真实环境中应由注册中心/选择策略确定，而不是固定映射。
+`Selected OMC Agent` 是场景定义中的占位符。此 demo 确定性选择 West-GD NETSpirit，并在执行工作流前将占位符解析为所选 Agent Card 的真实名称。真实环境中应由注册中心或选择策略确定目标。
 
 ## 2. Workflow Engine 如何执行
 

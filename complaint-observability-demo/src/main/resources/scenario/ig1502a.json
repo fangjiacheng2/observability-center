@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:51:29.550774",
   "steps": [
     {
-      "name": "step1",
+      "name": "生成无线服务意图模板",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "配置无线服务意图模板",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "配置无线服务意图模板",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "评估服务能力",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "评估服务能力",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "返回意图探索报告",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "返回意图探索报告",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "查询服务能力",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "查询服务能力",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -94,13 +94,13 @@
       ],
       "next": [
         {
-          "step": "step6",
+          "step": "发起订阅可行性检查",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6",
+      "name": "发起订阅可行性检查",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -113,13 +113,13 @@
       ],
       "next": [
         {
-          "step": "step7",
+          "step": "确认无线服务可行性",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step7",
+      "name": "确认无线服务可行性",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -132,13 +132,13 @@
       ],
       "next": [
         {
-          "step": "step8",
+          "step": "返回可行性检查报告",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step8",
+      "name": "返回可行性检查报告",
       "type": "AllSuccess",
       "subtasks": [
         {

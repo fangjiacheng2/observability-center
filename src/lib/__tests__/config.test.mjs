@@ -31,11 +31,12 @@ await check('runtime file with NO obsApi key -> disabled', async () => {
 
 await check('runtime file obsApi.baseUrl: "" -> ENABLED, same-origin (via portal reverse proxy)', async () => {
     freshWindow();
-    g.__OPENAN_OBS_RUNTIME__ = { baseUrl: '', timeoutMs: 5000 };
+    g.__OPENAN_OBS_RUNTIME__ = { baseUrl: '', timeoutMs: 5000, limit: 20 };
     const c = cfg.getObsConfig();
     assert.equal(c.enabled, true, 'must be enabled');
     assert.equal(c.baseUrl, '', 'empty baseUrl means same-origin');
     assert.equal(c.timeoutMs, 5000);
+    assert.equal(c.listLimit, 20);
 });
 
 await check('runtime file obsApi.baseUrl: "https://host/" -> enabled, trailing slash trimmed', async () => {
@@ -88,10 +89,13 @@ await check('unrelated query params do not enable anything', async () => {
     assert.equal(cfg.getObsConfig().insecure, true, 'insecure flag alone is harmless');
 });
 
-await check('a limit in the configuration is ignored: the list is never cut', async () => {
-    freshWindow('?obsLimit=20');
-    g.__OPENAN_OBS_RUNTIME__ = { baseUrl: '', limit: 50 };
-    assert.equal('listLimit' in cfg.getObsConfig(), false);
+await check('limit is clamped to 1..100', async () => {
+    freshWindow();
+    g.__OPENAN_OBS_RUNTIME__ = { baseUrl: '', limit: 9999 };
+    assert.equal(cfg.getObsConfig().listLimit, 100);
+    freshWindow();
+    g.__OPENAN_OBS_RUNTIME__ = { baseUrl: '', limit: 0 };
+    assert.equal(cfg.getObsConfig().listLimit, 50, 'invalid limit keeps default');
 });
 
 await check('legacy __OPENAN_OBS_DATA_URL__ pointing at a non-JSON base enables direct mode', async () => {

@@ -1,80 +1,23 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { agentLabel, listSeparator, t } from '../i18n';
 import { fmtMs } from '../lib/format';
-import { deriveAgentTopology, layerGraph } from '../services/agent-topology';
-import { isA2aProtocolSpan } from '../services/trace-metrics';
+import { deriveAgentTopology } from '../services/agent-topology';
+import { businessMetrics, spanAgentOf } from '../services/trace-metrics';
 
 /**
- * 协作拓扑图：分层 DAG 布局（层级由真实 span 跨 service 父子链推导）。
- * - 短名：service.name 剥 "complaint-" 前缀；兜底 AGENT_LABELS / 显示名首词；悬停显示全名与统计。
+ * 记录详情页的协作拓扑图：节点是 Agent（gen_ai.agent.name / workflow.step.owner_agent），
+ * 边是 A2A 调用（deriveAgentTopology，与业务观测页 Agent 页签同口径），
+ * 节点统计（负责步骤 / token）取自 businessMetrics 对同一 Trace 的聚合。
+ * 纵向分层 DAG 布局：适配详情页左侧窄列。
  * - 节点可自由拖动（Pointer Events，SVG 坐标换算），位置不持久化。
- * - 节点信息：Token 消耗（按 Agent 汇总自 gen_ai.client.inference.usage.*）、错误标记、承接步骤（悬停）。
- * - 边信息：跨服务调用次数、平均耗时、错误数、协议扩展类型（悬停）。
+ * - 节点信息：Token 消耗（metric 口径，按 Agent 汇总自 gen_ai.client.inference.usage.*）、错误标记、承接步骤（悬停）。
+ * - 边信息：A2A 调用次数、平均耗时、错误数、协议扩展类型（悬停）。
  */
 
-const PREFIX = 'complaint-';
-
-function shortNameOf(svc) {
-    if (svc.startsWith(PREFIX)) return svc.slice(PREFIX.length);
-    const label = agentLabel(svc);
-    if (label !== svc) return label;
-    const first = String(svc).split(/[\s-]/)[0];
-    return first || svc;
-}
-
-/** service -> 该服务的 Agent 名集合（token/步骤归属）。
- *  CLIENT 协议 Span 上的 gen_ai.agent.name 是被调用的远端 Agent，不是发起方自己
- *  （trace-metrics callerAgentOf 同口径），必须排除——否则被委派 Agent 的 token
- *  会被加进发起方节点（如 waimo 节点 = WAIMO + Transport 的和）。 */
-function agentNamesOf(spans, svc) {
-    const names = new Set();
-    for (const s of spans) {
-        if (s.service !== svc) continue;
-        if (s.kind === 'CLIENT' && isA2aProtocolSpan(s)) continue;
-        const n = s.tags['gen_ai.agent.name'];
-        if (n) names.add(n);
-    }
-    return names;
-}
-
-/** 跨 service 委派边 + 分层。返回 { services, layers, edges } */
-function deriveTopology(spans) {
-    const services = [];
-    for (const s of spans) if (!services.includes(s.service)) services.push(s.service);
-
-    const byId = new Map(spans.map((s) => [s.spanID, s]));
-    // 边聚合：caller -> callee（span 的最近跨 service 祖先方向），SERVER span 计为一次远端调用
-    const edgeAgg = new Map(); // "a->b" -> {count, totalMs, errors, exts}
-    for (const s of spans) {
-        let p = s.parentSpanId ? byId.get(s.parentSpanId) : null;
-        let caller = null;
-        while (p) {
-            if (p.service && p.service !== s.service) { caller = p.service; break; }
-            p = p.parentSpanId ? byId.get(p.parentSpanId) : null;
-        }
-        if (!caller) continue;
-        const key = caller + '->' + s.service;
-        const e = edgeAgg.get(key) || { count: 0, totalMs: 0, errors: 0, exts: new Set(), spans: 0 };
-        e.spans += 1;
-        if (s.kind === 'SERVER') {
-            e.count += 1;
-            e.totalMs += s.durationMs || 0;
-            if (s.status === 'error') e.errors += 1;
-        }
-        const ext = s.tags['gen_ai.agent.a2at.extension.name'];
-        if (ext) e.exts.add(ext);
-        edgeAgg.set(key, e);
-    }
-    const edges = [...edgeAgg.entries()].map(([key, e]) => {
-        const [from, to] = key.split('->');
-        return { from, to, ...e };
-    });
-
-    const { layers, backEdges } = layerGraph(services, edges);
-    return { services, layers, edges, backEdges };
-}
-
-/** token 指标按 Agent 汇总：agent 显示名 -> {input, output} */
+/** 从 run 的 metric 采样按 Agent 汇总 token（与 Metric 页 token 卡同数据源）：
+ *  gen_ai_client_inference_usage_*_tokens 序列，按 gen_ai_agent_name 属性归属。
+ *
+ *  按指标定义，这个数应是「Agent 内部消耗」的 token */
 function tokenByAgent(signals) {
     const map = new Map();
     for (const sg of signals || []) {
@@ -92,12 +35,12 @@ function tokenByAgent(signals) {
     return map;
 }
 
-/** service -> 承接的步骤名集合（步骤生命周期 span 的 owner/step 属性） */
-function stepsOf(spans, svc) {
+/** Agent 承接的步骤名集合：步骤生命周期 span 按 owner_agent 归属 */
+function stepNamesOf(spans, agent) {
     const steps = new Set();
     for (const s of spans) {
-        if (s.service !== svc) continue;
         if (!/^(?:a2at\.)?step\./.test(s.operationName || '')) continue;
+        if (s.tags['gen_ai.agent.a2at.workflow.step.owner_agent'] !== agent) continue;
         const name = s.tags['gen_ai.agent.a2at.workflow.step.name'];
         if (name) steps.add(name);
     }
@@ -106,8 +49,22 @@ function stepsOf(spans, svc) {
 
 export function TopologyGraph({ task }) {
     const spans = task.trace?.spans || [];
-    const { services, layers, edges, backEdges } = deriveTopology(spans);
+    // 节点/边与各项统计按业务观测页 Agent 维度同口径：biz 由本次执行的 Trace 聚合
+    // （trace-metrics.js），节点/边推导在 agent-topology.js
+    const biz = useMemo(() => businessMetrics(task), [task]);
+    const { layers, edges, backEdges } = deriveAgentTopology(spans, biz.calls, biz.agents);
     const tokens = tokenByAgent(task.signals);
+    // 节点 span / 错误数与 Trace 树行 chip 同口径（spanAgentOf：gen_ai.agent.name 即该 span 的
+    // 业务角色，CLIENT=发起方 / SERVER=接收方 / 步骤=owner_agent）；无归属的不计入任何节点
+    const nodeStats = new Map();
+    for (const s of spans) {
+        const agent = spanAgentOf(s);
+        if (!agent) continue;
+        const e = nodeStats.get(agent) || { spans: 0, errors: 0 };
+        e.spans += 1;
+        if (s.status === 'error') e.errors += 1;
+        nodeStats.set(agent, e);
+    }
     const svgRef = useRef(null);
     const dragRef = useRef(null);
     const [dragPos, setDragPos] = useState({});
@@ -125,16 +82,20 @@ export function TopologyGraph({ task }) {
     const TOP = backList.length ? 44 + (backList.length - 1) * 18 : MARGIN;
     const layerCount = Math.max(layers.length, 1);
     // 画布高度到最后一行节点的底边为止，最后一行不再按整行高度计算
-    const H = TOP + (layerCount - 1) * ROW_H + NODE_H + MARGIN;
+    const naturalH = TOP + (layerCount - 1) * ROW_H + NODE_H + MARGIN;
+    // 最小画布高度：444，
+    // 层数少的 run 画布补足到这个高度，内容整体垂直居中
+    const H = Math.max(naturalH, 444);
+    const centerY = (H - naturalH) / 2;
     const W = Math.max(560, Math.max(...layers.map((row) => row.length), 1) * (NODE_W + 70) + 60);
 
-    // 自动布局位置：层内均分，第一行从回边弧线预留带下方开始
+    // 自动布局位置：层内均分，第一行从回边弧线预留带下方开始；画布补高时整体垂直居中
     const autoPos = new Map();
     layers.forEach((row, l) => {
         row.forEach((svc, i) => {
             autoPos.set(svc, {
                 x: (W / (row.length + 1)) * (i + 1) - NODE_W / 2,
-                y: TOP + l * ROW_H,
+                y: TOP + centerY + l * ROW_H,
             });
         });
     });
@@ -176,6 +137,8 @@ export function TopologyGraph({ task }) {
             <svg
                 ref={svgRef}
                 viewBox={`0 0 ${W} ${H}`}
+                width={W}
+                height={H}
                 className="obs-topo-svg"
                 role="img"
                 aria-label={t('rs.topo.aria')}
@@ -208,7 +171,6 @@ export function TopologyGraph({ task }) {
                         count: e.count,
                         errors: e.errors,
                         avg: fmtMs(e.count ? e.totalMs / e.count : 0),
-                        spans: e.spans,
                     }) + (exts ? t('rs.topo.edgeExts', { exts }) : '');
                     const label = `×${e.count} · ${fmtMs(e.count ? e.totalMs / e.count : 0)}${e.errors ? ` · ✕${e.errors}` : ''}`;
 
@@ -270,37 +232,32 @@ export function TopologyGraph({ task }) {
                     );
                 })}
 
-                {[...autoPos.keys()].map((svc) => {
-                    const pos = dragPos[svc] || autoPos.get(svc);
-                    const full = agentLabel(svc);
-                    const short = shortNameOf(svc);
-                    const agentNames = [...agentNamesOf(spans, svc)];
-                    const tok = agentNames.reduce((acc, n) => {
-                        const t = tokens.get(n);
-                        if (!t) return acc;
-                        return { input: acc.input + t.input, output: acc.output + t.output };
-                    }, { input: 0, output: 0 });
-                    const steps = stepsOf(spans, svc);
-                    const errCount = spans.filter((s) => s.service === svc && s.status === 'error').length;
-                    const spanCount = spans.filter((s) => s.service === svc).length;
+                {[...autoPos.keys()].map((agent) => {
+                    const pos = dragPos[agent] || autoPos.get(agent);
+                    const display = agentLabel(agent);
+                    const stat = nodeStats.get(agent) || { spans: 0, errors: 0 };
+                    const errCount = stat.errors;
+                    const spanCount = stat.spans;
+                    const substeps = biz.substeps.filter((s) => s.agent === agent).length;
+                    const steps = stepNamesOf(spans, agent);
+                    const tok = tokens.get(agent) || { input: 0, output: 0 };
                     const stepText = steps.size ? [...steps].join(listSeparator()) : '—';
                     const tokText = (tok.input || tok.output)
                         ? `↑${tok.input.toLocaleString()} ↓${tok.output.toLocaleString()} token`
                         : null;
                     const title = [
-                        full,
-                        `service: ${svc}`,
+                        agent,
                         t('rs.topo.nodeSpans', { count: spanCount, errors: errCount }),
                         t('rs.topo.nodeSteps', { steps: stepText }),
                         tokText ? t('rs.topo.nodeTokens', { input: tok.input.toLocaleString(), output: tok.output.toLocaleString() }) : null,
                     ].filter(Boolean).join('\n');
                     return (
                         <g
-                            key={svc}
+                            key={agent}
                             transform={`translate(${pos.x}, ${pos.y})`}
                             style={{ cursor: 'grab' }}
-                            onPointerDown={onNodePointerDown(svc)}
-                            onDoubleClick={() => setDragPos((v) => ({ ...v, [svc]: undefined }))}
+                            onPointerDown={onNodePointerDown(agent)}
+                            onDoubleClick={() => setDragPos((v) => ({ ...v, [agent]: undefined }))}
                         >
                             <title>{title}</title>
                             <rect
@@ -310,9 +267,11 @@ export function TopologyGraph({ task }) {
                                 strokeWidth={errCount > 0 ? 2 : 1.4}
                                 fill={errCount > 0 ? 'rgba(220, 38, 38, 0.07)' : 'rgba(37, 99, 235, 0.07)'}
                             />
-                            <text x={NODE_W / 2} y={19} textAnchor="middle" className="obs-topo-node-name">{short}</text>
+                            <text x={NODE_W / 2} y={19} textAnchor="middle" className="obs-topo-node-name"
+                                {...textWidth(display, 16) > NODE_W - 12 ? { textLength: NODE_W - 12, lengthAdjust: 'spacingAndGlyphs' } : {}}
+                            >{display}</text>
                             <text x={NODE_W / 2} y={36} textAnchor="middle" className="obs-topo-node-sub">
-                                {tokText || `span ${spanCount}`}
+                                {tokText || t('bv.topo.nodeSubsteps', { substeps })}
                             </text>
                             <text x={NODE_W / 2} y={50} textAnchor="middle" className="obs-topo-node-sub">
                                 {errCount > 0 ? t('rs.topo.nodeErrors', { count: errCount }) : `span ${spanCount}`}

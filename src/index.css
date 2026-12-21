@@ -420,6 +420,7 @@
 
 /* ---------- 任务列表 / 详情 ---------- */
 .obs-body {
+    position: relative;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
@@ -524,6 +525,8 @@ html.dark .obs-select, html.dark .obs-select option { background: #18181b; color
     column-gap: 8px;
     row-gap: 2px;
     min-width: 1100px;
+    flex: 1 1 auto;
+    align-content: start;
 }
 
 /* 跳转箭头列：subgrid 下固定 px 轨道会被内容压扁，这里保证最小可视宽度 */
@@ -556,9 +559,11 @@ html.dark .obs-select, html.dark .obs-select option { background: #18181b; color
     cursor: default;
     font-size: 12px;
     font-weight: 700;
-    opacity: 0.6;
     background: transparent;
 }
+
+/* 表头文字保持淡色，表头里的筛选控件（搜索框、下拉框）用正常的不透明度 */
+.obs-task-head-label { opacity: 0.6; }
 
 .obs-task-head:hover { transform: none; border-color: rgba(127, 127, 127, 0.25); background: transparent; }
 
@@ -571,8 +576,9 @@ html.dark .obs-select, html.dark .obs-select option { background: #18181b; color
 
 .obs-task-row > .obs-type-tag, .obs-task-row > .obs-task-agents, .obs-task-row > .obs-task-time, .obs-task-row > .obs-task-dur, .obs-task-row > .obs-task-spans { min-width: 0; }
 
-/* 窄视口：列表最小宽不足时横向滚动，不挤压列 */
-.obs-task-scroll { overflow-x: auto; }
+/* 窄视口：列表最小宽不足时横向滚动，不挤压列；执行很少时卡片也保持最小高度，类型下拉框的高度上限随之不至于太矮。
+   表格撑满这块最小高度，多出来的高度留在底部，行本身不会被拉高 */
+.obs-task-scroll { display: flex; flex-direction: column; overflow-x: auto; min-height: 260px; }
 
 /* 状态、类型两列与自动化列一致：胶囊按文字宽度显示，不随列宽拉伸或折行；放不下时单行省略，完整内容见悬停提示。
    box-sizing 让最大宽度把内边距和边框也算进去，胶囊不会越出自己的列。 */
@@ -597,7 +603,88 @@ html.dark .obs-select, html.dark .obs-select option { background: #18181b; color
 /* 可排序的表头文字：点击排序，右侧箭头指示方向；列宽拖动手柄是同级元素，互不影响 */
 .obs-task-sortable { cursor: pointer; user-select: none; }
 
-.obs-task-sortable:hover, .obs-task-sortable.active { color: #2563eb; }
+.obs-task-sortable:hover, .obs-task-sortable.active { color: #2563eb; opacity: 1; }
+
+/* 表头的筛选入口：名称列是放大镜，类型、状态、自动化列是漏斗；和列名同在一行，点击后在下方弹出搜索框或选项 */
+.obs-head-line { display: flex; align-items: center; gap: 4px; }
+.obs-head-line > .obs-task-head-label { flex: 1 1 auto; min-width: 0; }
+
+.obs-head-filter-wrap { position: relative; flex: 0 0 auto; display: inline-flex; }
+
+.obs-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    opacity: 0.5;
+    cursor: pointer;
+}
+
+.obs-icon-btn:hover, .obs-icon-btn[aria-expanded="true"] { color: #2563eb; opacity: 1; background: rgba(37, 99, 235, 0.1); }
+.obs-icon-btn.active { color: #2563eb; opacity: 1; }
+
+.obs-head-popover {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 6px);
+    /* 弹出层的右边缘与图标的右边缘对齐 */
+    right: -6px;
+    min-width: 150px;
+    max-width: 280px;
+    padding: 6px;
+    border-radius: 8px;
+    border: 1px solid rgba(127, 127, 127, 0.25);
+    background: #fff;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.14);
+    color: inherit;
+    font-weight: 400;
+}
+
+html.dark .obs-head-popover { background: #222223; color: #e5e7eb; }
+
+.obs-head-menu { display: flex; flex-direction: column; gap: 2px; }
+
+.obs-head-option {
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.obs-head-option:hover { background: rgba(37, 99, 235, 0.08); }
+.obs-head-option.active { color: #2563eb; font-weight: 700; background: rgba(37, 99, 235, 0.1); }
+html.dark .obs-head-option:hover { background: rgba(127, 127, 127, 0.14); }
+html.dark .obs-head-option.active { color: #60a5fa; background: rgba(59, 130, 246, 0.18); }
+
+/* 工作流类型的名称很长：每条选项单行显示，弹出层按最长的一条定宽；高度由页面按表格的高度限制，超出时在框内滚动 */
+.obs-head-menu-nowrap { width: max-content; max-width: none; overflow-y: auto; }
+.obs-head-menu-nowrap .obs-head-option { white-space: nowrap; }
+
+/* 弹出的搜索框：宽度不随列宽变化 */
+.obs-head-popover .obs-head-filter {
+    width: 200px;
+    padding: 4px 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(127, 127, 127, 0.3);
+    background: rgba(127, 127, 127, 0.06);
+    color: inherit;
+    box-sizing: border-box;
+}
+
+.obs-head-popover .obs-head-filter:focus { outline: none; border-color: #2563eb; }
+.obs-head-popover .obs-head-filter::placeholder { color: inherit; opacity: 0.5; }
 
 .obs-task-sortable.active .sort-hint { opacity: 1; }
 
@@ -640,6 +727,85 @@ body.obs-col-resizing * { cursor: col-resize !important; user-select: none !impo
 .obs-task-list-resized .obs-task-row { transition: none; }
 
 .obs-col-reset { flex: 0 0 auto; padding: 2px 9px; font-size: 12px; }
+
+/* 执行列表的分页栏：在表格下方靠右，依次是总条数、每页条数、上一页 / 页码 / 下一页、跳转到指定页 */
+.obs-pager {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    margin-top: 10px;
+    font-size: 12px;
+}
+
+.obs-pager-size, .obs-pager-jump { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.obs-pager-info { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.obs-pager-input {
+    width: 54px;
+    padding: 3px 6px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    border: 1px solid rgba(127, 127, 127, 0.3);
+    background: rgba(127, 127, 127, 0.06);
+    color: inherit;
+    font-size: 12px;
+    text-align: center;
+}
+
+.obs-pager-input:focus { outline: none; border-color: #2563eb; }
+html.dark .obs-pager-input { background: #18181b; color: #e5e7eb; }
+.obs-pager .obs-select { padding: 3px 8px; }
+.obs-pager .obs-btn { padding: 3px 9px; font-size: 12px; }
+.obs-pager .obs-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* 首次加载时的占位块：画在卡片里数据的位置上，带轻微的流动效果；请求完成后在同一个位置换成数据 */
+.obs-skeleton {
+    display: inline-block;
+    max-width: 100%;
+    border-radius: 6px;
+    vertical-align: middle;
+    background: linear-gradient(90deg, rgba(127, 127, 127, 0.12) 25%, rgba(127, 127, 127, 0.26) 37%, rgba(127, 127, 127, 0.12) 63%);
+    background-size: 400% 100%;
+    animation: obs-skeleton-flow 1.4s ease infinite;
+}
+
+@keyframes obs-skeleton-flow {
+    from { background-position: 100% 50%; }
+    to { background-position: 0 50%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .obs-skeleton { animation: none; }
+}
+
+html.dark .obs-skeleton {
+    background: linear-gradient(90deg, rgba(127, 127, 127, 0.16) 25%, rgba(127, 127, 127, 0.32) 37%, rgba(127, 127, 127, 0.16) 63%);
+    background-size: 400% 100%;
+}
+
+/* 占位的行不响应鼠标，也不显示行背景 */
+.obs-skeleton-row, .obs-skeleton-block { pointer-events: none; }
+.obs-skeleton-row:hover { background: transparent; }
+
+/* 首次加载的提示：和原来的加载提示一样居中（转圈加文字），半透明地盖在占位的卡片上面 */
+.obs-loading-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.6);
+}
+
+html.dark .obs-loading-overlay { background: rgba(24, 24, 27, 0.6); }
+.obs-loading-box { padding: 0; }
+
+/* 趋势图的图形区域：与真实图表保持相同的宽高比，数据到达后卡片高度不变 */
+.obs-skeleton-chart { display: block; width: 100%; height: auto; aspect-ratio: 320 / 92; }
 
 html.dark .obs-col-resizer::after { background: rgba(127, 127, 127, 0.45); }
 html.dark .obs-col-resizer:hover,
@@ -905,13 +1071,17 @@ html.dark .obs-dimblock-head { background: rgba(99, 102, 241, 0.18); }
 .obs-biz-table.obs-type-table { table-layout: fixed; }
 .obs-biz-table.obs-type-table th,
 .obs-biz-table.obs-type-table td { padding: 6px 10px; white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
-.obs-biz-table.obs-type-table th:nth-child(1) { width: 30%; }
-.obs-biz-table.obs-type-table th:nth-child(2),
+/* 序号列占固定的小宽度，类型名称列其次，五个数值列平分其余宽度 */
+.obs-biz-table.obs-type-table th:nth-child(1) { width: 7%; }
+.obs-biz-table.obs-type-table th:nth-child(2) { width: 25%; }
 .obs-biz-table.obs-type-table th:nth-child(3),
 .obs-biz-table.obs-type-table th:nth-child(4),
 .obs-biz-table.obs-type-table th:nth-child(5),
-.obs-biz-table.obs-type-table th:nth-child(6) { width: 14%; }
-.obs-type-table td:not(:first-child) .obs-cell-main { white-space: nowrap; }
+.obs-biz-table.obs-type-table th:nth-child(6),
+.obs-biz-table.obs-type-table th:nth-child(7) { width: 13.6%; }
+.obs-type-table td:nth-child(n+3) .obs-cell-main { white-space: nowrap; }
+.obs-type-index, .obs-task-index { font-variant-numeric: tabular-nums; opacity: 0.6; }
+.obs-type-footer { display: flex; flex-wrap: wrap; gap: 12px; }
 .obs-biz-table.obs-type-table .obs-pill { padding: 2px 5px; font-size: 11px; white-space: normal; text-align: center; max-width: 100%; }
 
 /* 容器宽度 ≥ 1320px 时才是双列：按 2 : 1 分配后，趋势卡片至少有约 430px，
@@ -1545,6 +1715,37 @@ html.dark .obs-prom-input optgroup {
 
 .obs-chart-cell-title > b { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
+/* 趋势图的悬停提示：跟着离鼠标最近的数据点左右移动，显示该点的时间和两期的数值 */
+.obs-chart-plot { position: relative; }
+.obs-chart-plot .obs-chart-svg { cursor: crosshair; }
+
+.obs-chart-tip {
+    position: absolute;
+    top: 4px;
+    z-index: 2;
+    transform: translateX(-50%);
+    pointer-events: none;
+    padding: 6px 9px;
+    border-radius: 8px;
+    border: 1px solid rgba(127, 127, 127, 0.25);
+    background: rgba(255, 255, 255, 0.96);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+html.dark .obs-chart-tip { background: #222223; color: #e5e7eb; }
+
+/* 提示里每期名称后面的时间：本期是 X 轴上的时间，上期是整体往前移一个周期后的时间 */
+.obs-chart-tip-time { font-style: normal; font-weight: 400; opacity: 0.6; margin-left: 6px; }
+
+.obs-chart-tip-row { display: flex; justify-content: space-between; gap: 14px; }
+
+.obs-chart-tip-dot { display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: currentColor; opacity: 0.5; }
+.obs-chart-tip-dot-cur { background: #2563eb; opacity: 1; }
+
 .obs-prom-chartsvg { max-width: 100%; }
 
 html.dark .obs-prom-row:hover { background: rgba(127, 127, 127, 0.14); }
@@ -2059,7 +2260,10 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
 
 .obs-topo-svg-wrap { width: 100%; overflow-x: auto; }
 
-.obs-topo-svg { width: 100%; min-width: 320px; height: auto; display: block; }
+/* 按 viewBox 原始像素渲染（16px 即真 16px），不随列宽缩小；图比列宽时横向滚动，
+   窄于列宽时仍铺满（min-width）。缩放系数问题：width:100% 会把 580 宽的图压到 ~380px
+   列宽，字号被同比缩到 ~0.62（16px 实际 ~10px），改前字小即因此 */
+.obs-topo-svg { width: auto; min-width: 100%; height: auto; display: block; }
 
 .obs-topo-node-name { font-size: 16px; font-weight: 700; fill: currentColor; }
 
@@ -2070,11 +2274,11 @@ html.dark .obs-sigsec-head { border-bottom-color: rgba(127, 127, 127, 0.28); }
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
-.obs-topo-edge-label { font-size: 15px; font-weight: 600; }
+.obs-topo-edge-label { font-size: 17px; font-weight: 600; }
 
 .obs-topo-node-rect { fill: rgba(37, 99, 235, 0.07); }
-.obs-topo-node-name { font-size: 14px; font-weight: 700; fill: currentColor; }
-.obs-topo-node-sub { font-size: 11px; fill: rgba(127, 127, 127, 0.95); }
+.obs-topo-node-name { font-size: 16px; font-weight: 700; fill: currentColor; }
+.obs-topo-node-sub { font-size: 15px; fill: rgba(127, 127, 127, 0.95); }
 html.dark .obs-topo-node-sub { fill: rgba(180, 180, 180, 0.95); }
 
 /* 业务观测页 Agent 协作拓扑：横向展示，可缩放、平移 */

@@ -1,7 +1,7 @@
 import React from 'react';
 import { fmtClockMs } from '../lib/format';
 import { EventNameTag, SeverityBadge } from './common';
-import { agentLabel, t } from '../i18n';
+import { t } from '../i18n';
 
 export function LogRow({ log, onSelect, selected }) {
     const attrs = log.attributes || {};
@@ -20,7 +20,7 @@ export function LogRow({ log, onSelect, selected }) {
             onKeyDown={(e) => { if (e.key === 'Enter' && hasAttrs) { e.stopPropagation(); onSelect?.(log); } }}
         >
             <span className={`obs-logline-text ${log.severity === 'ERROR' ? 'obs-log-err' : ''}`}>
-                <span className="obs-logtime" title={log.tsMs && log.tsMs < Number.MAX_SAFE_INTEGER ? fmtClockMs(log.tsMs, true) : undefined}>{log.tsMs && log.tsMs < Number.MAX_SAFE_INTEGER ? fmtClockMs(log.tsMs) : '—'}</span> <SeverityBadge severity={log.severity} /> <EventNameTag name={log.name} /> — {log.body}{t('rs.log.service', { agent: agentLabel(log.service) })}
+                <span className="obs-logtime" title={log.tsMs && log.tsMs < Number.MAX_SAFE_INTEGER ? fmtClockMs(log.tsMs, true) : undefined}>{log.tsMs && log.tsMs < Number.MAX_SAFE_INTEGER ? fmtClockMs(log.tsMs) : '—'}</span> <SeverityBadge severity={log.severity} /> <EventNameTag name={log.name} /> — {log.body}
             </span>
             {hasAttrs && onSelect && (
                 <button

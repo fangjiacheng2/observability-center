@@ -500,6 +500,31 @@ class StreamDisconnectAndAsyncProofTest {
     }
 
     @Test
+    void sendMessageRecordsCallerAndReceiver() throws Exception {
+        var exported = InMemorySpanExporter.create();
+        var reader = InMemoryMetricReader.create();
+        try (var tp = SdkTracerProvider.builder().addSpanProcessor(SimpleSpanProcessor.create(exported)).build();
+             var mp = SdkMeterProvider.builder().registerMetricReader(reader).build()) {
+            var observe = newObservability(OpenTelemetrySdk.builder().setTracerProvider(tp).setMeterProvider(mp).build());
+            var codec = new TaskTCodec(java.nio.file.Path.of("src/main/resources/a2at/demo.env"));
+            try (var server = HttpMockAgentServer.start("receiver", new MockAgentRouter("success", observe, codec))) {
+                var message = Message.builder().messageId("message-estimate").role(Message.Role.ROLE_USER)
+                        .parts(new TextPart("hello"))
+                        .metadata(Map.of("demo.skill", "notification", "demo.extension.name", "notification-t", "demo.run_id", "estimate-run"))
+                        .build();
+                var runtime = new SocketA2AJavaClientRuntime(10, observe, null, null, null, "caller");
+                runtime.sendMessage(server.agentCard(), MessageSendParams.builder().message(message).build(), null, null, null);
+            }
+            var spans = exported.getFinishedSpanItems().stream().filter(s -> s.getName().equals("SendMessage")).toList();
+            var client = spans.stream().filter(s -> s.getKind() == SpanKind.CLIENT).findFirst().orElseThrow();
+            var server = spans.stream().filter(s -> s.getKind() == SpanKind.SERVER).findFirst().orElseThrow();
+            assertEquals("caller", client.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.name")));
+            assertEquals("receiver", server.getAttributes().get(AttributeKey.stringKey("gen_ai.agent.name")));
+            assertEquals(client.getSpanId(), server.getParentSpanId());
+        }
+    }
+
+    @Test
     void nonStreamingAsyncLateInfoCannotMutateEndedEntrySpanButCorrelatesViaChildSpanAndSignals() throws Exception {
         var spans = InMemorySpanExporter.create();
         var logs = InMemoryLogRecordExporter.create();

@@ -9,15 +9,22 @@ let tree = buildSpanTree([root, step, event, end]);
 assert.deepEqual(tree.children.get('step'), [event]);
 assert.deepEqual(tree.children.get('root'), [step, end]);
 assert.equal(event.parentSpanID, 'root');
+// parentOf 记录的是最终确定的父子关系：流事件 span 走 span link 重挂到 substep 下
+assert.equal(tree.parentOf.get('event'), 'step');
+assert.equal(tree.parentOf.get('step'), 'root');
+assert.equal(tree.parentOf.get('end'), 'root');
+assert.equal(tree.parentOf.has('root'), false);
 
 tree = buildSpanTree([root, step, { ...event, links: [{ traceId: 'other', spanId: 'step' }] }, end]);
 assert.equal(tree.children.get('step'), undefined);
 assert.equal(tree.children.get('root').length, 3);
+assert.equal(tree.parentOf.get('event'), 'root');
 
 const linkedServerEvent = { ...event, spanID: 'server-event', traceID: 'other', parentSpanID: '__root__', relatedTo: { type: 'span_link' }, links: [{ traceId: 'trace', spanId: 'step' }] };
 tree = buildSpanTree([root, step, linkedServerEvent]);
 assert.deepEqual(tree.children.get('step'), [linkedServerEvent]);
 assert.equal(linkedServerEvent.parentSpanID, '__root__');
+assert.equal(tree.parentOf.get('server-event'), 'step');
 tree = buildSpanTree([root, step, { ...step }, linkedServerEvent]);
 assert.equal(tree.children.get('step'), undefined);
 

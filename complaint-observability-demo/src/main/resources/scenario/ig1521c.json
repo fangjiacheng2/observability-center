@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:53:49.106139",
   "steps": [
     {
-      "name": "step1",
+      "name": "规划请求与资源获取",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "现场勘测与孪生更新",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "现场勘测与孪生更新",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "详细设计",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "详细设计",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "项目验收",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "项目验收",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "资源数据同步",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "资源数据同步",
       "type": "AllSuccess",
       "subtasks": [
         {

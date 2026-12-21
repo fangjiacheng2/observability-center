@@ -149,7 +149,7 @@ flowchart TB
 配置优先级（高 → 低）：
 
 1. URL 查询参数：`?obsApi=<host>&obsInsecure=1&obsLimit=<n>`（临时联调）
-  2. 全局变量：`window.__OPENAN_OBS_API__ = { baseUrl, timeoutMs }`
+2. 全局变量：`window.__OPENAN_OBS_API__ = { baseUrl, timeoutMs, limit }`
 3. 部署期配置文件：`plugins/observation-center/runtime-config.json`（**换环境的标准方式**，
    不打进 bundle、真实配置不提交仓库，模板见 `runtime-config.template.json`）
 4. 旧全局变量：`window.__OPENAN_OBS_DATA_URL__`（非 `.json` 地址视作 baseUrl）

@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:58:16.799371",
   "steps": [
     {
-      "name": "step1",
+      "name": "解析变更意图",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "汇报变更方案",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "汇报变更方案",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "变更决策与审批",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "变更决策与审批",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "变更性能监控",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "变更性能监控",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step5",
+          "step": "变更异常处理",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5",
+      "name": "变更异常处理",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -94,13 +94,13 @@
       ],
       "next": [
         {
-          "step": "step6",
+          "step": "变更回滚与恢复",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6",
+      "name": "变更回滚与恢复",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -113,13 +113,13 @@
       ],
       "next": [
         {
-          "step": "step7",
+          "step": "汇报服务验证结果",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step7",
+      "name": "汇报服务验证结果",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -132,13 +132,13 @@
       ],
       "next": [
         {
-          "step": "step8",
+          "step": "变更验证与工单关闭",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step8",
+      "name": "变更验证与工单关闭",
       "type": "AllSuccess",
       "subtasks": [
         {

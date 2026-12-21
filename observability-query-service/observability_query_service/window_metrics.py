@@ -22,6 +22,10 @@ MAX_WINDOW_SECONDS = 86400
 MAX_SLICES = 366
 BASELINE_SECONDS = 3600
 INTERNAL_LABELS = {"__name__", "service_name", "instance", "otel_start_ns", "otel_metric_kind", "otel_metric_unit", "le"}
+# Prometheus 样本时间戳只有毫秒精度：首样本经毫秒截断/舍入后可能比纳秒精度的 otel_start_ns
+# 早出不到 1ms。起点比首样本晚 2ms 以内视为同刻，不判 unknown_start；仍晚更多说明
+# 序列在首个可见样本前就存在（窗口外可能有未知累计），维持原判定。
+START_TOLERANCE = Decimal("0.002")
 
 
 def _timestamp(value):
@@ -103,7 +107,7 @@ def _delta(row, start, end, monotonic=True, expected_kind=None, require_metadata
     last_t, last_v = inside[-1]
     if last_t < end:
         reasons.add("last_sample_before_end")
-    if origin is None or origin >= points[0][0]:
+    if origin is None or origin - points[0][0] > START_TOLERANCE:
         reasons.add("unknown_start")
         return None, reasons, last_t
     if reasons.intersection({"missing_instance", "missing_start", "missing_metric_metadata"}):

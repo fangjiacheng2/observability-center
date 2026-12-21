@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { agentLabel, t } from '../i18n';
 import { fmtMs } from '../lib/format';
 import { buildSpanTree } from '../lib/span';
+import { spanAgentOf } from '../services/trace-metrics';
 import { TOKEN_ATTR_INPUT, TOKEN_ATTR_OUTPUT, hasTokenUsage, getTokenTotal, isTokenCardKey } from '../lib/token-attrs';
 import { IdChip, KindBadge } from '../ui/common';
 
@@ -11,12 +12,14 @@ export function SpanTree({ task, onSelectSpan, sel }) {
     const total = Math.max(task.durationMs, 1);
     const [treeOpen, setTreeOpen] = useState({});
     const { roots, children } = buildSpanTree(spans);
+    // 行归属 Agent（口径见 trace-metrics spanAgentOf）：没有 agent 属性的 span 为 ''，行上显示「—」，不计入 Agent 数
+    const agentBySpan = new Map(spans.map((s) => [s.spanID, spanAgentOf(s)]));
 
     // 统计条：Span 总数 / 错误 Span / 协作智能体 + 父子树一键收起/展开
     const parentSpans = spans.filter((s) => (children.get(s.spanID) || []).length > 0);
     const allTreeOpen = parentSpans.every((s) => treeOpen[s.spanID] ?? true);
     const errCount = spans.filter((s) => s.status === 'error').length;
-    const svcCount = new Set(spans.map((s) => s.service)).size;
+    const agentCount = new Set([...agentBySpan.values()].filter(Boolean)).size;
     const toggleAllTree = () => {
         setTreeOpen(allTreeOpen ? Object.fromEntries(parentSpans.map((s) => [s.spanID, false])) : {});
     };
@@ -31,7 +34,7 @@ export function SpanTree({ task, onSelectSpan, sel }) {
                 <span className="obs-chip-label">{t('rs.trace.errorSpans')}</span>
             </div>
             <div className="obs-chip">
-                <span className="obs-chip-value">{svcCount}</span>
+                <span className="obs-chip-value">{agentCount}</span>
                 <span className="obs-chip-label">{t('rs.trace.agents')}</span>
             </div>
             {parentSpans.length > 0 && (
@@ -84,7 +87,7 @@ export function SpanTree({ task, onSelectSpan, sel }) {
                         )}
                         <KindBadge kind={s.kind} />
                         <span className="obs-tree-op" title={s.operationName}>{s.operationName}</span>
-                        <span className="obs-wf-service">{agentLabel(s.service)}</span>
+                        <span className="obs-wf-service">{agentBySpan.get(s.spanID) ? agentLabel(agentBySpan.get(s.spanID)) : '—'}</span>
                         {s.tags?.['gen_ai.agent.a2at.extension.name'] && (
                             <span className="obs-pill-ext">{s.tags['gen_ai.agent.a2at.extension.name']}</span>
                         )}

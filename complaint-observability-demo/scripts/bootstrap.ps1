@@ -21,9 +21,9 @@
 param(
     [string]$ObservabilitySource = '',
     [string]$WorkflowSource = '',
-    [string]$ObservabilityVersion = '0.1.0-SNAPSHOT',
-    [string]$ObservabilityIntegrationVersion = '0.1.0-SNAPSHOT',
-    [string]$WorkflowEngineVersion = '0.1.0-SNAPSHOT',
+    [string]$ObservabilityVersion = '1.0.0',
+    [string]$ObservabilityIntegrationVersion = '1.0.0',
+    [string]$WorkflowEngineVersion = '1.0.0',
     [switch]$SkipAuxiliarySources
 )
 
@@ -83,7 +83,7 @@ if ($ObservabilitySource) {
     $observabilityRoot = Join-Path $vendorRoot 'observability-sdk-java'
     Sync-LockedRepository $observabilityRoot $lock.'observability-sdk-java'.repository $lock.'observability-sdk-java'.commit
 }
-foreach ($module in @('observability-sdk-a2a-java', 'observability-sdk-a2at-llm')) {
+foreach ($module in @('observability-sdk-a2a-java')) {
     if (-not (Test-Path -LiteralPath (Join-Path $observabilityRoot "$module/pom.xml"))) {
         throw "Observability SDK source lacks $module. Pass -ObservabilitySource pointing to a checkout containing the integrations."
     }
@@ -106,11 +106,6 @@ if (-not $SkipAuxiliarySources) {
 Set-Location $observabilityRoot
 & mvn -B -ntp install "-Drevision=$ObservabilityVersion" '-DskipTests' '-Dcheckstyle.skip=true' '-Dmaven.javadoc.skip=true' '-Dmaven.source.skip=true'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-foreach ($module in @('observability-sdk-a2a-java', 'observability-sdk-a2at-llm')) {
-    & mvn -B -ntp -f (Join-Path $observabilityRoot "$module/pom.xml") install "-Drevision=$ObservabilityIntegrationVersion" "-Dobservability.version=$ObservabilityVersion" '-DskipTests'
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
-
 Set-Location $workflowRoot
 & mvn -B -ntp -pl workflow-engine -am install "-Drevision=$WorkflowEngineVersion" "-Dobservability.sdk.version=$ObservabilityVersion" '-DskipTests' '-Dcheckstyle.skip=true' '-Dmaven.javadoc.skip=true' '-Dmaven.source.skip=true'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

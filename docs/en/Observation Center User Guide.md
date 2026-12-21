@@ -136,7 +136,7 @@ the code**. Configuration priority from high to low:
 | Level | Source | Usage | Typical scenario |
 |---|---|---|---|
 | 1 | URL query parameters | `/observation?obsApi=https://<host>&obsInsecure=1&obsLimit=50` | Ad-hoc switching, debugging |
-| 2 | Global variable | `window.__OPENAN_OBS_API__ = { baseUrl, insecure, timeoutMs }` | Injected by the portal; overrides the file |
+| 2 | Global variable | `window.__OPENAN_OBS_API__ = { baseUrl, insecure, timeoutMs, limit }` | Injected by the portal; overrides the file |
 | 3 | Deployment-time configuration file | `plugins/observation-center/runtime-config.json` with `{ "obsApi": {...} }` | **The standard way to switch environments** |
 | 4 | Legacy global variable | `window.__OPENAN_OBS_DATA_URL__` (non-`.json` addresses are treated as baseUrl) | Backward compatibility |
 | 5 | Built-in defaults | Disabled → mock data | Demos / first experience |
@@ -148,7 +148,8 @@ The deployment-time file is deployed alongside the plugin artifacts but is
 {
   "obsApi": {
     "baseUrl": "https://<query-service-host>",
-    "timeoutMs": 20000
+    "timeoutMs": 20000,
+    "limit": 50
   }
 }
 ```
@@ -162,8 +163,8 @@ The deployment-time file is deployed alongside the plugin artifacts but is
 | Omitted / whitespace only | Not integrated; falls back to built-in mock data |
 
 A missing file (404) also counts as not integrated. Optional parameters:
-`timeoutMs` (request timeout, default 20000) and `insecure` (advisory
-parameter, see the end of 2.3).
+`timeoutMs` (request timeout, default 20000), `limit` (list size, 1–100,
+default 50), `insecure` (advisory parameter, see the end of 2.3).
 
 **Data source badge** (right side of the toolbar):
 
@@ -229,11 +230,11 @@ available in the detail page's Signal Dictionary tab or in
 - **Metric data is retained for 48 hours**: expired runs show an
   "metrics expired" hint on the Metric cards (Trace / Log are unaffected and
   retained persistently);
-- **The list is loaded in full for the period**: every run of the selected
-  period and of the period before it is loaded; nothing is cut off by a `limit`;
-- **Dashboard statistics are computed in the browser**: the list page's KPIs /
-  deltas / trend charts are computed frontend-side from the loaded list, not
-  from server-side statistics;
+- **No pagination on the list**: only `limit` (1–100) entries are fetched;
+  anything beyond is not loaded;
+- **Dashboard statistics are not exhaustive**: the list page's KPIs / deltas /
+  trend charts are computed frontend-side from the fetched list (clamped by
+  `limit`), not from server-side full statistics;
 - **Mock data is a static sample**: generated at build time, shape-aligned with
   query-service responses, for demonstration only — values represent no real
   system.

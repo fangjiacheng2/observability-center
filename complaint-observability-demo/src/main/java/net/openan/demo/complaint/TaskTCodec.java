@@ -33,8 +33,6 @@ import net.openan.a2at.sdk.negotiation.types.model.NegotiationType;
 import net.openan.a2at.sdk.server.assembly.DefaultA2ATServerBuilder;
 import net.openan.a2at.sdk.server.model.PromptComplianceResult;
 import net.openan.a2at.sdk.server.compliance.DefaultServerPromptComplianceOrchestrator;
-import net.openan.observability.Observability;
-import net.openan.observability.a2at.ObservedLlmClient;
 import net.openan.a2at.sdk.llm.LLMClient;
 
 /** Uses the A2A-T Java client and server facades for every dispatched mock task. */
@@ -57,10 +55,6 @@ final class TaskTCodec {
     }
 
     TaskTCodec(Path envPath) {
-        this(envPath, null, null);
-    }
-
-    TaskTCodec(Path envPath, Observability observe, String agentName) {
         Path resolved = envPath.toAbsolutePath().normalize();
         A2ATConfig config = A2ATConfig.resolvePromptResourceLocalRootDir(A2ATConfig.load(resolved), resolved);
         java.util.function.BiConsumer<Long, Long> recordUsage = (input, output) -> {
@@ -69,10 +63,8 @@ final class TaskTCodec {
         };
         StaticLlmClient mock = new StaticLlmClient(recordUsage);
         StaticLlmClient validationMock = new StaticLlmClient(recordUsage, 0);
-        llm = observe == null ? mock : new ObservedLlmClient(
-                mock, observe, "demo.mock", "chat", "text", agentName, "demo-static-model");
-        LLMClient validationLlm = observe == null ? validationMock : new ObservedLlmClient(
-                validationMock, observe, "demo.mock", "chat", "text", agentName, "demo-static-model");
+        llm = mock;
+        LLMClient validationLlm = validationMock;
         client = DefaultA2ATClientBuilder.builder()
                 .envPath(resolved)
                 .config(config)

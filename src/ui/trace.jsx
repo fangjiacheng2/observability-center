@@ -1,6 +1,7 @@
 import React from 'react';
 import { useState } from 'react';
 import { t } from '../i18n';
+import { spanAgentOf } from '../services/trace-metrics';
 import { IdChip } from '../ui/common';
 import { AttrInspector } from '../ui/inspector';
 import { SpanTree } from '../ui/span-tree';
@@ -17,6 +18,7 @@ export function TraceContent({ task, onJumpToLog = null }) {
         kind: 'span',
         id: s.spanID,
         attrs: s.tags || {},
+        agent: spanAgentOf(s),
         spanRef: s,
         spanLogs: logsBySpan.get(s.spanID) || [],
         totalMs: Math.max(task.durationMs, 1),

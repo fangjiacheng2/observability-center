@@ -20,8 +20,8 @@ export default function ObservationCenterPlugin() {
     // view: null = 列表；'raw' = 原始观测信号（Metric/Trace/Log）；'business' = 业务观测
     const [selected, setSelected] = useState(null);
     const [view, setView] = useState(null);
-    // 概览页选中的周期类型和周期。保存在最外层，进入详情页再返回时选择仍然保留
-    const [periodType, setPeriodType] = useState('day');
+    // 概览页选中的周期类型和周期，默认按月看。保存在最外层，进入详情页再返回时选择仍然保留
+    const [periodType, setPeriodType] = useState('month');
     const [periodKey, setPeriodKey] = useState('');
     // 详情页窗口周期快照：点开详情时定格列表页当前 (periodType, periodKey)，返回改选后再进重新快照
     const [detailPeriod, setDetailPeriod] = useState(null);

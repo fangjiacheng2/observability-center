@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T10:51:06.076645",
   "steps": [
     {
-      "name": "step1",
+      "name": "投诉受理与信息提取",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "跨域协调与工单创建",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "跨域协调与工单创建",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "网络故障根因分析",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "网络故障根因分析",
       "type": "AllSuccess",
       "subtasks": [
         {

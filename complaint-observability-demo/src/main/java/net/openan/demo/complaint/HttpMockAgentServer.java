@@ -204,16 +204,21 @@ final class HttpMockAgentServer implements AutoCloseable {
                             if (!(request instanceof org.a2aproject.sdk.spec.MessageSendParams params) || params.message() == null)
                                 return Map.of();
                             Message message = params.message();
+                            String targetAgent = System.getProperty("demo.scenario", "complaint").startsWith("ig")
+                                    && message.metadata() != null
+                                    ? String.valueOf(message.metadata().getOrDefault("demo.agent", agentName)) : agentName;
                             Map<String, Object> values = new LinkedHashMap<>(MockAgentRouter.taskAttributes(
-                                    agentName, message.metadata() == null ? Map.of() : message.metadata()));
-                            values.putAll(A2AObservationAttributes.inbound(agentName, card.version(), message));
+                                    targetAgent, message.metadata() == null ? Map.of() : message.metadata()));
+                            values.putAll(A2AObservationAttributes.inbound(targetAgent, card.version(), message));
                             values.put("operation.name", operation);
                             return values;
                         }, (operation, request, response, span) -> {
                             if (operation.endsWith("-event")) RestorationStreams.linkSource(response);
                             if (response instanceof org.a2aproject.sdk.spec.EventKind event) {
                                 Map<String, Object> values = new LinkedHashMap<>();
-                                values.put("response", A2AObservationAttributes.response(event));
+                                String responseBody = A2AObservationAttributes.response(event);
+                                values.put("response", responseBody);
+                                values.put("usage.output_tokens", A2AObservationAttributes.messageTokens(responseBody));
                                 if (event instanceof org.a2aproject.sdk.spec.Task task) {
                                     if (task.id() != null) values.put("task_id", task.id());
                                     if (task.contextId() != null) values.put("context_id", task.contextId());

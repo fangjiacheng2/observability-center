@@ -138,23 +138,38 @@ export const carriesUsage = (span, parent) => {
 export const spanAgentName = (span) => (span.tags || {})[ATTR.agent] || '';
 
 /**
- * 一次 A2A 调用的发起方 Agent。发起方 Span 上的 gen_ai.agent.name 是被调用的 Agent，不是发起方自己，
- * 所以沿父链向上找正在执行的 Agent：最近的、带 Agent 名的非协议 Span（如子步骤）上的 gen_ai.agent.name，
- * 没有时取最近的步骤 Span 的 owner_agent。
+ * 一次 A2A 调用的发起方 Agent。自 demo「identify A2A callers and receivers」修复起，
+ * CLIENT 协议 Span 的 gen_ai.agent.name 就是发起调用的业务角色（旧数据标的是被调远端）：
+ * 先取 CLIENT 自身（或最近的 CLIENT 协议祖先）的值；没有时沿父链找带 Agent 名的
+ * 非协议 Span（如子步骤），最后取最近的步骤 Span 的 owner_agent 兜底。
  * byId 是 Span ID 到 Span 的映射，parentOf 是 Span ID 到父 Span ID 的映射。
  */
 export function callerAgentOf(span, byId, parentOf) {
+    const self = span.kind === 'CLIENT' && isA2aProtocolSpan(span) ? spanAgentName(span) : '';
+    if (self) return self;
     let ancestor = byId.get(parentOf.get(span.spanID));
     const visited = new Set();
     let owner = '';
     while (ancestor && !visited.has(ancestor.spanID)) {
         visited.add(ancestor.spanID);
         const tags = tagsOf(ancestor);
+        if (ancestor.kind === 'CLIENT' && isA2aProtocolSpan(ancestor) && tags[ATTR.agent]) return tags[ATTR.agent];
         if (!isA2aProtocolSpan(ancestor) && tags[ATTR.agent]) return tags[ATTR.agent];
         if (!owner && isStep(ancestor)) owner = tags[ATTR.stepOwner] || '';
         ancestor = byId.get(parentOf.get(ancestor.spanID));
     }
     return owner;
+}
+
+/**
+ * Span 在页面上归属的 Agent（Trace 树行 chip / 属性查看器标题 / 「协作智能体」计数 / 拓扑节点统计用）。
+ * gen_ai.agent.name 直接就是该 span 的业务角色：CLIENT=发起方、SERVER=接收方、substep=执行者
+ * （SIGNAL_COVERAGE.md「identify A2A callers and receivers」起的语义；旧数据 CLIENT 标被调远端，不兼容）。
+ * 没有该属性的步骤 Span 取 owner_agent；都没有（workflow 根、流 end span、省略属性的 CLIENT span）
+ * 返回 ''，调用方显示「—」。
+ */
+export function spanAgentOf(span) {
+    return spanAgentName(span) || tagsOf(span)[ATTR.stepOwner] || '';
 }
 
 const warned = new Set();

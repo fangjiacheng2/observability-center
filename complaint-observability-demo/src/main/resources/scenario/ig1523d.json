@@ -5,7 +5,7 @@
   "created_at": "2026-05-20T11:00:42.324135",
   "steps": [
     {
-      "name": "step1",
+      "name": "性能监控与异常检测",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -18,13 +18,13 @@
       ],
       "next": [
         {
-          "step": "step2",
+          "step": "故障诊断与修复验证",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "故障诊断与修复验证",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -37,13 +37,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "深入诊断决策",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "深入诊断决策",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -56,13 +56,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "修复方案决策",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "修复方案决策",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -75,13 +75,13 @@
       ],
       "next": [
         {
-          "step": "step5b",
+          "step": "现场人员派遣",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step5b",
+      "name": "现场人员派遣",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -94,13 +94,13 @@
       ],
       "next": [
         {
-          "step": "step6",
+          "step": "现场修复指导",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step6",
+      "name": "现场修复指导",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -113,13 +113,13 @@
       ],
       "next": [
         {
-          "step": "step7",
+          "step": "异常处理归档",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step7",
+      "name": "异常处理归档",
       "type": "AllSuccess",
       "subtasks": [
         {

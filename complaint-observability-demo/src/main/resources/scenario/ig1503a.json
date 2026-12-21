@@ -5,18 +5,18 @@
   "created_at": "2026-05-19T19:59:39.484357",
   "steps": [
     {
-      "name": "step1",
+      "name": "流程启动",
       "type": "AllSuccess",
       "subtasks": [],
       "next": [
         {
-          "step": "step2",
+          "step": "体验分析与自动诊断",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step2",
+      "name": "体验分析与自动诊断",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -36,13 +36,13 @@
       ],
       "next": [
         {
-          "step": "step3",
+          "step": "上报优化建议",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step3",
+      "name": "上报优化建议",
       "type": "AllSuccess",
       "subtasks": [
         {
@@ -55,13 +55,13 @@
       ],
       "next": [
         {
-          "step": "step4",
+          "step": "执行优化方案",
           "condition": ""
         }
       ]
     },
     {
-      "name": "step4",
+      "name": "执行优化方案",
       "type": "AllSuccess",
       "subtasks": [
         {

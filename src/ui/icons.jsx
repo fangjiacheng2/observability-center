@@ -19,6 +19,15 @@ export function IconExternal() {
     );
 }
 
+/** 漏斗：表格列的筛选入口。 */
+export function IconFilter() {
+    return (
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z" />
+        </svg>
+    );
+}
+
 /* ==========================================================================
  * Route 1 — /observation 观测中心
  *

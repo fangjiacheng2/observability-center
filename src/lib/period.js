@@ -1,42 +1,21 @@
-/**
- * 观测中心列表页的周期：日 / 周 / 月 / 季 / 年。
+/** 日历周期工具：周期键、起止边界、键转日期与详情页窗口边界。
  *
- * 周期按浏览器本地时间划分：起点是周期开始的本地时间，终点是下一个周期的起点，终点本身不属于本周期。
- * 周期 key 既是下拉框的选项值，也是显示的文字，例如 2026-12-14、2026-W53、2026-12、2026-Q4、2026。
- * 周采用 ISO 周：周一开始，年份取本周四所在的年份，所以 2026-12-31 属于 2026-W53，2027-01-04 属于 2027-W01。
+ * 列表页周期看板与详情页指标窗口共用这一份实现（周一锚点、闰年/跨年取值由
+ * 这里唯一维护）；此前实现在 views/task-list.jsx，抽出避免两处日历口径漂移。
  */
 
-export const pad = (n) => String(n).padStart(2, '0');
-const WEEK_MS = 7 * 86400000;
+const pad = (n) => String(n).padStart(2, '0');
 
-export function periodStart(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate());
-    if (type === 'week') { const day = d.getDay() || 7; const start = new Date(d); start.setDate(d.getDate() - day + 1); start.setHours(0, 0, 0, 0); return start; }
-    if (type === 'month') return new Date(d.getFullYear(), d.getMonth(), 1);
-    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1);
-    if (type === 'year') return new Date(d.getFullYear(), 0, 1);
-    return d;
-}
-
-export function periodEnd(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
-    if (type === 'week') { const start = periodStart('week', d); return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7); }
-    if (type === 'month') return new Date(d.getFullYear(), d.getMonth() + 1, 1);
-    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3 + 3, 1);
-    if (type === 'year') return new Date(d.getFullYear() + 1, 0, 1);
-    return d;
-}
-
-/** ISO 周的 key：第 1 周是包含 1 月 4 日的那一周。 */
+/** ISO 周的 key（如 2026-W53）：周一开始，年份取本周四所在的年份；第 1 周是包含 1 月 4 日的那一周。
+ *  周期的边界按周一开始，key 也必须按同一个规则算，否则跨年的周会被拆成两个周期。 */
 function weekKeyOf(date) {
     const monday = periodStart('week', date);
     const year = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 3).getFullYear();
     const first = periodStart('week', new Date(year, 0, 4));
-    return `${year}-W${pad(1 + Math.round((monday - first) / WEEK_MS))}`;
+    return `${year}-W${pad(1 + Math.round((monday - first) / 604800000))}`;
 }
 
+/** 周期键：day `YYYY-MM-DD`、week `YYYY-Wnn`（ISO 周）、month `YYYY-MM`、quarter `YYYY-Qn`、year `YYYY`。 */
 export function periodKeyOf(type, date) {
     const d = new Date(date);
     if (type === 'day') return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -47,73 +26,36 @@ export function periodKeyOf(type, date) {
     return '';
 }
 
-/** 周期 key 对应周期内的一个时刻（起点）；key 不合法时返回当前时间。 */
+/** 周期起点（本地时区 00:00）；周以周一为锚（getDay() 周日=0 的坑在此统一处理）。 */
+export function periodStart(type, date) {
+    const d = new Date(date);
+    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    if (type === 'week') { const day = d.getDay() || 7; const start = new Date(d); start.setDate(d.getDate() - day + 1); start.setHours(0, 0, 0, 0); return start; }
+    if (type === 'month') return new Date(d.getFullYear(), d.getMonth(), 1);
+    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3, 1);
+    if (type === 'year') return new Date(d.getFullYear(), 0, 1);
+    return d;
+}
+
+/** 周期终点（下周期起点，排他端）。 */
+export function periodEnd(type, date) {
+    const d = new Date(date);
+    if (type === 'day') return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+    if (type === 'week') { const day = d.getDay() || 7; const start = new Date(d); start.setDate(d.getDate() - day + 1); start.setHours(0, 0, 0, 0); return new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7); }
+    if (type === 'month') return new Date(d.getFullYear(), d.getMonth() + 1, 1);
+    if (type === 'quarter') return new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3 + 3, 1);
+    if (type === 'year') return new Date(d.getFullYear() + 1, 0, 1);
+    return d;
+}
+
+/** 周期键 → 该周期内任一时刻（用于反查起止边界）。非法键回退当前时刻。 */
 export function keyToDate(key, type) {
     if (type === 'day') return new Date(key + 'T00:00:00');
     if (type === 'month') return new Date(key + '-01T00:00:00');
     if (type === 'year') return new Date(key + '-01-01T00:00:00');
-    if (type === 'week') {
-        const m = /^(\d{4})-W(\d{2})$/.exec(key);
-        if (m) {
-            const first = periodStart('week', new Date(Number(m[1]), 0, 4));
-            return new Date(first.getFullYear(), first.getMonth(), first.getDate() + (Number(m[2]) - 1) * 7);
-        }
-    }
-    if (type === 'quarter') {
-        const m = /^(\d{4})-Q(\d)$/.exec(key);
-        if (m) return new Date(Number(m[1]), (Number(m[2]) - 1) * 3, 1);
-    }
+    if (type === 'week') { const m = key.match(/^(\d{4})-W(\d{2})$/); if (m) { const first = periodStart('week', new Date(Number(m[1]), 0, 4)); return new Date(first.getFullYear(), first.getMonth(), first.getDate() + (Number(m[2]) - 1) * 7); } return new Date(); }
+    if (type === 'quarter') { const m = key.match(/^(\d{4})-Q(\d)$/); if (m) return new Date(Number(m[1]), (Number(m[2]) - 1) * 3, 1); return new Date(); }
     return new Date();
-}
-
-export function prevPeriodKey(type, date) {
-    const d = new Date(date);
-    if (type === 'day') return periodKeyOf(type, new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1));
-    if (type === 'week') return periodKeyOf(type, new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7));
-    if (type === 'month') return periodKeyOf(type, new Date(d.getFullYear(), d.getMonth() - 1, 1));
-    if (type === 'quarter') return periodKeyOf(type, new Date(d.getFullYear(), Math.floor(d.getMonth() / 3) * 3 - 3, 1));
-    if (type === 'year') return periodKeyOf(type, new Date(d.getFullYear() - 1, 0, 1));
-    return '';
-}
-
-/** 最近 count 个周期的 key，当前周期排在第一个。 */
-export function calendarPeriodKeys(type, count) {
-    const keys = [periodKeyOf(type, new Date())];
-    while (keys.length < count) {
-        const prev = prevPeriodKey(type, keyToDate(keys[keys.length - 1], type));
-        if (!prev || prev === keys[keys.length - 1]) break;
-        keys.push(prev);
-    }
-    return keys;
-}
-
-/** 本地时间的日期（YYYY-MM-DD）。 */
-function localDate(d) {
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-
-/** 本地时间与 UTC 的偏移（±HH:MM），例如东八区是 +08:00。 */
-function zoneOffset(d) {
-    const minutes = Math.abs(d.getTimezoneOffset());
-    return `${d.getTimezoneOffset() > 0 ? '-' : '+'}${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
-}
-
-/**
- * 列表的时间窗口：从上一周期的起点到所选周期的终点，起点包含、终点不包含，
- * 所以相邻的周期不会共用同一次运行；多取上一周期是为了页面的环比。
- *
- * 周期的起点都是本地时间的零点，所以窗口只传日期（YYYY-MM-DD），并用 timeZoneOffset 说明按哪个时区划分一天。
- * 夏令时切换当天的偏移与平日不同，两个边界的偏移不一致时改传带时区的本地时间。
- */
-export function periodWindow(type, key) {
-    const start = periodStart(type, keyToDate(key, type));
-    const end = periodEnd(type, start);
-    const prevStart = periodStart(type, keyToDate(prevPeriodKey(type, start), type));
-    if (zoneOffset(prevStart) === zoneOffset(end)) {
-        return { from: localDate(prevStart), to: localDate(end), timeZoneOffset: zoneOffset(end) };
-    }
-    const stamp = (d) => `${localDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${zoneOffset(d)}`;
-    return { from: stamp(prevStart), to: stamp(end) };
 }
 
 /** 详情页指标窗口边界：周期起点 ~ min(周期终点, now)。
@@ -123,4 +65,37 @@ export function periodBounds(type, key) {
     const start = periodStart(type, date);
     const end = periodEnd(type, date);
     return { start, end: end <= new Date() ? end : new Date() };
+}
+
+/** 期内趋势图每个点对应的时间段起点，按日历对齐，某一天的运行只会落在这一天所在的点上：
+ *  日维度每小时一个点，周、月、季度维度每天一个点，年维度每月一个点。 */
+export function trendBucketStarts(type, period) {
+    const { start, end } = period;
+    const starts = [];
+    if (type === 'day') {
+        for (let hour = 0; hour < 24; hour++) starts.push(new Date(start.getFullYear(), start.getMonth(), start.getDate(), hour));
+    } else if (type === 'year') {
+        for (let d = new Date(start.getFullYear(), start.getMonth(), 1); d < end; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) starts.push(d);
+    } else {
+        for (let d = new Date(start); d < end; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) starts.push(d);
+    }
+    return starts;
+}
+
+/** 一个时刻所在的点的序号：起点不晚于这个时刻的最后一个点。 */
+export function trendBucketIndex(starts, time) {
+    let index = starts.length - 1;
+    while (index > 0 && starts[index].getTime() > time) index--;
+    return index;
+}
+
+/** 趋势图悬停提示里的时间文字：不足一天的时间段显示到分钟，一天显示日期，按月的显示年月，其余显示起止日期。 */
+export function trendBucketLabel(from, to) {
+    const day = (d) => `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const last = new Date(to.getTime() - 1);
+    if (to.getTime() - from.getTime() < 23 * 3600000) return `${day(from)} ${pad(from.getHours())}:${pad(from.getMinutes())}`;
+    const sameDay = from.getFullYear() === last.getFullYear() && from.getMonth() === last.getMonth() && from.getDate() === last.getDate();
+    if (sameDay) return day(from);
+    if (to.getTime() - from.getTime() >= 28 * 24 * 3600000) return `${from.getFullYear()}-${pad(from.getMonth() + 1)}`;
+    return `${day(from)} ~ ${day(last)}`;
 }

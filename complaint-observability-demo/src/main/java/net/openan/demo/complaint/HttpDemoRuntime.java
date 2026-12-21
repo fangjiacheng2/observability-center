@@ -67,7 +67,7 @@ final class HttpDemoRuntime implements AutoCloseable {
                     new A2ATransport(
                             List.of(west.agentCard(), east.agentCard()),
                             new SocketA2AJavaClientRuntime(
-                                    config.getSendTimeoutSeconds(), observe, traceParent, traceParents),
+                                    config.getSendTimeoutSeconds(), observe, traceParent, traceParents, null, "Transport Complaint Agent"),
                             config),
                     config);
             regionalClient = new HttpWorkflowEngineClient(regionalDelegate);
@@ -86,7 +86,7 @@ final class HttpDemoRuntime implements AutoCloseable {
                     new A2ATransport(
                             workflowCards,
                             new SocketA2AJavaClientRuntime(
-                                    config.getSendTimeoutSeconds(), observe, traceParent, traceParents),
+                                    config.getSendTimeoutSeconds(), observe, traceParent, traceParents, null, "WAIMO Complaint Agent"),
                             config),
                     config);
             workflowClient = new HttpWorkflowEngineClient(workflowDelegate);
