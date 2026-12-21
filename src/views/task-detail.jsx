@@ -1,8 +1,11 @@
 import React from 'react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { fmtAgo, fmtMs, fmtTime } from '../lib/format';
 import { explainNetworkError } from '../lib/net-error';
 import { signalTabs, t, useLocale, workflowTitle } from '../i18n';
+import { useAnomalyBaseline } from '../hooks/useAnomalyBaseline';
+import { detectAnomalies } from '../services/anomaly';
+import { AnomalySummaryBar } from '../ui/anomaly-bar';
 import { DimensionBlock, StatusPill } from '../ui/common';
 import { DictContent } from '../ui/dict';
 import { IconChevronLeft } from '../ui/icons';
@@ -11,13 +14,30 @@ import { MetricPromTab } from '../ui/metric';
 import { TopologyGraph } from '../ui/topology';
 import { TraceContent } from '../ui/trace';
 
-export function TaskDetailView({ task, dataset, onBack, loading = false, error = null, charts = null, period = null }) {
+export function TaskDetailView({ task, dataset, onBack, onOpenBusiness, loading = false, error = null, charts = null, period = null, apiMode = false }) {
     const [signal, setSignal] = useState('metric'); // 顶层：metric | trace | log
     const [logFocus, setLogFocus] = useState(null); // 从 Trace 跳转 Log 时携带的 spanID 筛选（null = 显示全部日志）
     const [topoOpen, setTopoOpen] = useState(false); // 默认折叠为左侧窄条
     // 订阅语言变化：门户切换语言时整页重新渲染
     useLocale();
     const ready = task && !task._summary;
+    // 异常识别：结构完整性（同步，视图模型层纯函数，API/mock 双模式同构）
+    const structural = useMemo(() => (ready ? detectAnomalies(task) : null), [ready, task]);
+    // 资源基线（异步，仅 API 模式；undefined = 加载中，null = 未检测，见 hook 注释）
+    const baseline = useAnomalyBaseline({ task: ready ? task : null, enabled: apiMode && ready });
+    // 合并：结构异常（同步）+ 基线异常（异步，完成前/未检测不产出条目）。
+    // 整体 null（不渲染）仅当结构未检测且基线也空——两个检测器任一产出都以清单呈现。
+    const anomalies = useMemo(() => {
+        if (structural === null && baseline == null) return null;
+        const items = [...(structural || [])];
+        if (baseline) {
+            if (Array.isArray(baseline.duration)) items.push(...baseline.duration);
+            if (Array.isArray(baseline.token)) items.push(...baseline.token);
+        }
+        return items;
+    }, [structural, baseline]);
+    // 定位按症状分派：结构 → 业务观测步骤时间线；资源 → Metric 页签（24h 基线区块）
+    const locateAnomaly = (a) => (a.type === 'partial-completion' ? onOpenBusiness() : setSignal('metric'));
     // trace/log 页签锁定整页高度、左右双栏各自独立滚动；loading/error/未就绪时不锁（错误提示可能超一屏）
     const locked = ready && !loading && !error && (signal === 'trace' || signal === 'log');
     // Span 详情 → Log 页：切到 log 页签，按 spanID 筛选展示该 Span 的全部日志
@@ -61,6 +81,9 @@ export function TaskDetailView({ task, dataset, onBack, loading = false, error =
                 </div>
             )}
 
+            {!loading && !error && ready && (
+                <AnomalySummaryBar anomalies={anomalies} onLocate={locateAnomaly} hasBaseline={baseline != null} />
+            )}
             {!loading && !error && ready && (
             <div className={`obs-detail-layout ${topoOpen ? '' : 'obs-detail-layout-collapsed'}`}>
                 {topoOpen ? (

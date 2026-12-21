@@ -98,6 +98,10 @@ method; the UI currently does not consume it (contract reserved).
 | `sort` | string | `"startedAt"` | Sort field |
 | `order` | string | `"desc"` | Sort direction |
 | `limit` | number | `50` | Number of entries (1–100) |
+| `from` / `to` | string | — | Time-range filter on `startedAt` (inclusive, string comparison requires UTC ISO 8601 with `Z` on both sides); the plugin pages through the full window when fetching token baselines |
+| `cursor` | string | — | Cursor pagination: pass the `runId` of the last item on the previous page; a non-null `nextCursor` means more pages |
+| `workflowType` | string | — | Exact workflow type filter |
+| `keyword` | string | — | Keyword filter (lowercase substring match) |
 
 **Response**:
 
@@ -250,9 +254,10 @@ output, historical data without an event name) goes to native logs
 Service-level window statistics (cross-run: window deltas for Counter / native
 Histogram), window bounds `(from, to]`, at most 24h wide, with a server-side
 baseline look-back of up to about 1h. The plugin consumes it in the workflow
-cards' "last 24h" block on the detail page (the `getMetricWindow` method of
-`obs-api.js`): a 60s TTL cache, failed lookups evicted (retry on remount), and
-per-root cards sharing the request for the same (service, type).
+cards' "24h before this run" block on the detail page (the `getMetricWindow`
+method of `obs-api.js`): the window is run-anchored (`to` = the current run's
+`startedAt`), with a 60s TTL cache, failed lookups evicted (retry on remount),
+and per-root cards sharing the request for the same (service, type, anchor).
 
 **Request body** (JSON):
 
@@ -261,7 +266,7 @@ per-root cards sharing the request for the same (service, type).
 | `service` | string | no | Optional: service name, exact match against the Prometheus `service_name` label (≤200 chars); **omitted = query across all services** (`dimensions` then carries `service_name`) |
 | `metric` | string | yes | Built-in alias (the plugin uses `workflowDuration` / `workflowCount`) or a raw Prometheus metric name |
 | `type` | string | conditional | Required with a raw metric name: `counter` / `histogram` / `gauge` |
-| `from` / `to` | string | yes | Timezone-qualified ISO 8601; the plugin sends now minus 24h |
+| `from` / `to` | string | yes | Timezone-qualified ISO 8601; the plugin sends the current run's `startedAt` minus 24h (run-anchored, 24h before this run) |
 
 **Response** (histogram shape, measured 2026-12-10):
 
@@ -646,16 +651,16 @@ snapshot request instead (one request for the whole page instead of one per
 card; tab switches / re-selecting the same run hit the cache with zero
 requests; failures are not cached — remounting retries).
 
-**The "last 24h" block on the workflow cards uses the service-level window
-query** (cross-run statistics):
+**The "24h before this run" block on the workflow cards uses the service-level
+window query** (cross-run statistics, run-anchored window):
 
 ```text
 workflow card mounts on the detail page
   ├─ POST /api/v1/observability/metrics/window
-  │        { service, metric: "workflowDuration", from: now-24h, to: now }
+  │        { service, metric: "workflowDuration", from: startedAt-24h, to: startedAt }
   │        → duration card: same-type histogram (buckets) or stats line (fallback)
   └─ POST /api/v1/observability/metrics/window
-           { metric: "workflowCount", from: now-24h, to: now }
+           { metric: "workflowCount", from: startedAt-24h, to: startedAt }
            → count card: type × status heat map
 ```
 
