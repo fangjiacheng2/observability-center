@@ -110,6 +110,10 @@ class WorkflowRepository:
         # glob(runId + ".*.json") 目录列举。主报告先攒着，等名单收齐再建任务。
         main_reports = []
         role_services = {}
+        # 有文件读取/解析失败（如造数写到一半的报告被读到）时本次结果不进缓存，
+        # 下次请求重读：半成品文件写完内容不改变目录 mtime，若把失败瞬态连同
+        # 指纹写入缓存，缺失会被锁死到下次 mtime 变化（旧实现每次重读可自愈）。
+        stale = False
         for path in self.artifact_dir.glob("*.json"):
             if path.name.endswith(".storage.json") or ".role-" in path.name:
                 continue
@@ -124,6 +128,7 @@ class WorkflowRepository:
                 # 与 _build_psop_index 同款捕获，脏文件跳过不拖垮整个列表。
                 except (OSError, ValueError, TypeError, AttributeError):
                     log.warning("skip malformed role report %s", path)
+                    stale = True
                     continue
                 continue
             try:
@@ -132,6 +137,7 @@ class WorkflowRepository:
                     main_reports.append((report, path))
             except (OSError, ValueError, TypeError):
                 log.warning("skip unreadable report %s", path)
+                stale = True
                 continue
         tasks = []
         for report, path in main_reports:
@@ -144,8 +150,11 @@ class WorkflowRepository:
                 continue
         # 先 cache 后 fingerprint（顺序不可交换）：读侧先看 cache 再比指纹，此顺序
         # 保证并发读不会看到"新指纹 + 旧数据"组合（两次引用赋值，GIL 下原子可见）。
-        self._tasks_cache = tasks
-        self._tasks_fingerprint = mtime
+        # stale（见上）时不写：保持旧指纹，mtime 已变（失败由新文件引发）必然失配，
+        # 下次请求重读，读到写完的报告后自愈。
+        if not stale:
+            self._tasks_cache = tasks
+            self._tasks_fingerprint = mtime
         return self._copy_tasks(tasks)
 
     @staticmethod
