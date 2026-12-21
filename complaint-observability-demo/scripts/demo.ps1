@@ -26,7 +26,7 @@ param(
     [string]$Action = '',
     [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a', 'all')]
     [string]$Scenario = 'complaint',
-    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed')]
+    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed', 'token-spike', 'duration-slow')]
     [string]$Case = 'success',
     [string]$RunId = '',
     [switch]$Simulated,
@@ -347,7 +347,9 @@ function Test-MultiprocessReport([string]$TargetScenario, [string]$TargetCase, [
             }
         }
         if ($TargetScenario -in @('mobile-fault', 'broadband-assurance') -and @($allRecords | Where-Object { $_.kind -eq 'workflow-task' -and $_.status -eq 'completed' }).Count -lt 2) { $failures.Add('expected completed HTTP agent records') }
-    } elseif ($TargetCase -eq 'success') {
+    } elseif ($TargetCase -in @('success', 'token-spike', 'duration-slow')) {
+        # token-spike / duration-slow are resource-anomaly samples: the workflow flow
+        # itself matches the success case (only token volume / timeline differ).
         if (-not $report.success) { $failures.Add('success case did not complete') }
         if ($history.Count -ne 6) { $failures.Add("expected 6 WAIMO history entries, got $($history.Count)") }
         foreach ($step in @('投诉受理', '投诉识别', '定界定位', '检索传输智能体', '投诉报结')) {
@@ -419,7 +421,9 @@ function Invoke-SimulatedOnce([string]$TargetScenario, [string]$TargetCase, [str
     $port = Join-Path $dir 'port'
     $finish = Join-Path $dir 'finish'
     $result = Join-Path $dir 'result'
-    $duration = if ($TargetScenario -eq 'mobile-fault') { 7200 } else { 1800 }
+    # simulated timeline: normal runs 1800s (+/-15% variation, max ~2070s);
+    # duration-slow case stretches to 3600s so the run exceeds the 24h baseline tail (p95 detector).
+    $duration = if ($TargetScenario -eq 'mobile-fault') { 7200 } elseif ($TargetCase -eq 'duration-slow') { 3600 } else { 1800 }
     $python = (Get-Command python -CommandType Application).Source | Select-Object -First 1
     $proxyArgs = @((Join-Path $PSScriptRoot 'simulated_telemetry.py'), '--port-file', $port, '--finish-file', $finish, '--result-file', $result, '--target', $OtelEndpoint, '--run-id', $TargetRunId, '--duration', "$duration") | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }
     $proxy = Start-Process -FilePath $python -ArgumentList $proxyArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')

@@ -130,8 +130,10 @@ final class ComplaintControlPoint implements ControlPoint {
             return CompletableFuture.completedFuture(RouteDecision.allow());
         }
         if (condition.contains("授权校验通过")) {
-            return CompletableFuture.completedFuture(caseName.equals("success")
-                    ? RouteDecision.allow(condition) : RouteDecision.deny(condition));
+            // authorization-denied 唯一走拒绝路径；其余 case（含 token-spike / duration-slow
+            // 等资源类异常）授权语义与 success 一致。
+            return CompletableFuture.completedFuture(caseName.equals("authorization-denied")
+                    ? RouteDecision.deny(condition) : RouteDecision.allow(condition));
         }
         if (condition.contains("授权校验不通过") || condition.contains("授权失败")
                 || condition.contains("授权被拒绝")) {
