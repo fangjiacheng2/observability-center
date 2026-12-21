@@ -136,7 +136,6 @@ export const zh = {
     'ov.exec.business': '业务观测',
     'ov.exec.businessTitle': '查看业务观测：工作流执行、协商与通知、Token 用量',
     'ov.exec.note': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号，点击「{button}」进入业务指标页面。',
-    'ov.exec.noteRaw': '显示 {shown} 条（共 {total} 次执行），点击行进入原始信号。',
     'ov.exec.searchWorkflow': '搜索工作流名称',
     'ov.exec.pageTotal': '共 {total} 条',
     'ov.exec.pageSize': '每页',
