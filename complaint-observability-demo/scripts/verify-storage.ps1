@@ -366,15 +366,21 @@ function Get-TraceVerification {
         $_.attributes['gen_ai.agent.a2a.request'] -match 'Negotiation-T/NL/v1' -and
         $_.attributes['gen_ai.agent.a2a.request'] -match 'negotiationId'
     }).Count -gt 0
+    $clientUsage = @($waimoDiagnosticSendMessages | Where-Object {
+        $_.attributes.ContainsKey('gen_ai.usage.input_tokens') -and $_.attributes.ContainsKey('gen_ai.usage.output_tokens')
+    }).Count -gt 0
+    # Streaming requests carry input usage on the entry Span; response usage is
+    # recorded per event, not combined onto the entry or end Span.
+    $serverStreamInputUsage = @($spans | Where-Object {
+        $_.name -eq 'SendStreamingMessage' -and $_.kind -eq 2 -and $_.serviceName -eq 'complaint-transport' -and
+        $_.attributes.ContainsKey('gen_ai.usage.input_tokens')
+    }).Count -gt 0
+    $serverStreamOutputUsage = @($spans | Where-Object {
+        $_.name -eq 'SendStreamingMessage-event' -and $_.kind -eq 2 -and $_.serviceName -eq 'complaint-transport' -and
+        $_.attributes.ContainsKey('gen_ai.usage.output_tokens')
+    }).Count -gt 0
     $usagePresent = if ($Case -ne 'success') { $true } else {
-        $clientUsage = @($waimoDiagnosticSendMessages | Where-Object {
-            $_.attributes.ContainsKey('gen_ai.usage.input_tokens') -and $_.attributes.ContainsKey('gen_ai.usage.output_tokens')
-        }).Count -gt 0
-        $serverUsage = @($spans | Where-Object {
-            $_.name -in @('SendStreamingMessage', 'SendStreamingMessage-end') -and $_.kind -eq 2 -and $_.serviceName -eq 'complaint-transport' -and
-            $_.attributes.ContainsKey('gen_ai.usage.input_tokens') -and $_.attributes.ContainsKey('gen_ai.usage.output_tokens')
-        }).Count -gt 0
-        $clientUsage -and $serverUsage
+        $clientUsage -and $serverStreamInputUsage -and $serverStreamOutputUsage
     }
     $valid = $spans.Count -gt 0 `
         -and $traceIds.Count -eq 1 `
@@ -437,6 +443,11 @@ function Get-TraceVerification {
         streamLinked = $streamLinked
         streamChildrenPresent = $streamChildrenPresent
         usagePresent = $usagePresent
+        usageChecks = [ordered]@{
+            clientMessage = $clientUsage
+            serverStreamInput = $serverStreamInputUsage
+            serverStreamOutput = $serverStreamOutputUsage
+        }
         invalidPayloads = $invalidPayloads
         taskAplPresent = $taskAplPresent
         negotiationPayloadPresent = $negotiationPayloadPresent

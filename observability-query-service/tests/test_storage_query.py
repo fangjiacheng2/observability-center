@@ -363,6 +363,17 @@ class StorageQueryTests(unittest.TestCase):
         self.assertEqual(result["automationRate"], 1 / 3)
         self.assertIsNone(WorkflowQueryService.aggregates([])["automationRate"])
 
+    def test_physical_run_filters_by_id_without_trace_lookup(self):
+        task = {"runId": "physical-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-12-14T09:00:00Z", "durationMs": 1_800_000,
+                "timeMode": "physical", "isolatedMetricRunId": "physical-1",
+                "metricServiceNames": ["complaint-west"]}
+        with patch.object(self.repo, "_prom_query_range", return_value=[]) as query, patch.object(self.repo, "trace") as trace:
+            out = self.repo.metrics(task, {"metric": "workflowCount", "windowMin": 5})
+        trace.assert_not_called()
+        self.assertEqual(out["collection"]["scope"], "run")
+        self.assertIn('demo_run_id="physical-1"', query.call_args.args[0])
+
     def test_simulated_run_isolates_by_demo_run_id_and_escapes_promql(self):
         task = {"runId": "sim-1", "workflowId": "w", "spanCount": 1,
                 "startedAt": "2026-12-14T09:00:00Z", "durationMs": 1_800_000,

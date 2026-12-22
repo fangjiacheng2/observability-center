@@ -432,7 +432,7 @@ class WorkflowRepository:
         start, end = self._metric_window(task, query)
         services = "|".join(task["metricServiceNames"])
         labels = 'service_name=~"%s"' % services
-        use_run_id = bool(task.get("timeMode") == "simulated" and task.get("isolatedMetricRunId"))
+        use_run_id = bool(task.get("isolatedMetricRunId"))
         if use_run_id:
             labels += ',demo_run_id="%s"' % self._prom_escape(task["isolatedMetricRunId"])
         instances = {tuple(pair) for pair in task.get("metricInstances", [])

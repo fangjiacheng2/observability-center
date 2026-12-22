@@ -263,6 +263,10 @@ public final class RoleMain {
                 .join();
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("runId", runId);
+        if (Boolean.getBoolean("demo.metrics.isolated")) {
+            report.put("isolatedMetricRunId", runId);
+            report.put("timeMode", Boolean.getBoolean("demo.simulated") ? "simulated" : "physical");
+        }
         report.put("case", caseName);
         report.put("scenario", property("demo.scenario", "complaint"));
         report.put("transportMode", "multi-http");
