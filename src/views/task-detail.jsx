@@ -25,17 +25,26 @@ export function TaskDetailView({ task, dataset, onBack, onOpenBusiness, loading 
     const structural = useMemo(() => (ready ? detectAnomalies(task) : null), [ready, task]);
     // 资源基线（异步，仅 API 模式；undefined = 加载中，null = 未检测，见 hook 注释）
     const baseline = useAnomalyBaseline({ task: ready ? task : null, enabled: apiMode && ready });
-    // 合并：结构异常（同步）+ 基线异常（异步，完成前/未检测不产出条目）。
-    // 整体 null（不渲染）仅当结构未检测且基线也空——两个检测器任一产出都以清单呈现。
+    // 基线是否产出过结果：两路皆 null（未检测）时对象非空但不计为已检测——
+    // hasBaseline 只认"至少一路返回了判定结果（数组）"。
+    const baselineHasResult = Array.isArray(baseline?.duration) || Array.isArray(baseline?.token);
+    // 合并：结构异常（同步）+ 基线异常（异步）。三态契约：
+    //   null（不渲染）= 结构未检测 且 基线未就绪（加载中 / 两路皆未检测）
+    //   []（无异常）/ [条目]（清单）= 至少一个检测器产出过结果
+    // 基线加载中：结构异常（琥珀，非误导）可以先出，「无异常」结论必须等基线 settle——
+    // 否则用户先看到 ✓ 再突然跳琥珀条。两路皆 null 时同样不得并入「无异常」分支。
     const anomalies = useMemo(() => {
-        if (structural === null && baseline == null) return null;
+        if (baseline === undefined) {
+            return structural && structural.length ? [...structural] : null;
+        }
+        if (structural === null && !baselineHasResult) return null;
         const items = [...(structural || [])];
-        if (baseline) {
+        if (baselineHasResult) {
             if (Array.isArray(baseline.duration)) items.push(...baseline.duration);
             if (Array.isArray(baseline.token)) items.push(...baseline.token);
         }
         return items;
-    }, [structural, baseline]);
+    }, [structural, baseline, baselineHasResult]);
     // 定位按症状分派：结构 → 业务观测步骤时间线；资源 → Metric 页签（24h 基线区块）
     const locateAnomaly = (a) => (a.type === 'partial-completion' ? onOpenBusiness() : setSignal('metric'));
     // trace/log 页签锁定整页高度、左右双栏各自独立滚动；loading/error/未就绪时不锁（错误提示可能超一屏）
@@ -82,7 +91,7 @@ export function TaskDetailView({ task, dataset, onBack, onOpenBusiness, loading 
             )}
 
             {!loading && !error && ready && (
-                <AnomalySummaryBar anomalies={anomalies} onLocate={locateAnomaly} hasBaseline={baseline != null} />
+                <AnomalySummaryBar anomalies={anomalies} onLocate={locateAnomaly} hasBaseline={baselineHasResult} />
             )}
             {!loading && !error && ready && (
             <div className={`obs-detail-layout ${topoOpen ? '' : 'obs-detail-layout-collapsed'}`}>
