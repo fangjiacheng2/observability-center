@@ -350,6 +350,20 @@ export const zh = {
     /* ── 原始信号页面 ── */
     'rs.back': '‹ 返回列表',
     'rs.meta': 'TraceID {id} · 开始 {time}（{ago}）· 总耗时 {duration}',
+
+    /* ── 异常识别（详情页摘要条；检测器 = services/anomaly.js，症状名 ↔ 七类对照见 docs/异常轨迹识别.md） ── */
+    'rs.anomaly.title': '检测到 {n} 项异常',
+    'rs.anomaly.none': '未检测到异常',
+    'rs.anomaly.coverage': '检测项：{items}',
+    'rs.anomaly.symStructure': '结构完整性',
+    'rs.anomaly.symResource': '资源基线',
+    'rs.anomaly.partial': '终态步骤「{step}」未执行',
+    'rs.anomaly.token': 'token 合计 {total}，为同类型 24h 均值的 {x} 倍',
+    'rs.anomaly.duration': '总耗时 {ms}，长于同类型 24h 内 {pct}% 的执行',
+    'rs.anomaly.locate': '定位',
+    'rs.anomaly.locateTitle': '在业务观测中查看步骤时间线',
+    'rs.anomaly.locateMetricTitle': '在 Metric 页签查看 24h 基线分布',
+
     'rs.loading': '正在加载该运行的 Trace / Log / Metric…',
     'rs.loadFailed': '无法加载该运行的观测数据',
     'rs.topo.title': '协作拓扑图',

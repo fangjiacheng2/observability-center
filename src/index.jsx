@@ -81,10 +81,12 @@ export default function ObservationCenterPlugin() {
                     task={detailTask}
                     dataset={tasks.dataset}
                     onBack={backToList}
+                    onOpenBusiness={() => openTask(selected, 'business')}
                     loading={detailLoading}
                     error={detailError}
                     charts={tasks.detail.charts}
                     period={detailPeriod}
+                    apiMode={usingApi}
                 />
             ) : (
                 <TaskListView

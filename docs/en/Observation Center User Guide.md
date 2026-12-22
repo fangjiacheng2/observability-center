@@ -63,6 +63,7 @@ It does **not**:
 |---|---|
 | Collaboration task list | Period dashboard (day / week / month / quarter / year): KPI deltas (executions / success rate / automation rate / p95 / tokens) + per-type aggregation table + in-period trend charts + execution list (status / automation filters); each row offers the "原始信号" (raw signals) entry point |
 | Collaboration topology | Layered DAG (layers derived from cross-service span parent chains); edges aggregate cross-service calls (count / average latency / errors / protocol extension); errors in red |
+| Anomaly summary bar | Summary bar at the top of the detail page with three states (amber anomaly / neutral no-anomaly / not-evaluated, not rendered): structural integrity (terminal step never executed) and resource baseline (duration above p95 / tokens above 3× peer mean); the baseline window is the 24h before this run, and the current run is excluded from its own baseline; locate action dispatches per symptom (structure → business observation, resource → Metric tab) |
 | Raw-signal detail | Four top-level tabs: Metric / Trace / Log / Signal Dictionary; each tab lays out Collaborative Workflow → A2A-T Messages → Agent dimension blocks |
 | Dual data sources | Query-service live data; automatic fallback to built-in mock data when unconfigured |
 | Runtime configuration | 5-level configuration priority, zero hardcoded addresses, no rebuild when switching environments |
