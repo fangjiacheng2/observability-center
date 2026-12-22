@@ -79,3 +79,22 @@ export function judgeDurationTail(buckets, value) {
     const share = tail / total;
     return share <= DURATION_TAIL_SHARE ? [{ type: 'duration-tail', ms: value, share }] : [];
 }
+
+/* ---------------- 摘要条合并口径（PR #140 评审 P1：未检测 ≠ 无异常） ---------------- */
+
+/** 资源基线「已检测」：duration/token 至少一路返回数组（[] 也是已检测、无异常）。
+ *  hook 两路均降级时返回 {duration:null, token:null}——对象本身非 null，调用方不能
+ *  用 baseline != null 判「已检测」，否则摘要条会声称检查了实际未评估的基线。 */
+export function baselineEvaluated(baseline) {
+    return Array.isArray(baseline?.duration) || Array.isArray(baseline?.token);
+}
+
+/** 合并结构异常（同步）与基线异常（异步）为摘要条清单（task-detail 的组装口径）。
+ *  null（不渲染）仅当结构未检测且基线两路均未检测/加载中（undefined 同样不算）；
+ *  任一检测器产出已检测结果（数组，含空数组）即渲染。 */
+export function mergeAnomalyFindings(structural, baseline) {
+    const items = [...(structural || [])];
+    if (Array.isArray(baseline?.duration)) items.push(...baseline.duration);
+    if (Array.isArray(baseline?.token)) items.push(...baseline.token);
+    return structural === null && !baselineEvaluated(baseline) ? null : items;
+}
