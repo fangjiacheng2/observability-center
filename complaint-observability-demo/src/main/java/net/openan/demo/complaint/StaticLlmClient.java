@@ -116,6 +116,23 @@ final class StaticLlmClient implements LLMClient {
         return properties instanceof Map<?, ?> propertyMap && propertyMap.containsKey(name);
     }
 
+    /** token-spike case：任务上下文重复注入的倍数（模拟上下文堆积异常——token 激增的典型
+     *  真实成因）。正常文本约 120 个汉字；repeat=100 时单条约 1.2 万字，随 Task-T 的
+     *  prompt 组装/消息传递传导（实测每增加 1 个 repeat，run 级 token 总账约 +770），
+     *  run 总量（trace 账 + metric 账）达到基线（约 2.3 万）的 4~5 倍，用于异常识别资源
+     *  基线检测（mean × K）的正样本。demo.context.repeat 系统属性可覆盖默认值。
+     *  上限警告：repeat≈400（单条 48KB）会击穿 A2A 层导致诊断步骤失败（2026-12-21
+     *  实测），repeat=100（单条 12KB）实测正常。 */
+    private static final int TOKEN_SPIKE_CONTEXT_REPEAT = Integer.getInteger("demo.context.repeat", 100);
+
+    /** demo.case=token-spike 时把文本重复 N 次；其余 case 原样返回。 */
+    private static String spike(String text) {
+        if (!"token-spike".equals(System.getProperty("demo.case", "success"))) return text;
+        StringBuilder repeated = new StringBuilder(text.length() * TOKEN_SPIKE_CONTEXT_REPEAT);
+        for (int i = 0; i < TOKEN_SPIKE_CONTEXT_REPEAT; i++) repeated.append(text);
+        return repeated.toString();
+    }
+
     private static String slots(Map<String, Object> schema, List<Map<String, String>> messages) {
         Map<String, Object> values = new LinkedHashMap<>();
         String instruction = messages.toString();
@@ -143,10 +160,10 @@ final class StaticLlmClient implements LLMClient {
             return ComplaintTaskSemantics.CIRCUIT;
         }
         if (name.contains("任务上下文")) {
-            if (instruction.contains("诊断区域=粤东")) return "投诉分类：专线质差；问题发生时间：2026-10-28T10:20:08；OSS侧事件流水号：WO-20261028-5829；投诉详情：专线质差；片区：粤东；告警区域：GD-NMS。";
-            if (instruction.contains("诊断区域=粤西")) return "投诉分类：专线质差；问题发生时间：2026-10-28T10:20:08；OSS侧事件流水号：WO-20261028-5829；投诉详情：专线质差；片区：粤西；告警区域：GX-NMS。";
-            return "故障发生时间：2026-10-28 10:20:08；故障现象：专线质差；"
-                    + "投诉工单编号：WO-20261028-5829；投诉所在城市：广州。";
+            if (instruction.contains("诊断区域=粤东")) return spike("投诉分类：专线质差；问题发生时间：2026-10-28T10:20:08；OSS侧事件流水号：WO-20261028-5829；投诉详情：专线质差；片区：粤东；告警区域：GD-NMS。");
+            if (instruction.contains("诊断区域=粤西")) return spike("投诉分类：专线质差；问题发生时间：2026-10-28T10:20:08；OSS侧事件流水号：WO-20261028-5829；投诉详情：专线质差；片区：粤西；告警区域：GX-NMS。");
+            return spike("故障发生时间：2026-10-28 10:20:08；故障现象：专线质差；"
+                    + "投诉工单编号：WO-20261028-5829；投诉所在城市：广州。");
         }
         return "demo-value";
     }
