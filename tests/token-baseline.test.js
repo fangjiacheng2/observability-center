@@ -95,3 +95,16 @@ test('窗口左界外的出生 run 不进骨架（列表语义兜底）', async 
     const r = await fetchTokenBaseline(client, { type: TYPE, anchor: '2026-12-21T12:00:09.000Z' });
     assert.equal(r.runs, 0);
 });
+
+test('批量端点软错误（SOURCE_UNAVAILABLE）→ 整体失败，不把 metric 账记 0 拉低基线', async () => {
+    const client = {
+        listWorkflows: async () => ({ items: [run(1)], nextCursor: null }),
+        getRunMetricTokens: async () => ({ runs: {}, partial: true,
+            sourceStatus: { metric: { status: 'unavailable' } },
+            error: { code: 'SOURCE_UNAVAILABLE', message: 'Prometheus query failed: boom' } }),
+    };
+    await assert.rejects(
+        fetchTokenBaseline(client, { type: TYPE, anchor: '2026-12-21T12:00:10.000Z' }),
+        /Prometheus query failed/,
+    );
+});

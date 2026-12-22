@@ -206,7 +206,14 @@ class WorkflowQueryService:
         anchor = parse_timestamp(query.get("anchor"))
         if anchor <= baseline_from:
             raise InvalidQuery("anchor must be later than baselineFrom")
-        return {"runs": self.repository.get_batch_run_metric_tokens(run_ids, baseline_from, anchor)}
+        try:
+            return {"runs": self.repository.get_batch_run_metric_tokens(run_ids, baseline_from, anchor)}
+        except SourceUnavailable as error:
+            # 对齐 get_metric_window / signal：Prometheus 不可用时返回契约错误形态，
+            # 不把 RuntimeError 抛穿 do_POST（那会断开连接且只剩网络错误可见）。
+            return {"runs": {}, "partial": True,
+                    "sourceStatus": {"metric": {"status": "unavailable"}},
+                    "error": {"code": "SOURCE_UNAVAILABLE", "message": str(error)}}
 
     def signal(self, identifier, query, method, source):
         task = self.repository.find(identifier)

@@ -148,6 +148,18 @@ class RunMetricTokensEndpointTests(unittest.TestCase):
         with self.assertRaises(InvalidQuery):
             self.service.get_run_metric_tokens(self._query(runIds=["run-%d" % i for i in range(1001)]))
 
+    def test_prometheus_unavailable_returns_contract_error_not_raise(self):
+        # Prometheus 故障时端点返回 200 + 契约错误形态（对齐 get_metric_window / signal），
+        # 而不是把 SourceUnavailable 抛穿 do_POST 断开连接。
+        with patch.object(self.repo, "get_batch_run_metric_tokens",
+                          side_effect=SourceUnavailable("Prometheus query failed: boom")):
+            result = self.service.get_run_metric_tokens(self._query())
+        self.assertEqual(result["runs"], {})
+        self.assertTrue(result["partial"])
+        self.assertEqual(result["sourceStatus"], {"metric": {"status": "unavailable"}})
+        self.assertEqual(result["error"]["code"], "SOURCE_UNAVAILABLE")
+        self.assertIn("Prometheus query failed", result["error"]["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

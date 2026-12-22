@@ -626,6 +626,7 @@ export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 
         if (members.length) {
             const runIds = members.map((it) => it.runId);
             const batch = await client.getRunMetricTokens(runIds, from.toISOString(), to.toISOString());
+            if (batch?.error) throw new Error(batch.error?.message || t('rs.query.unavailable')); // 软错误（Prometheus 不可用）降级为未检测，不把 metric 账记 0 拉低基线
             const missing = runIds.filter((id) => !batch?.runs?.[id]);
             // eslint-disable-next-line no-console -- metric 批量诊断（F12 验证用）：端点往返
             // 与缺失成员（failed run 的 counter 出生即死亡，metric 侧结构性盲区 → 记 0）。
