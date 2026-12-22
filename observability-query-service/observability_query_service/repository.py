@@ -142,11 +142,13 @@ class WorkflowRepository:
         tasks = []
         for report, path in main_reports:
             # 单个主报告畸形（如 history 为 null、.storage.json 损坏）只跳过该条，
-            # 不让整个列表接口 500。
+            # 不让整个列表接口 500；同样置 stale——缺失连同新 mtime 写入缓存会
+            # 把该 run 锁死到下次造数（与半成品文件同一故障形态）。
             try:
                 tasks.append(self._task_from_report(report, path, role_services.get(report["runId"], [])))
             except (OSError, ValueError, TypeError):
                 log.warning("skip malformed main report %s", path)
+                stale = True
                 continue
         # 先 cache 后 fingerprint（顺序不可交换）：读侧先看 cache 再比指纹，此顺序
         # 保证并发读不会看到"新指纹 + 旧数据"组合（两次引用赋值，GIL 下原子可见）。

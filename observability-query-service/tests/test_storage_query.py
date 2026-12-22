@@ -113,6 +113,25 @@ class StorageQueryTests(unittest.TestCase):
             tasks = self.repo.tasks()
         self.assertEqual({task["runId"] for task in tasks}, {"run-1", "run-2"})
 
+    def test_tasks_does_not_cache_result_of_malformed_main_report(self):
+        # 主报告可解析但结构畸形（history 非 list，_task_from_report 抛错）→ 缺失
+        # 同样不进缓存（stale 覆盖 _task_from_report 失败分支）；原地修复后自愈。
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            self.repo.tasks()  # 首次成功，建立缓存
+            malformed = self.root / "run-2.json"
+            malformed.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": None
+            }), encoding="utf-8")
+            os.utime(self.root, ns=(10**18, 10**18))  # 固定目录 mtime
+            self.assertEqual([task["runId"] for task in self.repo.tasks()], ["run-1"])
+            malformed.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": []
+            }), encoding="utf-8")
+            tasks = self.repo.tasks()
+        self.assertEqual({task["runId"] for task in tasks}, {"run-1", "run-2"})
+
     def test_tasks_cache_is_not_polluted_by_enrichment(self):
         with patch.object(self.repo, "_trace_id_for_run", return_value=""):
             task = self.repo.tasks()[0]
