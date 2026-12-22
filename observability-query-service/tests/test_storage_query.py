@@ -96,6 +96,42 @@ class StorageQueryTests(unittest.TestCase):
             tasks = self.repo.tasks()
         self.assertEqual([task["runId"] for task in tasks], ["run-1"])
 
+    def test_tasks_does_not_cache_result_of_failed_parse(self):
+        # 造数写到一半的报告被读到（JSON 解析失败）→ 缺失不进缓存；
+        # 文件随后写完（原地更新，目录 mtime 不变）→ 下次请求重读后自愈。
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            self.repo.tasks()  # 首次成功，建立缓存（fingerprint = 当时 mtime）
+            half_written = self.root / "run-2.json"
+            half_written.write_text('{"runId": "run-2", "hi', encoding="utf-8")
+            # 固定目录 mtime：半成品是新文件会改 mtime，之后原地写完内容不再变。
+            os.utime(self.root, ns=(10**18, 10**18))
+            self.assertEqual([task["runId"] for task in self.repo.tasks()], ["run-1"])
+            half_written.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": []
+            }), encoding="utf-8")
+            tasks = self.repo.tasks()
+        self.assertEqual({task["runId"] for task in tasks}, {"run-1", "run-2"})
+
+    def test_tasks_does_not_cache_result_of_malformed_main_report(self):
+        # 主报告可解析但结构畸形（history 非 list，_task_from_report 抛错）→ 缺失
+        # 同样不进缓存（stale 覆盖 _task_from_report 失败分支）；原地修复后自愈。
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            self.repo.tasks()  # 首次成功，建立缓存
+            malformed = self.root / "run-2.json"
+            malformed.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": None
+            }), encoding="utf-8")
+            os.utime(self.root, ns=(10**18, 10**18))  # 固定目录 mtime
+            self.assertEqual([task["runId"] for task in self.repo.tasks()], ["run-1"])
+            malformed.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": []
+            }), encoding="utf-8")
+            tasks = self.repo.tasks()
+        self.assertEqual({task["runId"] for task in tasks}, {"run-1", "run-2"})
+
     def test_tasks_cache_is_not_polluted_by_enrichment(self):
         with patch.object(self.repo, "_trace_id_for_run", return_value=""):
             task = self.repo.tasks()[0]
