@@ -12,7 +12,7 @@
  *
  * 资源基线（P1，docs/异常识别设计方案.md §4）：judgeTokenBaseline（token 均值 × K）
  * 与 judgeDurationTail（duration 尾部分位）纯函数；两账相加的取数拼装在
- * hooks/useAnomalyBaseline（相加处带撤除条款注释）。
+ * hooks/useAnomalyBaseline（两账口径注释在那里）。
  *
  * 纯函数供单测锚定（tests/anomaly.test.js）。返回三态：
  *   null → 未检测（psop 缺失或 trace 整体不可用，调用方不渲染摘要条）
@@ -45,7 +45,7 @@ export const DURATION_TAIL_SHARE = 0.05;
 
 /**
  * token 均值倍数判定。current/baselineTotal/runs 由调用方完成两账相加后传入
- * （相加处带撤除条款注释，见 useAnomalyBaseline）。
+ * （两账口径见 useAnomalyBaseline）。
  * 返回三态：null = 未检测（runs < MIN_RUNS 或基线无效）；[] = 无异常；
  * [{ type: 'token-usage', total, multiple }] = 异常（multiple = 本次 ÷ 均值）。
  */
