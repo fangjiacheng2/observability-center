@@ -263,6 +263,10 @@ public final class RoleMain {
                 .join();
         Map<String, Object> report = new LinkedHashMap<>();
         report.put("runId", runId);
+        if (Boolean.getBoolean("demo.metrics.isolated")) {
+            report.put("isolatedMetricRunId", runId);
+            report.put("timeMode", Boolean.getBoolean("demo.simulated") ? "simulated" : "physical");
+        }
         report.put("case", caseName);
         report.put("scenario", property("demo.scenario", "complaint"));
         report.put("transportMode", "multi-http");
@@ -396,8 +400,9 @@ public final class RoleMain {
     }
 
     private static void validateCase(String caseName) {
-        if (!caseName.equals("success") && !caseName.equals("authorization-denied") && !caseName.equals("diagnosis-failed")) {
-            throw new IllegalArgumentException("demo.case must be success, authorization-denied or diagnosis-failed");
+        if (!caseName.equals("success") && !caseName.equals("authorization-denied") && !caseName.equals("diagnosis-failed")
+                && !caseName.equals("token-spike") && !caseName.equals("duration-slow")) {
+            throw new IllegalArgumentException("demo.case must be success, authorization-denied, diagnosis-failed, token-spike or duration-slow");
         }
     }
 

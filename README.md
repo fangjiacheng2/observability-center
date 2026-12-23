@@ -72,7 +72,6 @@ English labels into the portal i18n at load time.
 | Collaboration task traces | Period dashboard (KPI deltas / type aggregation / trend charts) + execution list (status / automation filters) → detail: topology + three-dimension metrics |
 | Collaboration topology | SVG topology (coordinator agent → participating agents); edges aggregate per Trace Span: message flows, streaming callbacks (dashed), polling, back-edges as arcs; errors in red |
 | Three-dimension metrics | A2A-T Messages / Collaborative Workflow / Agent dimension blocks; 17 Metric signal cards (per-category column charts with stacked failure segments and hover breakdowns) |
-| Business view | E2E KPI (duration / step success rate / human-handoff / token) + Workflow / A2A-T / Agent execution tabs; step timeline with agent topology and automation badges |
 | Span tree | Nested by parentSpanID (derived from time ranges when absent); nodes carry kind badges, signal-ID chips, and expandable associated logs |
 | Dual data sources | Query-service live data (OTLP + Prometheus range) or built-in mock data (automatic fallback) |
 | Runtime configuration | Zero hardcoded addresses; 5-level configuration priority (URL params / globals / deployment-time file / legacy global / defaults) |

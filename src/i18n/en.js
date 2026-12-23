@@ -349,6 +349,20 @@ export const en = {
     /* ── Raw signals page ── */
     'rs.back': '‹ Back to list',
     'rs.meta': 'TraceID {id} · Started {time} ({ago}) · Total duration {duration}',
+
+    /* ── Anomaly detection (detail-page summary bar; detectors in services/anomaly.js) ── */
+    'rs.anomaly.title': '{n} anomalies detected',
+    'rs.anomaly.none': 'No anomalies detected',
+    'rs.anomaly.coverage': 'Checks: {items}',
+    'rs.anomaly.symStructure': 'Structural integrity',
+    'rs.anomaly.symResource': 'Resource baseline',
+    'rs.anomaly.partial': 'terminal step "{step}" was never executed',
+    'rs.anomaly.token': 'token total {total}, {x}× the 24h average for this workflow type',
+    'rs.anomaly.duration': 'duration {ms}, longer than {pct}% of runs in the last 24h',
+    'rs.anomaly.locate': 'Locate',
+    'rs.anomaly.locateTitle': 'Open the step timeline in business observation',
+    'rs.anomaly.locateMetricTitle': 'Open the Metric tab to view the 24h baseline',
+
     'rs.loading': 'Loading traces, logs and metrics for this run…',
     'rs.loadFailed': 'Failed to load the observability data of this run',
     'rs.topo.title': 'Collaboration topology',

@@ -61,10 +61,10 @@ It does **not**:
 
 | Feature | Description |
 |---|---|
-| Collaboration task list | Period dashboard (day / week / month / quarter / year): KPI deltas (executions / success rate / automation rate / p95 / tokens) + per-type aggregation table + in-period trend charts + execution list (status / automation filters); each row offers two entry points: "原始信号" (raw signals) and "业务观测" (business observation) |
+| Collaboration task list | Period dashboard (day / week / month / quarter / year): KPI deltas (executions / success rate / automation rate / p95 / tokens) + per-type aggregation table + in-period trend charts + execution list (status / automation filters); each row offers the "原始信号" (raw signals) entry point |
 | Collaboration topology | Layered DAG (layers derived from cross-service span parent chains); edges aggregate cross-service calls (count / average latency / errors / protocol extension); errors in red |
+| Anomaly summary bar | Summary bar at the top of the detail page with three states (amber anomaly / neutral no-anomaly / not-evaluated, not rendered): structural integrity (terminal step never executed) and resource baseline (duration above p95 / tokens above 3× peer mean); the baseline window is the 24h before this run, and the current run is excluded from its own baseline; locate action dispatches per symptom (structure → business observation, resource → Metric tab) |
 | Raw-signal detail | Four top-level tabs: Metric / Trace / Log / Signal Dictionary; each tab lays out Collaborative Workflow → A2A-T Messages → Agent dimension blocks |
-| Business observation | E2E KPIs (duration / step success rate / manual handoff / tokens) + three tabs: Workflow / A2A-T / Agent Execution |
 | Dual data sources | Query-service live data; automatic fallback to built-in mock data when unconfigured |
 | Runtime configuration | 5-level configuration priority, zero hardcoded addresses, no rebuild when switching environments |
 | Third-party entry cards | Self-hosted Langfuse (v4) / Grafana / Prometheus site cards, opened in a new tab |
@@ -268,8 +268,7 @@ The list page is a period-organized observability dashboard:
   borders; the reset button clears saved widths); the step count prefers the
   query service's `stepCount`;
 - **Entry points**: clicking anywhere on a row (or the "原始信号" raw-signals
-  button) opens the raw-signal detail; the "业务观测" (business observation)
-  button opens the business observation view.
+  button) opens the raw-signal detail.
 
 #### Step 3: Raw-signal detail (topology + four tabs)
 
@@ -333,33 +332,12 @@ Messages → Agent dimension blocks vertically):
    name / OTel full name / type / required / values), grouped by dimension;
    sampled values and charts are on the Metric tab.
 
-#### Step 4: Business observation (the "业务观测" button on a list row)
-
-A business and management perspective — the same data reorganized:
-
-- **KPI row**: E2E duration, step count, step success rate, manual-handoff
-  steps (names listed), A2A-T message count, participating agent count, token
-  usage (input / output);
-- **Workflow tab**: workflow step timeline (step name, owning agent, T+
-  offset, duration bar, automatic / manual-handoff badge, status), sortable by
-  occurrence time / descending / ascending;
-- **A2A-T tab**: negotiations (count, rounds, result, tokens), notifications,
-  A2A protocol operations (call count / average / max latency / error count /
-  error rate), tokens by provider / model;
-- **Agent Execution tab**: aggregated per agent (substep count / success rate
-  / total duration / owned step count / A2A call count / tokens); each agent
-  expands to substep duration and token details, participating A2A calls, and
-  per-model token distribution.
-
-The header badge marks the task's automation level (fully automated / contains
-manual steps / not reported).
-
 **UI font rule**: every text element in the observability UI (including chart
 axes, legends, badges, attribute tables, and SVG text such as topology node
 labels) is **≥ 12px** (the topology SVG compensates for render scaling so the
 rendered font size is also ≥ 12px).
 
-#### Step 5: Third-party observability
+#### Step 4: Third-party observability
 
 "Observation Center" parent menu → "Third-party Observability" child menu
 (route `/observation/third-party`). Three component cards (Langfuse / Grafana

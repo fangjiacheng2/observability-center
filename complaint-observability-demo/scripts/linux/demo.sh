@@ -102,7 +102,7 @@ run_four_jvm_once() {
     OTEL_EXPORTER_OTLP_PROTOCOL="$otel_protocol" OTEL_EXPORTER_OTLP_ENDPOINT="$otel_endpoint" \
       OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION="${OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION:-base2_exponential_bucket_histogram}" \
       java -cp "$classpath" \
-      -Ddemo.role="$role" -Ddemo.case="$case_name" -Ddemo.scenario="$scenario" -Ddemo.run.id="$run_id" -Ddemo.port="$port" \
+      -Ddemo.role="$role" -Ddemo.case="$case_name" -Ddemo.scenario="$scenario" -Ddemo.run.id="$run_id" -Ddemo.metrics.isolated="$telemetry" -Ddemo.simulated="$simulated" -Ddemo.port="$port" \
       -Ddemo.public.url="$url" -Ddemo.service.name="$service" -Ddemo.otel.enabled="$telemetry" \
       -Ddemo.west.url=http://127.0.0.1:9101 -Ddemo.east.url=http://127.0.0.1:9102 \
       -Ddemo.transport.url=http://127.0.0.1:9103 -Ddemo.waimo.url=http://127.0.0.1:9104 net.openan.demo.complaint.RoleMain >"$log" 2>&1 &
@@ -234,53 +234,53 @@ if failures:
 PY
 }
 
-run_simulated_once() {
+run_telemetry_once() {
   local case_name=$1 run_id=$2 scenario=$3
   [[ "$run_id" =~ ^[a-zA-Z0-9._-]+$ ]] || { echo 'invalid run ID' >&2; exit 2; }
   python3 -c 'import grpc, opentelemetry.proto' || { echo 'Install grpcio and opentelemetry-proto with pip' >&2; exit 1; }
   [[ ! -e "$demo_root/artifacts/$run_id.json" ]] || { echo "Run ID already exists: $run_id" >&2; exit 1; }
   mkdir -p "$demo_root/target"
   local tmp
-  tmp=$(mktemp -d "$demo_root/target/simulated.XXXXXXXX")
+  tmp=$(mktemp -d "$demo_root/target/telemetry.XXXXXXXX")
   local duration=1800
+  local options=()
+  if ! $simulated; then
+    options=(--live "${OTEL_PROTOCOL:-grpc}")
+  fi
   [[ "$scenario" == mobile-fault ]] && duration=7200
-  python3 "$script_dir/../simulated_telemetry.py" --port-file "$tmp/port" --finish-file "$tmp/finish" --result-file "$tmp/result" --target "${OTEL_ENDPOINT:-http://127.0.0.1:14317}" --run-id "$run_id" --duration "$duration" >"$tmp/stdout.log" 2>"$tmp/stderr.log" &
+  python3 "$script_dir/../simulated_telemetry.py" --port-file "$tmp/port" --finish-file "$tmp/finish" --result-file "$tmp/result" --target "${OTEL_ENDPOINT:-http://127.0.0.1:14317}" --run-id "$run_id" --duration "$duration" "${options[@]}" >"$tmp/stdout.log" 2>"$tmp/stderr.log" &
   local proxy=$!
   cleanup_proxy() { [[ -z "${proxy:-}" ]] || kill "$proxy" 2>/dev/null || true; }
-  trap cleanup_proxy RETURN
+  trap cleanup_proxy EXIT
   for _ in $(seq 1 150); do [[ -f "$tmp/port" ]] && break; kill -0 "$proxy" 2>/dev/null || break; sleep .1; done
-  [[ -f "$tmp/port" ]] || { echo "Simulation capture failed; see $tmp/stderr.log" >&2; exit 1; }
-  DEMO_DURATION_SCALE=0 DEMO_LLM_DELAY_MS=0 \
-    OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram \
-    run_four_jvm_once "$case_name" "$run_id" "$scenario" true "http://127.0.0.1:$(cat "$tmp/port")" http/protobuf
+  [[ -f "$tmp/port" ]] || { echo "Telemetry proxy failed; see $tmp/stderr.log" >&2; exit 1; }
+  if $simulated; then
+    local -x DEMO_DURATION_SCALE=0 DEMO_LLM_DELAY_MS=0
+    local -x OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponential_bucket_histogram
+  fi
+  run_four_jvm_once "$case_name" "$run_id" "$scenario" true "http://127.0.0.1:$(cat "$tmp/port")" http/protobuf
   python3 - "$demo_root/artifacts/$run_id.json" <<'PY'
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 report = json.loads(p.read_text(encoding='utf-8'))
-report['timeMode'] = 'simulated'
-report['isolatedMetricRunId'] = p.stem
-tmp = p.with_name(p.name + '.simulated.tmp')
-tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding='utf-8')
-tmp.replace(p)
 if not report.get('otelFlush'):
-    raise SystemExit('Workflow telemetry flush failed; simulation was not replayed')
+    raise SystemExit('Workflow telemetry flush failed')
 for role in ('west', 'east', 'transport', 'waimo'):
     role_report = json.loads(p.with_name(p.stem + '.' + role + '.json').read_text(encoding='utf-8'))
     if not role_report.get('otelFlush'):
-        raise SystemExit(f'Telemetry flush failed for {role}; simulation was not replayed')
+        raise SystemExit(f'Telemetry flush failed for {role}')
 PY
   touch "$tmp/finish"
   for _ in $(seq 1 600); do kill -0 "$proxy" 2>/dev/null || break; sleep .2; done
-  if kill -0 "$proxy" 2>/dev/null; then echo "Simulation replay timed out; see $tmp/stderr.log" >&2; exit 1; fi
-  wait "$proxy" || { echo "Simulation replay failed; see $tmp/stderr.log" >&2; exit 1; }
+  if kill -0 "$proxy" 2>/dev/null; then echo "Telemetry export timed out; see $tmp/stderr.log" >&2; exit 1; fi
+  wait "$proxy" || { echo "Telemetry export failed; see $tmp/stderr.log" >&2; exit 1; }
   proxy=''
-  trap - RETURN
+  trap - EXIT
+  if ! $simulated; then return; fi
   python3 - "$demo_root/artifacts/$run_id.json" "$tmp/result" <<'PY'
 import json, pathlib, sys
 p = pathlib.Path(sys.argv[1])
 report = json.loads(p.read_text(encoding='utf-8'))
-report['timeMode'] = 'simulated'
-report['isolatedMetricRunId'] = p.stem
 result = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding='utf-8'))
 for key in ('metricInstances', 'simulatedDurationSeconds', 'durationVariation', 'durationSeed', 'failureProgress'):
     report[key] = result[key]
@@ -308,8 +308,8 @@ cmd_run() {
   if [[ "$scenario" == all ]]; then
     local prefix=${run_id:-benchmark-$(date +%Y%m%d-%H%M%S)}
     for item in "${all_scenarios[@]}"; do
-      if $simulated; then
-        run_simulated_once success "$prefix-$item" "$item"
+      if $simulated || [[ "${telemetry,,}" == true ]]; then
+        run_telemetry_once success "$prefix-$item" "$item"
       else
         run_four_jvm_once success "$prefix-$item" "$item" "$telemetry" "${OTEL_ENDPOINT:-http://127.0.0.1:14317}" "${OTEL_PROTOCOL:-grpc}"
       fi
@@ -319,8 +319,8 @@ cmd_run() {
   if [[ -z "$run_id" ]]; then
     if $simulated; then run_id="simulated-$(date +%s%3N)"; else run_id="four-jvm-$(date +%s%3N)"; fi
   fi
-  if $simulated; then
-    run_simulated_once "$case_name" "$run_id" "$scenario"
+  if $simulated || [[ "${telemetry,,}" == true ]]; then
+    run_telemetry_once "$case_name" "$run_id" "$scenario"
   else
     run_four_jvm_once "$case_name" "$run_id" "$scenario" "$telemetry" "${OTEL_ENDPOINT:-http://127.0.0.1:14317}" "${OTEL_PROTOCOL:-grpc}"
   fi

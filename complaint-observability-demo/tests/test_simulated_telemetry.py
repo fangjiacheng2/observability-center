@@ -28,6 +28,23 @@ spec.loader.exec_module(module)
 
 
 class ReplayTest(unittest.TestCase):
+    def test_live_metrics_only_add_run_label(self):
+        req = module.REQUESTS['/v1/metrics']()
+        metrics = req.resource_metrics.add().scope_metrics.add().metrics
+        point = metrics.add(name='gen_ai.task.duration').histogram.data_points.add(
+            start_time_unix_nano=100, time_unix_nano=200, count=1, sum=0.1)
+        point.exemplars.add(time_unix_nano=150, as_double=0.1)
+        expected = type(req)()
+        expected.CopyFrom(req)
+        client = mock.Mock()
+        client.Export.return_value = module.metrics_service_pb2.ExportMetricsServiceResponse()
+        server = mock.Mock(run_id='physical-1', clients={'/v1/metrics': client})
+        module.forward_live(server, '/v1/metrics', req, [])
+        client.Export.assert_called_once_with(req, timeout=30, metadata=[])
+        self.assertEqual({'demo.run.id': 'physical-1'}, module.attributes(point.attributes))
+        point.ClearField('attributes')
+        self.assertEqual(expected, req)
+
     def test_duration_variation_is_bounded_and_seeded(self):
         first = module.simulated_duration(1800, .15, 'example')
         self.assertEqual(first, module.simulated_duration(1800, .15, 'example'))

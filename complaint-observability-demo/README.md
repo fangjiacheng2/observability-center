@@ -93,7 +93,9 @@ export OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION=base2_exponentia
 
 模拟时间是对快速执行轨迹的线性拉伸，并非逐个步骤的真实业务耗时；`mobile-fault` 的人工步骤不会固定显示为 90 分钟。指标的数值被缩放，Prometheus 样本采集时间保留实际导出时间，指数直方图的桶边界受桶精度影响有近似误差。不要把这些数据当作真实性能或计费数据，也不要与真实业务指标混合分析。
 
-模拟模式需要 Python 3、`grpcio` 和 `opentelemetry-proto`，以及接收本地 OTLP/gRPC 的 Collector 和支持 native histogram 的存储。当前转发仅支持无 TLS 的 `http://host:port` gRPC Collector；若需要认证或 TLS，应通过本地 Collector 转发。采集先缓存在本机内存，全部角色结束后才转发；转发中途失败时可能已有部分数据入库，需更换 RunId 后重试。
+物理模式开启遥测后，Demo 通过本机代理实时转发，保留原始时间戳和耗时。两种模式均在指标数据点写入 `demo.run.id`，Prometheus 标签为 `demo_run_id`，值等于本次 RunId。每次运行应使用唯一的 RunId。Windows 使用 `start-roles` 时，请用同一 RunId 执行 `stop-roles` 关闭代理。
+
+物理模式开启遥测和模拟模式均需要 Python 3、`grpcio` 和 `opentelemetry-proto`，以及接收本地 OTLP/gRPC 的 Collector 和支持 native histogram 的存储。模拟模式转发仅支持无 TLS 的 `http://host:port` gRPC Collector；若需要认证或 TLS，应通过本地 Collector 转发。模拟模式的采集数据先缓存在本机内存，全部角色结束后才转发；转发中途失败时可能已有部分数据入库，需更换 RunId 后重试。
 
 ```powershell
 python -m pip install -r .\scripts\requirements-simulated.txt
@@ -251,7 +253,7 @@ curl -fsS -X POST -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8
 | `demo.ps1` | Windows 统一入口：`run`（单场景或 `-Scenario all` 批量，支持 `-Simulated` / `-EnableTelemetry`）、`storage start\|stop`、`start-roles`、`stop-roles`、`verify`。 |
 | `linux/demo.sh` | Linux 统一入口：`run`（`--scenario <name\|all>`、`--case`、`--run-id`、`--simulated`、`--telemetry`）和 `storage start\|stop`。 |
 | `bootstrap.ps1` | Windows 克隆或使用指定源码，安装 SDK 和引擎依赖并运行单元测试（同时供 `npm run gen:catalog` 同步 `.vendor`）。 |
-| `simulated_telemetry.py` / `requirements-simulated.txt` | 本地捕获和回放模拟遥测，以及其 Python 依赖。 |
+| `simulated_telemetry.py` / `requirements-simulated.txt` | 物理模式实时转发、模拟模式捕获与回放及其 Python 依赖。 |
 | `verify_telemetry.py` | 遥测校验工具：`collector-log` 检查 Collector debug 日志中的 A2A/跨 Trace 流式 Span Link/Webhook 关联；`stream-links` 检查本地 Jaeger 流式 Span Link。 |
 | `verify-storage.ps1` | 对已启用遥测的原投诉运行检查本地 Trace、Log、Metric，并保存 `.storage.json`；使用 `-ServiceName complaint-waimo` 指定主服务名。 |
 

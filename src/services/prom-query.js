@@ -421,19 +421,30 @@ export function parseWindowCounts(res, { typeLabel, statusLabel }) {
  * { from, to, count, sum, buckets: [{lower, upper, count}, ...] | null }；
  * buckets 为 null = 接口未返回桶（窗口桶差值未覆盖 / 组内桶全无效），或任一
  * count>0 的组未贡献有效桶（部分缺桶，画直方图会缺执行）——调用方都降级为统计行。
+ * service 可选：展示层传（24h 区块根卡上下文）；资源基线检测不传（跨全部服务，
+ * 与本次值跨服务口径对齐，窗口查询服务端已支持：window_metrics.py all_services 分支）。
+ * anchor 缺省 = now；详情页/检测层传本次 run 的 startedAt（run 锚定 = 本次执行前 24h，
+ * 业界口径：基线只用被评估时点之前的数据，防未来泄漏掩盖全体回归）。
  * 线上桶格式（query-service /metrics/window 实测）：{lower, upper, count} 对象，
  * lower/upper 为字符串数值（全精度 float），boundary 忽略。
- * from/to 由调用方按周期日历边界计算（lib/period.js 的 periodBounds）；超 24h 跨度
- * 由服务端按日切片聚合，请求超时放宽到 60s。缓存键带 periodKey；60s TTL。
+ * 两种窗口口径（互斥传参）：
+ *  - 周期窗口（展示层）：from/to 由调用方按周期日历边界计算（lib/period.js 的
+ *    periodBounds），缓存键带 periodKey；超 24h 跨度由服务端按日切片聚合，请求
+ *    超时放宽到 60s；60s TTL。
+ *  - run 锚定 24h（检测层，useAnomalyBaseline）：anchor = 本次 run 的 startedAt
+ *    （run 锚定 = 本次执行前 24h，业界口径：基线只用被评估时点之前的数据，防未来
+ *    泄漏掩盖全体回归）；缓存键含锚点时刻；60s TTL（该查询回看 24h + 1h 基线，
+ *    比 run 快照重，避免逐卡重复打）。
  */
-export async function fetchWorkflowWindowHistogram(client, { service, type, typeLabel, from, to, periodKey }) {
-    const key = `${service}|${type}|${periodKey}`;
+export async function fetchWorkflowWindowHistogram(client, { service, type, typeLabel, windowMs = 24 * 3600 * 1000, anchor, from, to, periodKey }) {
+    if (anchor) { to = new Date(anchor); from = new Date(to.getTime() - windowMs); }
+    const key = anchor ? `${service || ''}|${type}|${to.toISOString()}` : `${service}|${type}|${periodKey}`;
     const hit = windowCache.get(key);
     if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
     const spanMs = to - from;
     const opts = spanMs > 24 * 3600 * 1000 ? { timeoutMs: 60_000 } : undefined;
     const entry = { promise: null, ts: Date.now() };
-    entry.promise = client.getMetricWindow({ service, metric: 'workflowDuration', from: from.toISOString(), to: to.toISOString() }, opts)
+    entry.promise = client.getMetricWindow({ ...(service ? { service } : {}), metric: 'workflowDuration', from: from.toISOString(), to: to.toISOString() }, opts)
         .then((res) => {
             if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
             const parsed = parseWindowHistogram(res, { type, typeLabel });
@@ -490,6 +501,143 @@ export function markColumnIndex(buckets, markValue, width) {
     if (!(markValue > 0) || !(width > 0)) return null;
     const b = (buckets || []).find((x) => x.lower <= markValue && markValue < x.upper);
     return b ? Math.floor(Math.log2(b.lower) / width) : null;
+}
+
+/* ---------------- token 资源基线取数（对称口径，docs/异常识别设计方案.md §4） ---------------- */
+
+/** run 快照 token 两序列名（= 指标目录 inference tokens 两卡同源，metric-map.js）。 */
+const TOKEN_IN_PROM = 'gen_ai_client_inference_usage_input_tokens_total';
+const TOKEN_OUT_PROM = 'gen_ai_client_inference_usage_output_tokens_total';
+
+/**
+ * 本次 run 的 metric 内部侧 token 总量：快照 input/output 两序列 lastValue 跨序列加总
+ * （与指标卡同源，走 loadRunSnapshot 的 60s TTL 快照，不新增请求）。
+ * 指标未返回时抛 Error，调用方（useAnomalyBaseline）将 token 症状降级为未检测。
+ */
+export async function fetchRunTokenTotal(client, runId) {
+    const [ins, outs] = await Promise.all([
+        fetchSeries(client, runId, TOKEN_IN_PROM),
+        fetchSeries(client, runId, TOKEN_OUT_PROM),
+    ]);
+    const sum = (series) => series.reduce((a, r) => a + (lastValue(r) || 0), 0);
+    return sum(ins) + sum(outs);
+}
+
+/** 列表 items[].tokens 单条求和（client/server × input/output，列表页 sumListTokens 同口径）；
+ *  无任何数字字段（tokens 缺失 / 全 null）→ null（数据缺口，调用方整体降级）。
+ *  单侧/单方向缺数字是正常形态（服务端按 span kind 归账，未见即 null，repository.py:162-183）。 */
+function itemTokenTotal(tokens) {
+    if (!tokens || typeof tokens !== 'object') return null;
+    let total = 0;
+    let seen = false;
+    for (const side of ['client', 'server']) {
+        const acc = tokens[side];
+        if (!acc || typeof acc !== 'object') continue;
+        for (const kind of ['input', 'output']) {
+            const v = acc[kind];
+            if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+            total += v;
+            seen = true;
+        }
+    }
+    return seen ? total : null;
+}
+
+/** 列表翻页拉全窗口内 run（服务端 from/to 过滤 + cursor 分页，service.py:34-37, 57-65；
+ *  单页 limit 100，安全上限 10 页防死循环）。items[].tokens 为 trace 协议账（服务端逐 run
+ *  enrich 自其 trace，repository.py enrich_workflow_summary）。 */
+async function fetchWindowRuns(client, from, to) {
+    const items = [];
+    let cursor = null;
+    for (let page = 0; page < 10; page++) {
+        const res = await client.listWorkflows({
+            from, to, limit: 100, sort: 'startedAt', order: 'desc', ...(cursor ? { cursor } : {}),
+        });
+        items.push(...(Array.isArray(res?.items) ? res.items : []));
+        cursor = res?.nextCursor || null;
+        if (!cursor) break;
+    }
+    return items;
+}
+
+/** 窗口 counter 全量求和（inputTokens/outputTokens，不带 service）；
+ *  任一 group value 为 null（窗口增量不可靠）或无有效 group → null（不出假均值）。 */
+function sumWindowTokens(res) {
+    if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
+    const groups = res?.groups || [];
+    if (!groups.length) return null;
+    let total = 0;
+    for (const g of groups) {
+        if (g?.value == null) return null;
+        total += Number(g.value);
+    }
+    return Number.isFinite(total) ? total : null;
+}
+
+/**
+ * token 基线取数（对称口径，两笔窗口 + 列表翻页，run 锚定）：
+ *  - 窗口 = [anchor-24h, anchor)（anchor = 本次 run 的 startedAt；缺省 now）：
+ *    本次 run 不进自己的基线（业界口径：被评估点不参与自身基线，列表 from/to
+ *    闭区间会带上 startedAt == to 的自己，按 excludeRunId 显式跳过）
+ *  - metric 账：window inputTokens/outputTokens 全量加总（不筛 type/service——token 指标
+ *    无 workflow.type 标签；单类型现实下全局 = 本类型）
+ *  - trace 账：列表 from/to + cursor 翻页拉全窗口，Σ items[].tokens（分子不筛 type，
+ *    与 metric 账口径一致）
+ *  - run 数：列表按根 workflowType === type 计数（workflowCount 每 run 数出
+ *    3 个 = 1 根 + 2 委托子流程，不能直接用）
+ *  - 任一 run 的 tokens 非数字 / 任一窗口组 value 为 null → null（降级未检测，不产出假均值）
+ *  - runs < MIN_RUNS（判定层常量）由调用方 judgeTokenBaseline 拦截，此处原样返回
+ *  - 不做 workflowCount 交叉验证（2026-12-14 实测撤除）：failed run 的计数序列
+ *    "出生即死亡"（失败时才建 counter、JVM 随即停止，样本不晚于起点 → 窗口组
+ *    unknown_start 恒 null），metric 侧对 failed run 结构性盲区，而列表计数含
+ *    failed run——两源永不相等，交叉自检在有失败 run 的窗口里系统性失败
+ * 返回 { runs, traceTokens, metricTokens }（两账相加在调用方，撤除点见 useAnomalyBaseline）
+ * 或 null（未检测）。60s TTL 缓存，key 独立于展示层窗口缓存。
+ */
+export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 1000, anchor, excludeRunId } = {}) {
+    const to = anchor ? new Date(anchor) : new Date();
+    const key = `token-baseline|${type}|${to.toISOString()}`;
+    const hit = windowCache.get(key);
+    if (hit && Date.now() - hit.ts < WINDOW_TTL_MS) return hit.promise;
+    const from = new Date(to.getTime() - windowMs);
+    const entry = { promise: null, ts: Date.now() };
+    entry.promise = (async () => {
+        const [inputRes, outputRes, items] = await Promise.all([
+            client.getMetricWindow({ metric: 'inputTokens', from: from.toISOString(), to: to.toISOString() }),
+            client.getMetricWindow({ metric: 'outputTokens', from: from.toISOString(), to: to.toISOString() }),
+            fetchWindowRuns(client, from.toISOString(), to.toISOString()),
+        ]);
+        const metricIn = sumWindowTokens(inputRes);
+        const metricOut = sumWindowTokens(outputRes);
+        if (metricIn == null || metricOut == null) {
+            // eslint-disable-next-line no-console -- 降级原因诊断（F12 验证用）
+            console.info('[anomaly] token 基线降级：窗口 input/output 组无效', {
+                input组数: inputRes?.groups?.length, output组数: outputRes?.groups?.length,
+            });
+            return null;
+        }
+        let traceTokens = 0;
+        let runs = 0;
+        for (const it of items) {
+            if (excludeRunId && it.runId === excludeRunId) continue; // 本次 run 不进自己的基线
+            const tokens = itemTokenTotal(it.tokens);
+            if (tokens == null) {
+                // eslint-disable-next-line no-console -- 降级原因诊断（F12 验证用）
+                console.info('[anomaly] token 基线降级：run tokens 非数字', {
+                    runId: it.runId, type: it.workflowType, tokens: it.tokens,
+                });
+                return null;
+            }
+            traceTokens += tokens;
+            if (it.workflowType === type) runs++;
+        }
+        return { runs, traceTokens, metricTokens: metricIn + metricOut };
+    })().catch((e) => {
+        windowCache.delete(key);
+        throw e;
+    });
+    windowCache.set(key, entry);
+    return entry.promise;
 }
 
 /* ---------------- 维度视图纯逻辑（三分类 metric-views 共用，供单测锚定） ---------------- */

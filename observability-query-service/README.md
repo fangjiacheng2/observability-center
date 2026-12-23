@@ -58,7 +58,7 @@ Portal[OpenAN Portal 插件] -->|POST /api/v1/observability/workflows| Query[Obs
 
 详情响应保留 `sourceStatus` 字段：`ready`、`empty`、`unavailable` 或 `partial`。只有三类查询均成功且数据完整时，Workflow 详情的 `partial` 为 `false`。
 
-Demo 报告可标记 `timeMode=simulated`：Trace 和日志使用模拟时间，指标样本仍在实际采集时间写入，指标值代表模拟耗时。指定 `windowMin` 时，该模式从执行结束附近取样，避免只查到模拟时间线的开头。查询优先使用报告或 Trace 中的服务实例 ID 过滤指标；缺少实例身份时退回服务级查询。无论哪种范围，指标完整性仍标记为 partial。
+Demo 报告可标记 `timeMode=simulated`：Trace 和日志使用模拟时间，指标样本仍在实际采集时间写入，指标值代表模拟耗时。指定 `windowMin` 时，该模式从执行结束附近取样，避免只查到模拟时间线的开头。物理和模拟模式均优先使用报告中的 `isolatedMetricRunId` 按 `demo_run_id` 精确过滤指标。旧报告缺少该字段时使用报告或 Trace 中的服务实例 ID，缺少实例身份时退回服务级查询。无论哪种范围，指标完整性仍标记为 partial。
 
 ## 本地启动
 

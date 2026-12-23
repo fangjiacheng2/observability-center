@@ -61,7 +61,7 @@ flowchart TB
 
 | 领域对象 | 来源 | 视图模型 | 关键转换 |
 |---|---|---|---|
-| 协作任务（运行） | 列表/详情接口摘要 | `task`（摘要 + `psop` + 派生字段） | `psop.steps` → 业务观测步骤时间线；Trace span `gen_ai.usage.*` + metrics 信号 → Token 明细（`tokenTotal` = trace + metric）；任务/步骤自动化标记取自 Trace span 属性 |
+| 协作任务（运行） | 列表/详情接口摘要 | `task`（摘要 + `psop` + 派生字段） | Trace span `gen_ai.usage.*` + metrics 信号 → Token 明细（`tokenTotal` = trace + metric）；任务/步骤自动化标记取自 Trace span 属性 |
 | Span | Trace 接口 OTLP `resourceSpans` | 扁平 span 列表 + 挂接树 | 层级按时间区间推导（无 `parentSpanId`）；操作名映射；`kind`/`status` 规范化 |
 | 日志 | Log 接口 OTLP LogRecord | 按维度分类的日志列表 | 类别按事件名精确匹配五个标准事件（未匹配归原生日志）；时间对齐所属 span |
 | 指标 | Metric 接口 Prometheus range | 17 张指标卡数据 | 序列基名对账（`NAME_TO_BASE`）；histogram 均值前端计算 |
@@ -73,8 +73,8 @@ flowchart TB
 （`scripts/gen-catalog.mjs` 从 SDK 信号目录 yaml 生成，见决策 9），是字典页与
 [API 参考](zh/观测中心API参考.md) 附录 A 的事实源。
 
-**三个视图共享同一份 task 视图模型**：原始信号详情（Metric/Trace/Log/字典
-四页签）、业务观测（Workflow/A2A-T/Agent 执行三页签）是同一数据的不同投影。
+**各视图共享同一份 task 视图模型**：原始信号详情（Metric/Trace/Log/字典
+四页签）是同一数据的不同投影。
 
 ## 3. 执行链路
 
@@ -118,7 +118,7 @@ Metric 页签的 17 张指标卡不使用详情加载那次 `getMetrics`，另�
 **双数据源同构**：内置模拟数据（`scripts/gen-mock-tasks.mjs` 构建时生成）与
 查询服务响应保持同一形状（Jaeger span 命名、Prometheus 指标、LogRecord、
 `signals` 采样），视图层尽量不感知数据源差异；条件型信号只在任务触发过时
-采样，保证 mock 模式下三个视图行为与 API 模式一致。
+采样，保证 mock 模式下各视图行为与 API 模式一致。
 
 **裁决规则**：是否"已配置"以部署期配置文件（异步加载）为准；数据源标识用
 **实际加载列表时**走的数据源（而非配置瞬时值）——列表加载完成后 `source`
@@ -170,6 +170,11 @@ API 的环境闪现 mock 数据。
 - **周期看板**：列表页按日 / 周 / 月 / 季 / 年组织，KPI、环比、按类型聚合与
   期内趋势图全部由客户端从已拉取的列表数据计算（`task-list.jsx` 的
   `computeMetrics`），不依赖服务端聚合接口（代价：统计口径随 `limit` 截断）；
+- **异常识别摘要条**：详情页头部三态摘要条（琥珀异常 / 中性无异常 / 未检测不
+  渲染）；检测器 = 视图模型层纯函数（结构完整性：终态步骤未执行；资源基线：
+  duration 尾部分位、token 均值 ×3）；基线窗口 run 锚定（[startedAt-24h,
+  startedAt)，本次 run 不进自己的基线），定位按症状分派（结构 → 业务观测 /
+  资源 → Metric 页签）；
 - **可折叠拓扑**：左侧拓扑默认折叠为 46px 窄条（竖排标签 + 展开按钮），
   展开约 1/4 宽度；拓扑为分层 DAG（层级由 Span 跨服务父子链推导），节点可
   自由拖动（位置不持久化），边聚合跨服务调用；

@@ -297,6 +297,8 @@ export function buildTask(summary, trace, logs, metrics) {
         owner: st.subtasks?.[0]?.agent || '',
         skill: st.subtasks?.[0]?.skill || '',
         type: st.type,
+        // 终态步骤（next 指向 end）：异常识别的结构完整性检测锚点（services/anomaly.js）
+        terminal: (st.next || []).some((n) => n.step === 'end'),
         status: stepStatus(spans, st, mainService),
         startOffsetMs: stepOffset(spans, st, mainService),
         durationMs: stepDuration(spans, st, mainService),

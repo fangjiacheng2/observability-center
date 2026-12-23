@@ -87,6 +87,10 @@ URL 拼接规则、请求参数、响应形态、错误语义，以及插件适�
 | `sort` | string | `"startedAt"` | 排序字段 |
 | `order` | string | `"desc"` | 排序方向 |
 | `limit` | number | `50` | 返回条数（1–100） |
+| `from` / `to` | string | — | 时间范围过滤（`startedAt` 闭区间，字符串比较须同为 UTC 带 Z 的 ISO 8601）；插件在 token 基线取数时按窗口翻页拉全 |
+| `cursor` | string | — | 游标翻页：传上一页最后一项的 `runId`，返回其后的条目（`nextCursor` 非空即有下一页） |
+| `workflowType` | string | — | 按工作流类型精确过滤 |
+| `keyword` | string | — | 关键词过滤（小写子串匹配） |
 
 **响应**：
 
@@ -126,8 +130,7 @@ URL 拼接规则、请求参数、响应形态、错误语义，以及插件适�
 }
 ```
 
-`psop.steps` 为工作流步骤定义（步骤名、负责智能体、自动化标记等）；业务观测页
-的工作流步骤时间线由此派生，Token 用量从 Trace span 上的 `gen_ai.usage.*` 属性与 Metric 接口的 `gen_ai_client_inference_usage_*_tokens_total` 信号合计（附录 B）。
+`psop.steps` 为工作流步骤定义（步骤名、负责智能体、自动化标记等）；Token 用量从 Trace span 上的 `gen_ai.usage.*` 属性与 Metric 接口的 `gen_ai_client_inference_usage_*_tokens_total` 信号合计（附录 B）。
 
 ## 4. Trace 查询接口
 
@@ -231,8 +234,9 @@ span 字段（实测）：`traceId` / `spanId` / `flags` / `name` / `kind` /
 
 服务级窗口统计（跨 run：Counter / native Histogram 的窗口增量），窗口边界
 `(from, to]`、最长 24h，服务端向前最多回看约 1h 基线。插件在详情页 workflow 卡
-的「近 24h」区块消费（`obs-api.js` 的 `getMetricWindow` 方法）：60s TTL 缓存、
-失败清键重试、同一 (service, type) 的根卡共享请求。
+的「本次执行前 24h」区块消费（`obs-api.js` 的 `getMetricWindow` 方法）：窗口
+run 锚定（`to` = 本次 run 的 `startedAt`）、60s TTL 缓存、失败清键重试、同一
+(service, type, 锚点) 的根卡共享请求。
 
 **请求体**（JSON）：
 
@@ -241,7 +245,7 @@ span 字段（实测）：`traceId` / `spanId` / `flags` / `name` / `kind` /
 | `service` | string | 否 | 选填：服务名，精确匹配 Prometheus `service_name` 标签（≤200 字符）；**缺省 = 跨全部服务查询**（`dimensions` 会含 `service_name`） |
 | `metric` | string | 是 | 内置别名（插件用 `workflowDuration` / `workflowCount`）或 Prom 实际指标名 |
 | `type` | string | 按情况 | 用实际指标名时必填：`counter` / `histogram` / `gauge` |
-| `from` / `to` | string | 是 | 带时区 ISO 8601；插件传当前时间往前 24h |
+| `from` / `to` | string | 是 | 带时区 ISO 8601；插件传本次 run 的 `startedAt` 往前 24h（run 锚定，本次执行前 24h） |
 
 **响应**（histogram 形态，2026-12-10 实测）：
 
@@ -566,8 +570,8 @@ Agent 子步骤终态次数，按 Agent 和执行状态统计。属性同上
   └─ POST /api/v1/observability/workflows/{id}/metrics { windowMin: 5, step: "15s" }
 ```
 
-四个接口全部成功后由适配层组装为完整任务视图（业务观测的步骤 / Token 亦由此
-派生）；任一失败则详情页显示错误与排查建议。
+四个接口全部成功后由适配层组装为完整任务视图；
+任一失败则详情页显示错误与排查建议。
 
 **Metric 页签的指标取数另走 run 级快照**（API 模式下 17 张指标卡共享）：
 
@@ -578,20 +582,21 @@ Agent 子步骤终态次数，按 Agent 和执行状态统计。属性同上
          startedAt-15s ~ startedAt+duration+30s）
 ```
 
-详情加载时的 `getMetrics`（`windowMin: 5`）用于派生业务观测数据与图表兜底；
+详情加载时的 `getMetrics`（`windowMin: 5`）用于图表兜底；
 Token 总数 = Trace span 上 `gen_ai.usage.*` 属性之和 + Metric 信号中 `gen_ai_client_inference_usage_*_tokens_total` 最后采样值之和（`tokens.metricTokens`）；
 Metric 页签挂载后改用快照请求（整页 1 个请求取代每卡 1 个，页签切换 / 重选
 同一 run 命中缓存零请求；失败不缓存，重新挂载即重试）。
 
-**详情页 workflow 卡的「近 24h」区块另走服务级窗口查询**（跨 run 统计）：
+**详情页 workflow 卡的「本次执行前 24h」区块另走服务级窗口查询**（跨 run 统计，
+窗口 run 锚定）：
 
 ```text
 详情页 workflow 卡挂载
   ├─ POST /api/v1/observability/metrics/window
-  │        { service, metric: "workflowDuration", from: now-24h, to: now }
+  │        { service, metric: "workflowDuration", from: startedAt-24h, to: startedAt }
   │        → duration 卡：同类型直方图（buckets）或次数/均值统计行（降级）
   └─ POST /api/v1/observability/metrics/window
-           { metric: "workflowCount", from: now-24h, to: now }
+           { metric: "workflowCount", from: startedAt-24h, to: startedAt }
            → count 卡：类型 × 状态热力图
 ```
 
@@ -605,7 +610,7 @@ Metric 页签挂载后改用快照请求（整页 1 个请求取代每卡 1 个�
 
 | 路由 | menuId | 菜单（labelKey） | order | 说明 |
 |---|---|---|---|---|
-| `/observation` | `metrics-observation` | `Observation Center`（可观测中心） | 7 | 列表 + 详情 + 业务观测 |
+| `/observation` | `metrics-observation` | `Observation Center`（可观测中心） | 7 | 列表 + 详情 |
 | `/observation/third-party` | `third-party-observability` | `Third-party Observability`（三方可观测） | 8 | 三方组件卡片（`componentExport: ThirdPartyObservability`） |
 
 两个菜单项通过 `group: "Observation Center"` 折叠为门户 Header 的一个父菜单；

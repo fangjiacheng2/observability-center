@@ -26,7 +26,7 @@ param(
     [string]$Action = '',
     [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a', 'all')]
     [string]$Scenario = 'complaint',
-    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed')]
+    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed', 'token-spike', 'duration-slow')]
     [string]$Case = 'success',
     [string]$RunId = '',
     [switch]$Simulated,
@@ -183,7 +183,7 @@ function Wait-AgentCard([string]$Url, [int]$WaitSeconds = 45) {
     throw "AgentCard did not become ready: $Url"
 }
 
-function Start-DemoRoles([string]$TargetScenario, [string]$TargetCase, [string]$TargetRunId, [bool]$TelemetryEnabled, [string]$Endpoint, [string]$Protocol) {
+function Start-DemoRoles([string]$TargetScenario, [string]$TargetCase, [string]$TargetRunId, [bool]$TelemetryEnabled, [string]$Endpoint, [string]$Protocol, [string]$ProxyId) {
     if ($TargetScenario -ne 'complaint' -and $TargetCase -ne 'success') { throw 'New scenarios only support the success case.' }
     $statePath = Join-Path $artifactRoot "$TargetRunId.multiprocess.json"
     $otelEnabled = if ($TelemetryEnabled) { 'true' } else { 'false' }
@@ -199,6 +199,7 @@ function Start-DemoRoles([string]$TargetScenario, [string]$TargetCase, [string]$
         & mvn -B -ntp dependency:build-classpath "-Dmdep.outputFile=$demoRoot\target\classpath.txt" '-Dmdep.includeScope=runtime' '-Dmdep.regenerateFile=true' @mavenOverrides
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         $classPath = ((Join-Path $demoRoot 'target\classes') + ';' + (Get-Content (Join-Path $demoRoot 'target\classpath.txt') -Raw).Trim())
+        $javaExe = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin\java.exe' } else { 'java' }
 
         $roles = @(
             [ordered]@{ role = 'west'; port = $WestPort; url = "http://127.0.0.1:$WestPort"; service = 'complaint-west' },
@@ -225,6 +226,8 @@ function Start-DemoRoles([string]$TargetScenario, [string]$TargetCase, [string]$
                     "-Ddemo.case=$TargetCase",
                     "-Ddemo.scenario=$TargetScenario",
                     "-Ddemo.run.id=$TargetRunId",
+                    "-Ddemo.metrics.isolated=$TelemetryEnabled",
+                    "-Ddemo.simulated=$Simulated",
                     "-Ddemo.port=$($role.port)",
                     '-Dopenan.workflow.business.domain=telecommunications',
                     $(if ($TargetScenario -eq 'complaint') { '-Dopenan.workflow.business.customer=enterprise-customer' } else { '-Dopenan.workflow.business.customer=demo-customer' }),
@@ -239,7 +242,7 @@ function Start-DemoRoles([string]$TargetScenario, [string]$TargetCase, [string]$
                 )
                 $stdout = Join-Path $logRoot "$TargetRunId.$($role.role).out.log"
                 $stderr = Join-Path $logRoot "$TargetRunId.$($role.role).err.log"
-                $process = Start-Process -FilePath 'java' -ArgumentList $arguments -WorkingDirectory $demoRoot -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
+                $process = Start-Process -FilePath $javaExe -ArgumentList $arguments -WorkingDirectory $demoRoot -RedirectStandardOutput $stdout -RedirectStandardError $stderr -WindowStyle Hidden -PassThru
                 $processes.Add([pscustomobject]@{
                     role = $role.role; pid = $process.Id; url = $role.url; serviceName = $role.service; stdout = $stdout; stderr = $stderr
                 })
@@ -250,6 +253,7 @@ function Start-DemoRoles([string]$TargetScenario, [string]$TargetCase, [string]$
                 otelEnabled = $TelemetryEnabled; otelEndpoint = $Endpoint
                 startedAtUtc = [DateTimeOffset]::UtcNow.ToString('O'); roles = $processes
             }
+            if ($ProxyId) { $state.proxyId = $ProxyId }
             $state | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $statePath -Encoding utf8
             $state | ConvertTo-Json -Depth 10
         } catch {
@@ -290,6 +294,16 @@ function Stop-DemoRoles([string]$TargetRunId) {
         if ($null -ne $running) {
             Stop-Process -Id ([int]$item.pid) -Force
             Write-Warning "Force-stopped $($item.role) process $($item.pid) after shutdown timeout"
+        }
+    }
+    if ($state.proxyId) {
+        $dir = Join-Path $demoRoot "target\telemetry-$([guid]$state.proxyId)"
+        New-Item -ItemType File -Path (Join-Path $dir 'finish') -Force | Out-Null
+        $deadline = [DateTimeOffset]::UtcNow.AddSeconds(10)
+        $result = Join-Path $dir 'result'
+        while (-not (Test-Path $result) -and [DateTimeOffset]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100 }
+        if (-not (Test-Path $result) -or (Get-Content $result -Raw) -notmatch '"status":"ok"') {
+            throw "Telemetry export failed; see $dir\stderr.log"
         }
     }
     [ordered]@{
@@ -347,7 +361,9 @@ function Test-MultiprocessReport([string]$TargetScenario, [string]$TargetCase, [
             }
         }
         if ($TargetScenario -in @('mobile-fault', 'broadband-assurance') -and @($allRecords | Where-Object { $_.kind -eq 'workflow-task' -and $_.status -eq 'completed' }).Count -lt 2) { $failures.Add('expected completed HTTP agent records') }
-    } elseif ($TargetCase -eq 'success') {
+    } elseif ($TargetCase -in @('success', 'token-spike', 'duration-slow')) {
+        # token-spike / duration-slow are resource-anomaly samples: the workflow flow
+        # itself matches the success case (only token volume / timeline differ).
         if (-not $report.success) { $failures.Add('success case did not complete') }
         if ($history.Count -ne 6) { $failures.Add("expected 6 WAIMO history entries, got $($history.Count)") }
         foreach ($step in @('投诉受理', '投诉识别', '定界定位', '检索传输智能体', '投诉报结')) {
@@ -409,45 +425,55 @@ function Invoke-FourJvmOnce([string]$TargetScenario, [string]$TargetCase, [strin
     Test-MultiprocessReport $TargetScenario $TargetCase $TargetRunId
 }
 
-function Invoke-SimulatedOnce([string]$TargetScenario, [string]$TargetCase, [string]$TargetRunId) {
+function Invoke-TelemetryOnce([string]$TargetScenario, [string]$TargetCase, [string]$TargetRunId) {
     if ($TargetRunId -notmatch '^[a-zA-Z0-9._-]+$') { throw 'RunId must contain only letters, digits, dot, underscore or hyphen' }
     & python -c 'import grpc, opentelemetry.proto' 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Install dependencies with: python -m pip install -r scripts/requirements-simulated.txt' }
     if (Test-Path -LiteralPath (Join-Path $artifactRoot "$TargetRunId.json")) { throw "RunId already exists: $TargetRunId" }
-    $dir = Join-Path $demoRoot "target\simulated-$([guid]::NewGuid().ToString('N'))"
+    $proxyId = [guid]::NewGuid().ToString()
+    $dir = Join-Path $demoRoot "target\telemetry-$proxyId"
     New-Item -ItemType Directory -Force $dir | Out-Null
     $port = Join-Path $dir 'port'
     $finish = Join-Path $dir 'finish'
     $result = Join-Path $dir 'result'
-    $duration = if ($TargetScenario -eq 'mobile-fault') { 7200 } else { 1800 }
+    # simulated timeline: normal runs 1800s (+/-15% variation, max ~2070s);
+    # duration-slow case stretches to 3600s so the run exceeds the 24h baseline tail (p95 detector).
+    $duration = if ($TargetScenario -eq 'mobile-fault') { 7200 } elseif ($TargetCase -eq 'duration-slow') { 3600 } else { 1800 }
     $python = (Get-Command python -CommandType Application).Source | Select-Object -First 1
     $proxyArgs = @((Join-Path $PSScriptRoot 'simulated_telemetry.py'), '--port-file', $port, '--finish-file', $finish, '--result-file', $result, '--target', $OtelEndpoint, '--run-id', $TargetRunId, '--duration', "$duration") | ForEach-Object { '"' + $_.Replace('"', '\"') + '"' }
+    if (-not $Simulated) { $proxyArgs += @('--live', $OtelProtocol) }
     $proxy = Start-Process -FilePath $python -ArgumentList $proxyArgs -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $dir 'stdout.log') -RedirectStandardError (Join-Path $dir 'stderr.log')
+    $detached = $false
     $oldScale = $env:DEMO_DURATION_SCALE
     $oldLlm = $env:DEMO_LLM_DELAY_MS
     $oldHistogram = $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION
     try {
         $deadline = [DateTimeOffset]::UtcNow.AddSeconds(15)
         while (-not (Test-Path $port) -and -not $proxy.HasExited -and [DateTimeOffset]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 100; $proxy.Refresh() }
-        if (-not (Test-Path $port)) { throw "Simulation capture failed to start; see $dir\stderr.log" }
-        $env:DEMO_DURATION_SCALE = '0'
-        $env:DEMO_LLM_DELAY_MS = '0'
-        $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION = 'base2_exponential_bucket_histogram'
+        if (-not (Test-Path $port)) { throw "Telemetry proxy failed to start; see $dir\stderr.log" }
+        if ($Simulated) {
+            $env:DEMO_DURATION_SCALE = '0'
+            $env:DEMO_LLM_DELAY_MS = '0'
+            $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION = 'base2_exponential_bucket_histogram'
+        }
         $captureEndpoint = 'http://127.0.0.1:' + (Get-Content $port -Raw).Trim()
+        if ($Command -eq 'start-roles') {
+            Start-DemoRoles $TargetScenario $TargetCase $TargetRunId $true $captureEndpoint 'http/protobuf' $proxyId
+            $detached = $true
+            return
+        }
         Invoke-FourJvmOnce $TargetScenario $TargetCase $TargetRunId $true $captureEndpoint 'http/protobuf'
         $reportPath = Join-Path $artifactRoot "$TargetRunId.json"
         $report = Get-Content -LiteralPath $reportPath -Raw -Encoding utf8 | ConvertFrom-Json
-        Set-JsonProperty $report 'timeMode' 'simulated'
-        Set-JsonProperty $report 'isolatedMetricRunId' $TargetRunId
-        Save-Report $report $reportPath
-        if (-not $report.otelFlush) { throw 'Workflow telemetry flush failed; simulation was not replayed' }
+        if (-not $report.otelFlush) { throw 'Workflow telemetry flush failed' }
         foreach ($role in @('west', 'east', 'transport', 'waimo')) {
             $roleReport = Get-Content -LiteralPath (Join-Path $artifactRoot "$TargetRunId.$role.json") -Raw -Encoding utf8 | ConvertFrom-Json
-            if (-not $roleReport.otelFlush) { throw "Telemetry flush failed for $role; simulation was not replayed" }
+            if (-not $roleReport.otelFlush) { throw "Telemetry flush failed for $role" }
         }
         New-Item -ItemType File -Path $finish | Out-Null
-        if (-not $proxy.WaitForExit(120000)) { throw "Simulation replay timed out; see $dir\stderr.log" }
-        if ($proxy.ExitCode -ne 0 -or -not (Test-Path $result)) { throw "Simulation replay failed; see $dir\stderr.log" }
+        if (-not $proxy.WaitForExit(120000)) { throw "Telemetry export timed out; see $dir\stderr.log" }
+        if ($proxy.ExitCode -ne 0 -or -not (Test-Path $result)) { throw "Telemetry export failed; see $dir\stderr.log" }
+        if (-not $Simulated) { return }
         $resultData = Get-Content -LiteralPath $result -Raw -Encoding utf8 | ConvertFrom-Json
         Set-JsonProperty $report 'metricInstances' $resultData.metricInstances
         Set-JsonProperty $report 'simulatedDurationSeconds' $resultData.simulatedDurationSeconds
@@ -457,7 +483,7 @@ function Invoke-SimulatedOnce([string]$TargetScenario, [string]$TargetCase, [str
         Save-Report $report $reportPath
         Get-Content $result -Encoding utf8
     } finally {
-        if (-not $proxy.HasExited) { Stop-Process -Id $proxy.Id -Force }
+        if (-not $detached -and -not $proxy.HasExited) { Stop-Process -Id $proxy.Id -Force }
         if ($null -eq $oldScale) { Remove-Item Env:DEMO_DURATION_SCALE -ErrorAction SilentlyContinue } else { $env:DEMO_DURATION_SCALE = $oldScale }
         if ($null -eq $oldLlm) { Remove-Item Env:DEMO_LLM_DELAY_MS -ErrorAction SilentlyContinue } else { $env:DEMO_LLM_DELAY_MS = $oldLlm }
         if ($null -eq $oldHistogram) { Remove-Item Env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION -ErrorAction SilentlyContinue } else { $env:OTEL_EXPORTER_OTLP_METRICS_DEFAULT_HISTOGRAM_AGGREGATION = $oldHistogram }
@@ -468,7 +494,12 @@ switch ($Command) {
     'storage' { Invoke-StorageCommand $Action }
     'start-roles' {
         $id = if ($RunId) { $RunId } else { "four-jvm-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" }
-        Start-DemoRoles $Scenario $Case $id ([bool]$EnableTelemetry) $OtelEndpoint $OtelProtocol
+        if ($EnableTelemetry) {
+            if ($Simulated) { throw 'Use run -Simulated for simulated telemetry' }
+            Invoke-TelemetryOnce $Scenario $Case $id
+        } else {
+            Start-DemoRoles $Scenario $Case $id $false $OtelEndpoint $OtelProtocol
+        }
     }
     'stop-roles' {
         if (-not $RunId) { throw 'stop-roles requires -RunId' }
@@ -482,16 +513,16 @@ switch ($Command) {
         if ($Scenario -eq 'all') {
             $prefix = if ($RunId) { $RunId } else { "scenarios-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" }
             foreach ($item in $allScenarios) {
-                if ($Simulated) {
-                    Invoke-SimulatedOnce $item 'success' "$prefix-$item"
+                if ($Simulated -or $EnableTelemetry) {
+                    Invoke-TelemetryOnce $item 'success' "$prefix-$item"
                 } else {
                     Invoke-FourJvmOnce $item 'success' "$prefix-$item" ([bool]$EnableTelemetry) $OtelEndpoint $OtelProtocol
                 }
             }
         } else {
             $id = if ($RunId) { $RunId } elseif ($Simulated) { "simulated-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" } else { "four-jvm-$([DateTimeOffset]::Now.ToUnixTimeMilliseconds())" }
-            if ($Simulated) {
-                Invoke-SimulatedOnce $Scenario $Case $id
+            if ($Simulated -or $EnableTelemetry) {
+                Invoke-TelemetryOnce $Scenario $Case $id
             } else {
                 Invoke-FourJvmOnce $Scenario $Case $id ([bool]$EnableTelemetry) $OtelEndpoint $OtelProtocol
             }

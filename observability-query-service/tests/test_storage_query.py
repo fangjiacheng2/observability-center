@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -49,6 +50,105 @@ class StorageQueryTests(unittest.TestCase):
             "serviceName": "complaint-waimo", "history": []
         }), encoding="utf-8")
         self.repo = WorkflowRepository(self.root, "http://prom", "http://jaeger", "http://search", "logs", 1000)
+
+    def test_tasks_skip_dotted_stem_role_reports(self):
+        (self.root / "run-1.west.json").write_text(json.dumps({
+            "runId": "run-1", "workflowId": "unknown", "success": True,
+            "serviceName": "complaint-west", "history": []
+        }), encoding="utf-8")
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            tasks = self.repo.tasks()
+        self.assertEqual([task["runId"] for task in tasks], ["run-1"])
+        self.assertEqual(tasks[0]["metricServiceNames"], ["complaint-waimo", "complaint-west"])
+
+    def test_tasks_skips_role_file_with_non_object_json(self):
+        (self.root / "run-1.west.json").write_text(json.dumps(["not", "an", "object"]), encoding="utf-8")
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            tasks = self.repo.tasks()
+        self.assertEqual([task["runId"] for task in tasks], ["run-1"])
+        self.assertEqual(tasks[0]["metricServiceNames"], ["complaint-waimo"])
+
+    def test_tasks_hits_cache_until_directory_changes(self):
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            first = self.repo.tasks()
+            with patch.object(self.repo, "_read_json") as read_json:
+                second = self.repo.tasks()
+            self.assertFalse(read_json.called)
+        self.assertEqual(first, second)
+
+    def test_tasks_cache_invalidates_when_new_report_arrives(self):
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            self.assertEqual(len(self.repo.tasks()), 1)
+            (self.root / "run-2.json").write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": []
+            }), encoding="utf-8")
+            # 显式推进目录 mtime：粗粒度文件系统（如部分 CI 挂载卷为 1s）上
+            # 两次写入可能落同一时间戳，靠真实时钟会让断言随机失败。
+            os.utime(self.root, ns=(10**18, 10**18))
+            tasks = self.repo.tasks()
+        self.assertEqual({task["runId"] for task in tasks}, {"run-1", "run-2"})
+
+    def test_tasks_skips_malformed_main_report_without_failing_list(self):
+        (self.root / "run-bad.json").write_text(
+            json.dumps({"runId": "run-bad", "history": None}), encoding="utf-8")
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            tasks = self.repo.tasks()
+        self.assertEqual([task["runId"] for task in tasks], ["run-1"])
+
+    def test_tasks_does_not_cache_result_of_failed_parse(self):
+        # 造数写到一半的报告被读到（JSON 解析失败）→ 缺失不进缓存；
+        # 文件随后写完（原地更新，目录 mtime 不变）→ 下次请求重读后自愈。
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            self.repo.tasks()  # 首次成功，建立缓存（fingerprint = 当时 mtime）
+            half_written = self.root / "run-2.json"
+            half_written.write_text('{"runId": "run-2", "hi', encoding="utf-8")
+            # 固定目录 mtime：半成品是新文件会改 mtime，之后原地写完内容不再变。
+            os.utime(self.root, ns=(10**18, 10**18))
+            self.assertEqual([task["runId"] for task in self.repo.tasks()], ["run-1"])
+            half_written.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": []
+            }), encoding="utf-8")
+            tasks = self.repo.tasks()
+        self.assertEqual({task["runId"] for task in tasks}, {"run-1", "run-2"})
+
+    def test_tasks_does_not_cache_result_of_malformed_main_report(self):
+        # 主报告可解析但结构畸形（history 非 list，_task_from_report 抛错）→ 缺失
+        # 同样不进缓存（stale 覆盖 _task_from_report 失败分支）；原地修复后自愈。
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            self.repo.tasks()  # 首次成功，建立缓存
+            malformed = self.root / "run-2.json"
+            malformed.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": None
+            }), encoding="utf-8")
+            os.utime(self.root, ns=(10**18, 10**18))  # 固定目录 mtime
+            self.assertEqual([task["runId"] for task in self.repo.tasks()], ["run-1"])
+            malformed.write_text(json.dumps({
+                "runId": "run-2", "workflowId": "unknown", "success": True,
+                "serviceName": "complaint-waimo", "history": []
+            }), encoding="utf-8")
+            tasks = self.repo.tasks()
+        self.assertEqual({task["runId"] for task in tasks}, {"run-1", "run-2"})
+
+    def test_tasks_cache_is_not_polluted_by_enrichment(self):
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            task = self.repo.tasks()[0]
+            self.repo.enrich_workflow_summary(task)
+            cached = self.repo.tasks()[0]
+        self.assertNotIn("automated", cached)
+        self.assertNotIn("tokens", cached)
+        self.assertNotIn("summaryStatus", cached)
+
+    def test_tasks_cache_is_not_polluted_by_nested_field_mutation(self):
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            task = self.repo.tasks()[0]
+            task["steps"].append({"name": "extra", "owner": "", "status": ""})
+            task["metricServiceNames"].append("mutated-service")
+            cached = self.repo.tasks()[0]
+        self.assertEqual(cached["steps"], [])
+        self.assertEqual(cached["metricServiceNames"], ["complaint-waimo"])
 
     def test_native_histogram_series_and_duration_average(self):
         task = {"runId": "run-1", "workflowId": "w", "spanCount": 1,
@@ -134,8 +234,10 @@ class StorageQueryTests(unittest.TestCase):
     def test_single_jvm_report_uses_case_service_name_for_metrics(self):
         report = {"runId": "single", "case": "success", "transportMode": "http", "history": []}
         self.assertEqual(self.repo._report_service_name(report), "complaint-demo-success")
-        self.assertEqual(self.repo._metric_service_names(report, self.root / "single.json", None),
+        self.assertEqual(self.repo._metric_service_names(report, [], None),
                          ["complaint-demo-success"])
+        self.assertEqual(self.repo._metric_service_names(report, ["complaint-x"], None),
+                         ["complaint-demo-success", "complaint-x"])
         report["case"] = "authorization-denied"
         self.assertEqual(self.repo._report_service_name(report), "complaint-demo-authorization-denied")
         report["serviceName"] = "explicit-service"
@@ -203,6 +305,14 @@ class StorageQueryTests(unittest.TestCase):
         self.assertTrue(result["partial"])
         self.assertEqual(result["sourceStatus"]["trace"]["status"], "unavailable")
 
+    def test_find_returns_psop_from_startup_index(self):
+        psop = {"id": "unknown", "name": "complaint-handling"}
+        self.repo._psop_by_id = {"unknown": psop}
+        with patch.object(self.repo, "_trace_id_for_run", return_value=""):
+            task = self.repo.find("run-1")
+        # tasks() 返回深拷贝（防缓存污染），psop 不再以索引内原引用暴露。
+        self.assertEqual(task["psop"], psop)
+
     def test_detail_reports_actual_health_and_missing_psop(self):
         with patch.object(self.repo, "_trace_id_for_run", return_value=""), \
              patch.object(self.repo, "health", return_value={"trace": "unavailable", "log": "ready", "metric": "ready"}):
@@ -252,6 +362,17 @@ class StorageQueryTests(unittest.TestCase):
         self.assertEqual(result["automationUnknownCount"], 1)
         self.assertEqual(result["automationRate"], 1 / 3)
         self.assertIsNone(WorkflowQueryService.aggregates([])["automationRate"])
+
+    def test_physical_run_filters_by_id_without_trace_lookup(self):
+        task = {"runId": "physical-1", "workflowId": "w", "spanCount": 1,
+                "startedAt": "2026-12-14T09:00:00Z", "durationMs": 1_800_000,
+                "timeMode": "physical", "isolatedMetricRunId": "physical-1",
+                "metricServiceNames": ["complaint-west"]}
+        with patch.object(self.repo, "_prom_query_range", return_value=[]) as query, patch.object(self.repo, "trace") as trace:
+            out = self.repo.metrics(task, {"metric": "workflowCount", "windowMin": 5})
+        trace.assert_not_called()
+        self.assertEqual(out["collection"]["scope"], "run")
+        self.assertIn('demo_run_id="physical-1"', query.call_args.args[0])
 
     def test_simulated_run_isolates_by_demo_run_id_and_escapes_promql(self):
         task = {"runId": "sim-1", "workflowId": "w", "spanCount": 1,

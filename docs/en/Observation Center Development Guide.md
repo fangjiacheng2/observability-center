@@ -76,11 +76,10 @@ node src/services/__tests__/obs-adapter.test.mjs
 ```text
 src/
 ├─ index.jsx                    Plugin entry: default-exported root component;
-│                               three-state routing: list / raw signals / business observation
+│                               two-state routing: list / raw signals
 ├─ views/
 │  ├─ task-list.jsx             Period dashboard + execution list (KPI deltas / type aggregation / in-period trend charts / filters)
-│  ├─ task-detail.jsx           Raw-signal detail (topology + Metric/Trace/Log/Dictionary tabs)
-│  └─ business-view.jsx         Business observation (KPIs + Workflow/A2A-T/Agent Execution tabs)
+│  └─ task-detail.jsx           Raw-signal detail (topology + Metric/Trace/Log/Dictionary tabs)
 ├─ hooks/
 │  ├─ useCollabTasks.js         Data-source hook: config load → API/mock selection → list & detail loading
 │  └─ useResizableColumns.js    List column-width memory (drag / reset)
@@ -97,8 +96,7 @@ src/
 │  │                            fetchWorkflowWindowCounts + countGrid / cascadePool
 │  │                            dimension-aggregation utilities)
 │  ├─ trace-metrics.js          Business metrics aggregated from Trace for a single run
-│  │                            (A2A call stats, token summation, step success/failure);
-│  │                            consumed by the business view
+│  │                            (A2A call stats, token summation, step success/failure)
 │  └─ agent-topology.js         Collaboration topology layering (longest-path layering +
 │  │                            back-edge detection); consumed by the topology component
 ├─ lib/
@@ -143,10 +141,6 @@ Metric tab (API mode): services/prom-query (run snapshot + fetchMetricHistograms
   fetchMetricSeries / fetchWorkflowWindow* fetch functions)
   → ui/metric-views.jsx (three-category metric view: workflow single-value + histogram + count grid)
 
-Business view: services/trace-metrics (Trace → business metric aggregation) +
-  services/agent-topology (topology layering)
-  → views/business-view.jsx rendering
-
 Detail Metric prefetch: entering a detail page merges into a single getMetrics
   request (windowMin: 0 overrides the default 5-min window, using the run
   window branch), 60s TTL cache (tab switching / re-selecting the same run
@@ -165,7 +159,7 @@ Layer responsibilities (keep them when changing code):
 | `services/obs-api.js` | Knows only baseUrl, no environment information; errors uniformly raise `ApiError` |
 | `services/obs-adapter.js` | Pure functions; shape conversion only — no requests, no config access |
 | `services/prom-query.js` | Run-level metric snapshot (60 s TTL); fetch functions consumed by metric-views, covering histogram / counter / count-grid shapes |
-| `services/trace-metrics.js` | Pure functions; aggregates business metrics from Trace for a single run (A2A call stats, token summation, step success/failure), consumed by the business view |
+| `services/trace-metrics.js` | Pure functions; aggregates business metrics from Trace for a single run (A2A call stats, token summation, step success/failure) |
 | `services/agent-topology.js` | Pure functions; collaboration topology layering (longest-path + back-edge detection), back-edges drawn as arcs and excluded from layering; agent attribution excludes remote service names, taking only the actual executor |
 | `hooks/useCollabTasks.js` | Data-source arbitration; decides by the source the list actually loaded with (not the config's transient value), guaranteeing detail and list stay on the same source |
 
@@ -199,10 +193,10 @@ node scripts/gen-mock-tasks.mjs
 
 The data shape mirrors the observability SDK storage stack (Jaeger span
 naming, Prometheus metrics, LogRecords); every task carries `signals` (metric
-sampled values) plus the fields the business observation view needs (steps /
+sampled values) plus derived fields (steps /
 tokens / substeps). Conditional signals (streaming / negotiation /
 notification) are sampled only when the task triggered them — keeping all
-three views (raw signals / business observation / dictionary) consistent
+views (raw signals / dictionary) consistent
 between mock and API modes.
 
 ### 4.4 Metric Catalog Generation (gen:catalog)

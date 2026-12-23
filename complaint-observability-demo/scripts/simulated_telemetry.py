@@ -14,7 +14,7 @@
 #    WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied. See the
 #    License for the specific language governing permissions and limitations
 #    under the License.
-"""Capture one demo run and replay its telemetry on a simulated timeline."""
+"""Forward live demo telemetry or replay it on a simulated timeline."""
 import argparse
 import json
 import math
@@ -25,6 +25,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 import grpc
 from opentelemetry.proto.collector.trace.v1 import trace_service_pb2, trace_service_pb2_grpc
@@ -48,6 +49,15 @@ def set_string_attribute(items, key, value):
             item.value.string_value = value
             return
     items.add(key=key).value.string_value = value
+
+
+def metric_points(resource):
+    for scope in resource.scope_metrics:
+        for metric in scope.metrics:
+            kind = metric.WhichOneof('data')
+            if kind:
+                for point in getattr(metric, kind).data_points:
+                    yield metric, kind, point
 
 
 def transform_telemetry(requests, duration_seconds, run_id=''):
@@ -104,38 +114,33 @@ def transform_telemetry(requests, duration_seconds, run_id=''):
     for req in requests['/v1/metrics']:
         for resource in req.resource_metrics:
             set_string_attribute(resource.resource.attributes, 'demo.time.mode', 'simulated')
-            for scope in resource.scope_metrics:
-                for metric in scope.metrics:
-                    kind = metric.WhichOneof('data')
-                    if not kind:
-                        continue
-                    duration_metric = metric.name.startswith('gen_ai.') and metric.name.endswith(('.duration', '_duration'))
-                    for point in getattr(metric, kind).data_points:
-                        if run_id:
-                            set_string_attribute(point.attributes, 'demo.run.id', run_id)
-                        for exemplar in getattr(point, 'exemplars', []):
-                            exemplar.time_unix_nano = mapped(exemplar.time_unix_nano)
-                            if duration_metric:
-                                if exemplar.WhichOneof('value') == 'as_double':
-                                    exemplar.as_double *= scale
-                                elif exemplar.WhichOneof('value') == 'as_int':
-                                    exemplar.as_int = round(exemplar.as_int * scale)
-                        if not duration_metric:
-                            continue
-                        if kind == 'histogram':
-                            if point.HasField('sum'): point.sum *= scale
-                            if point.HasField('min'): point.min *= scale
-                            if point.HasField('max'): point.max *= scale
-                            for i in range(len(point.explicit_bounds)):
-                                point.explicit_bounds[i] *= scale
-                        elif kind == 'exponential_histogram':
-                            if point.HasField('sum'): point.sum *= scale
-                            if point.HasField('min'): point.min *= scale
-                            if point.HasField('max'): point.max *= scale
-                            point.zero_threshold *= scale
-                            shift = round(math.log2(scale) * (2 ** point.scale))
-                            if point.positive.bucket_counts: point.positive.offset += shift
-                            if point.negative.bucket_counts: point.negative.offset += shift
+            for metric, kind, point in metric_points(resource):
+                if run_id:
+                    set_string_attribute(point.attributes, 'demo.run.id', run_id)
+                duration_metric = metric.name.startswith('gen_ai.') and metric.name.endswith(('.duration', '_duration'))
+                for exemplar in getattr(point, 'exemplars', []):
+                    exemplar.time_unix_nano = mapped(exemplar.time_unix_nano)
+                    if duration_metric:
+                        if exemplar.WhichOneof('value') == 'as_double':
+                            exemplar.as_double *= scale
+                        elif exemplar.WhichOneof('value') == 'as_int':
+                            exemplar.as_int = round(exemplar.as_int * scale)
+                if not duration_metric:
+                    continue
+                if kind == 'histogram':
+                    if point.HasField('sum'): point.sum *= scale
+                    if point.HasField('min'): point.min *= scale
+                    if point.HasField('max'): point.max *= scale
+                    for i in range(len(point.explicit_bounds)):
+                        point.explicit_bounds[i] *= scale
+                elif kind == 'exponential_histogram':
+                    if point.HasField('sum'): point.sum *= scale
+                    if point.HasField('min'): point.min *= scale
+                    if point.HasField('max'): point.max *= scale
+                    point.zero_threshold *= scale
+                    shift = round(math.log2(scale) * (2 ** point.scale))
+                    if point.positive.bucket_counts: point.positive.offset += shift
+                    if point.negative.bucket_counts: point.negative.offset += shift
 
     return len(spans), scale, sorted(instances)
 
@@ -147,18 +152,43 @@ def replay(requests, duration_seconds, target, run_id=''):
         raise ValueError('collector endpoint must be an insecure OTLP gRPC http://host:port URL')
     with grpc.insecure_channel(endpoint.netloc) as channel:
         grpc.channel_ready_future(channel).result(timeout=10)
-        clients = {
-            '/v1/traces': trace_service_pb2_grpc.TraceServiceStub(channel),
-            '/v1/logs': logs_service_pb2_grpc.LogsServiceStub(channel),
-            '/v1/metrics': metrics_service_pb2_grpc.MetricsServiceStub(channel),
-        }
+        clients = grpc_clients(channel)
         for path in REQUESTS:
             for req in requests[path]:
-                result = clients[path].Export(req, timeout=30)
-                partial = result.partial_success
-                if getattr(partial, 'rejected_spans', 0) or getattr(partial, 'rejected_log_records', 0) or getattr(partial, 'rejected_data_points', 0):
-                    raise RuntimeError(f'collector rejected data: {partial}')
+                check_export(clients[path].Export(req, timeout=30))
     return count, scale, instances
+
+
+def grpc_clients(channel):
+    return {
+        '/v1/traces': trace_service_pb2_grpc.TraceServiceStub(channel),
+        '/v1/logs': logs_service_pb2_grpc.LogsServiceStub(channel),
+        '/v1/metrics': metrics_service_pb2_grpc.MetricsServiceStub(channel),
+    }
+
+
+def check_export(result):
+    partial = result.partial_success
+    if any(getattr(partial, key, 0) for key in ('rejected_spans', 'rejected_log_records', 'rejected_data_points')):
+        raise RuntimeError(f'collector rejected data: {partial}')
+
+
+def forward_live(server, path, req, headers):
+    if path == '/v1/metrics':
+        for resource in req.resource_metrics:
+            for _, _, point in metric_points(resource):
+                set_string_attribute(point.attributes, 'demo.run.id', server.run_id)
+    if server.clients:
+        check_export(server.clients[path].Export(req, timeout=30, metadata=headers))
+    else:
+        request = Request(server.target.rstrip('/') + path, req.SerializeToString(),
+                          {**dict(headers), 'Content-Type': 'application/x-protobuf'})
+        with urlopen(request, timeout=30) as response:
+            result = {'/v1/metrics': metrics_service_pb2.ExportMetricsServiceResponse,
+                      '/v1/logs': logs_service_pb2.ExportLogsServiceResponse,
+                      '/v1/traces': trace_service_pb2.ExportTraceServiceResponse}[path]()
+            result.ParseFromString(response.read())
+            check_export(result)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -173,11 +203,17 @@ class Handler(BaseHTTPRequestHandler):
             payload = self.rfile.read(length)
             req = REQUESTS[self.path]()
             req.ParseFromString(payload)
-            with self.server.lock:
-                if self.server.total_bytes + length > 128 * 1024 * 1024:
-                    raise ValueError('simulation capture exceeds 128 MiB')
-                self.server.total_bytes += length
-                self.server.requests[self.path].append(req)
+            if self.server.run_id:
+                headers = [(k.lower(), v) for k, v in self.headers.items()
+                           if k.lower() not in ('host', 'content-length', 'content-type', 'connection',
+                                                 'user-agent', 'accept-encoding', 'accept')]
+                forward_live(self.server, self.path, req, headers)
+            else:
+                with self.server.lock:
+                    if self.server.total_bytes + length > 128 * 1024 * 1024:
+                        raise ValueError('simulation capture exceeds 128 MiB')
+                    self.server.total_bytes += length
+                    self.server.requests[self.path].append(req)
             self.send_response(200)
             self.send_header('Content-Type', 'application/x-protobuf')
             self.send_header('Content-Length', '0')
@@ -254,16 +290,27 @@ def main():
     p.add_argument('--target', required=True)
     p.add_argument('--run-id', default='')
     p.add_argument('--duration', type=int, required=True)
+    p.add_argument('--live', choices=('grpc', 'http/protobuf'))
     args = p.parse_args()
-    variation = float(os.environ.get('OPENAN_SIMULATED_VARIATION', '0.15'))
-    seed = os.environ.get('OPENAN_SIMULATED_SEED')
-    duration = simulated_duration(args.duration, variation, seed)
+    if args.live and not args.run_id:
+        p.error('--live requires --run-id')
     endpoint = urlparse(args.target)
-    if endpoint.scheme != 'http' or not endpoint.netloc:
-        raise ValueError('collector endpoint must be an insecure OTLP gRPC http://host:port URL')
-    with grpc.insecure_channel(endpoint.netloc) as channel:
-        grpc.channel_ready_future(channel).result(timeout=10)
+    if endpoint.scheme not in ('http', 'https') or not endpoint.netloc:
+        raise ValueError('invalid collector endpoint')
     server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.run_id = args.run_id if args.live else None
+    server.target = args.target
+    server.clients = None
+    channel = None
+    if args.live != 'http/protobuf':
+        if endpoint.scheme == 'https':
+            if not args.live:
+                raise ValueError('simulation requires an insecure gRPC collector')
+            channel = grpc.secure_channel(endpoint.netloc, grpc.ssl_channel_credentials())
+        else:
+            channel = grpc.insecure_channel(endpoint.netloc)
+        grpc.channel_ready_future(channel).result(timeout=10)
+        server.clients = grpc_clients(channel)
     server.requests = {path: [] for path in REQUESTS}
     server.lock = threading.Lock()
     server.total_bytes = 0
@@ -278,6 +325,12 @@ def main():
         thread.join()
         if server.failure:
             raise RuntimeError(f'capture failed: {server.failure}')
+        if args.live:
+            Path(args.result_file).write_text('{"status":"ok"}', encoding='utf-8')
+            return
+        variation = float(os.environ.get('OPENAN_SIMULATED_VARIATION', '0.15'))
+        seed = os.environ.get('OPENAN_SIMULATED_SEED')
+        duration = simulated_duration(args.duration, variation, seed)
         progress = failure_progress(server.requests, Path(__file__).parents[1] / 'src' / 'main' / 'resources' / 'scenario')
         duration = max(1, round(duration * progress))
         count, factor, instances = replay(server.requests, duration, args.target, args.run_id)
@@ -290,6 +343,8 @@ def main():
         raise
     finally:
         server.server_close()
+        if channel:
+            channel.close()
 
 
 if __name__ == '__main__':
