@@ -56,6 +56,8 @@ def create_handler(service):
                 self.send_page_or_invalid(service.get_metric_window)
             elif segments == ["api", "v1", "observability", "workflows"]:
                 self.send_page_or_invalid(service.list_workflows)
+            elif segments == ["api", "v1", "observability", "runs", "metric-tokens"]:
+                self.send_page_or_invalid(service.get_run_metric_tokens)
             elif self.is_signal_path(segments):
                 identifier, signal = segments[4], segments[5]
                 self.send_page_or_invalid(lambda body: getattr(service, f"get_{signal}")(identifier, body))

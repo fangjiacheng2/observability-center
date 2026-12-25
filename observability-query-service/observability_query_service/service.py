@@ -200,6 +200,37 @@ class WorkflowQueryService:
                     "sourceStatus": {"metric": {"status": "unavailable"}},
                     "error": {"code": "SOURCE_UNAVAILABLE", "message": str(error)}}
 
+    def get_run_metric_tokens(self, query):
+        """Batch token totals for a caller-picked run list (token-baseline A2).
+
+        The portal caller has already selected same-type runs that started
+        inside the window and completed before ``anchor``; this endpoint only
+        fetches their Prometheus counter totals. Runs with no series are
+        absent from the response (the caller records 0 for them).
+        """
+        if not isinstance(query, dict):
+            raise InvalidQuery("body must be an object")
+        run_ids = query.get("runIds")
+        if not isinstance(run_ids, list) or not run_ids:
+            raise InvalidQuery("runIds must be a nonempty array of run identifiers")
+        if len(run_ids) > 1000:
+            raise InvalidQuery("runIds must contain at most 1000 identifiers")
+        for run_id in run_ids:
+            if not isinstance(run_id, str) or not run_id.strip() or len(run_id) > 200:
+                raise InvalidQuery("runIds entries must be nonempty strings of at most 200 characters")
+        baseline_from = parse_timestamp(query.get("baselineFrom"))
+        anchor = parse_timestamp(query.get("anchor"))
+        if anchor <= baseline_from:
+            raise InvalidQuery("anchor must be later than baselineFrom")
+        try:
+            return {"runs": self.repository.get_batch_run_metric_tokens(run_ids, baseline_from, anchor)}
+        except SourceUnavailable as error:
+            # 对齐 get_metric_window / signal：Prometheus 不可用时返回契约错误形态，
+            # 不把 RuntimeError 抛穿 do_POST（那会断开连接且只剩网络错误可见）。
+            return {"runs": {}, "partial": True,
+                    "sourceStatus": {"metric": {"status": "unavailable"}},
+                    "error": {"code": "SOURCE_UNAVAILABLE", "message": str(error)}}
+
     def signal(self, identifier, query, method, source):
         task = self.repository.find(identifier)
         if task is None:

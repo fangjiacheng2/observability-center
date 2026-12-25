@@ -121,5 +121,12 @@ export function createObsClient({ baseUrl = '', timeoutMs = 20000, fetchImpl } =
         getMetricWindow: (query = {}, opts = {}) => request(baseUrl, '/api/v1/observability/metrics/window', {
             method: 'POST', timeoutMs, fetchImpl,
             body: query, ...opts }),
+
+        /** 批量 run token 终值（异常识别基线 A2）→ { runs: { runId: { inputTokens, outputTokens } } }；
+         *  端点语义见 observability-query-service openapi：label 正则锁 runIds，
+         *  评估时刻 anchor 回看 baselineFrom，查不到的 runId 不出现在 runs 里。 */
+        getRunMetricTokens: (runIds, baselineFrom, anchor, opts = {}) => request(baseUrl, '/api/v1/observability/runs/metric-tokens', {
+            method: 'POST', timeoutMs, fetchImpl,
+            body: { runIds, baselineFrom, anchor }, ...opts }),
     };
 }

@@ -4,6 +4,41 @@ info:
   version: 0.1.0
   description: Read-only workflow observability API with OTLP-compatible trace and log responses.
 paths:
+  /api/v1/observability/runs/metric-tokens:
+    post:
+      summary: Batch token counter totals for a run list
+      description: Returns the Prometheus inference-token totals (input and output) of the given runs, evaluated at anchor looking back to baselineFrom. The caller has already selected same-type runs that started inside the window and completed before anchor; runs with no series are absent from the response.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [runIds, baselineFrom, anchor]
+              properties:
+                runIds:
+                  type: array
+                  minItems: 1
+                  maxItems: 1000
+                  items: { type: string, minLength: 1, maxLength: 200 }
+                baselineFrom: { type: string, format: date-time, description: Window start; lookback span is derived from anchor - baselineFrom }
+                anchor: { type: string, format: date-time, description: Evaluation time and window end; must be later than baselineFrom }
+      responses:
+        '200':
+          description: Map of runId to token totals; runs without series are absent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs:
+                    type: object
+                    additionalProperties:
+                      type: object
+                      properties:
+                        inputTokens: { type: integer }
+                        outputTokens: { type: integer }
+        '400': { description: Invalid input }
   /api/v1/observability/metrics/window:
     post:
       summary: Calculate a service-level cumulative metric window

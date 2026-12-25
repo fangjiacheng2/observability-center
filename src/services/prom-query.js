@@ -560,38 +560,23 @@ async function fetchWindowRuns(client, from, to) {
     return items;
 }
 
-/** 窗口 counter 全量求和（inputTokens/outputTokens，不带 service）；
- *  任一 group value 为 null（窗口增量不可靠）或无有效 group → null（不出假均值）。 */
-function sumWindowTokens(res) {
-    if (res?.error) throw new Error(res.error?.message || t('rs.query.unavailable'));
-    const groups = res?.groups || [];
-    if (!groups.length) return null;
-    let total = 0;
-    for (const g of groups) {
-        if (g?.value == null) return null;
-        total += Number(g.value);
-    }
-    return Number.isFinite(total) ? total : null;
-}
-
 /**
- * token 基线取数（对称口径，两笔窗口 + 列表翻页，run 锚定）：
- *  - 窗口 = [anchor-24h, anchor)（anchor = 本次 run 的 startedAt；缺省 now）：
- *    本次 run 不进自己的基线（业界口径：被评估点不参与自身基线，列表 from/to
- *    闭区间会带上 startedAt == to 的自己，按 excludeRunId 显式跳过）
- *  - metric 账：window inputTokens/outputTokens 全量加总（不筛 type/service——token 指标
- *    无 workflow.type 标签；单类型现实下全局 = 本类型）
- *  - trace 账：列表 from/to + cursor 翻页拉全窗口，Σ items[].tokens（分子不筛 type，
- *    与 metric 账口径一致）
- *  - run 数：列表按根 workflowType === type 计数（workflowCount 每 run 数出
- *    3 个 = 1 根 + 2 委托子流程，不能直接用）
- *  - 任一 run 的 tokens 非数字 / 任一窗口组 value 为 null → null（降级未检测，不产出假均值）
+ * token 基线取数（B 档口径：同类型已完成成员 + 批量逐 run metric）：
+ *  - 窗口 = [anchor-windowMs, anchor)（anchor = 本次 run 的 startedAt；缺省 now）：
+ *    本次 run 不进自己的基线（excludeRunId 显式跳过）
+ *  - 骨架成员 = 窗口内列表筛 workflowType === type（同类型）且 completedAt =
+ *    startedAt + durationMs <= anchor（已完成，与 duration 路的样本时间戳口径
+ *    对齐：成员全部 counter 样本落在窗口内，max_over_time 取终值无截断）且
+ *    status !== 'running'（running 的 durationMs 是移动靶，时间过滤会被穿透）
+ *  - 两账同骨架：trace 账 Σ 成员 items[].tokens；metric 账走批量端点
+ *    getRunMetricTokens（label 正则锁成员 runIds，评估时刻 anchor），端点结果
+ *    缺失的成员记 0（failed run 的 counter 出生即死亡、metric 侧结构性盲区），
+ *    分母不减——两账骨架必须一致
+ *  - 任一成员 tokens 非数字 → null（降级未检测，不产出假均值；只看成员，
+ *    非成员的缺口不拖垮基线）
  *  - runs < MIN_RUNS（判定层常量）由调用方 judgeTokenBaseline 拦截，此处原样返回
- *  - 不做 workflowCount 交叉验证（2026-12-14 实测撤除）：failed run 的计数序列
- *    "出生即死亡"（失败时才建 counter、JVM 随即停止，样本不晚于起点 → 窗口组
- *    unknown_start 恒 null），metric 侧对 failed run 结构性盲区，而列表计数含
- *    failed run——两源永不相等，交叉自检在有失败 run 的窗口里系统性失败
- * 返回 { runs, traceTokens, metricTokens }（两账相加在调用方，撤除点见 useAnomalyBaseline）
+ *  - 成员为空时不调批量端点（端点对空数组 400）
+ * 返回 { runs, traceTokens, metricTokens }（两账相加在调用方；两账口径见 useAnomalyBaseline）
  * 或 null（未检测）。60s TTL 缓存，key 独立于展示层窗口缓存。
  */
 export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 1000, anchor, excludeRunId } = {}) {
@@ -602,24 +587,31 @@ export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 
     const from = new Date(to.getTime() - windowMs);
     const entry = { promise: null, ts: Date.now() };
     entry.promise = (async () => {
-        const [inputRes, outputRes, items] = await Promise.all([
-            client.getMetricWindow({ metric: 'inputTokens', from: from.toISOString(), to: to.toISOString() }),
-            client.getMetricWindow({ metric: 'outputTokens', from: from.toISOString(), to: to.toISOString() }),
-            fetchWindowRuns(client, from.toISOString(), to.toISOString()),
-        ]);
-        const metricIn = sumWindowTokens(inputRes);
-        const metricOut = sumWindowTokens(outputRes);
-        if (metricIn == null || metricOut == null) {
-            // eslint-disable-next-line no-console -- 降级原因诊断（F12 验证用）
-            console.info('[anomaly] token 基线降级：窗口 input/output 组无效', {
-                input组数: inputRes?.groups?.length, output组数: outputRes?.groups?.length,
-            });
-            return null;
-        }
+        const items = await fetchWindowRuns(client, from.toISOString(), to.toISOString());
+        const anchorMs = to.getTime();
+        const fromMs = from.getTime();
+        const excluded = { 他类型: 0, running: 0, 未完成: 0, 自身: 0, 无效时间: 0 };
+        const members = items.filter((it) => {
+            if (it.workflowType !== type) { excluded.他类型++; return false; }
+            if (excludeRunId && it.runId === excludeRunId) { excluded.自身++; return false; }
+            if (it.status === 'running') { excluded.running++; return false; }
+            const startedMs = new Date(it.startedAt).getTime();
+            if (!Number.isFinite(startedMs)) { excluded.无效时间++; return false; }
+            if (startedMs < fromMs) { excluded.未完成++; return false; }
+            if (startedMs + (Number(it.durationMs) || 0) > anchorMs) { excluded.未完成++; return false; }
+            return true;
+        });
+        // eslint-disable-next-line no-console -- 基线骨架诊断（F12 验证用）：窗口口径 B 档
+        // 的成员筛选结果，排查"基线为什么是 N 个/均值为什么是这个"看这里。
+        console.info('[anomaly] token 基线骨架', {
+            窗口: `${from.toISOString()} ~ ${to.toISOString()}`,
+            列表总数: items.length,
+            成员: members.length,
+            筛掉: excluded,
+            成员示例: members.slice(0, 8).map((it) => it.runId),
+        });
         let traceTokens = 0;
-        let runs = 0;
-        for (const it of items) {
-            if (excludeRunId && it.runId === excludeRunId) continue; // 本次 run 不进自己的基线
+        for (const it of members) {
             const tokens = itemTokenTotal(it.tokens);
             if (tokens == null) {
                 // eslint-disable-next-line no-console -- 降级原因诊断（F12 验证用）
@@ -629,9 +621,26 @@ export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 
                 return null;
             }
             traceTokens += tokens;
-            if (it.workflowType === type) runs++;
         }
-        return { runs, traceTokens, metricTokens: metricIn + metricOut };
+        let metricTokens = 0;
+        if (members.length) {
+            const runIds = members.map((it) => it.runId);
+            const batch = await client.getRunMetricTokens(runIds, from.toISOString(), to.toISOString());
+            if (batch?.error) throw new Error(batch.error?.message || t('rs.query.unavailable')); // 软错误（Prometheus 不可用）降级为未检测，不把 metric 账记 0 拉低基线
+            const missing = runIds.filter((id) => !batch?.runs?.[id]);
+            // eslint-disable-next-line no-console -- metric 批量诊断（F12 验证用）：端点往返
+            // 与缺失成员（failed run 的 counter 出生即死亡，metric 侧结构性盲区 → 记 0）。
+            console.info('[anomaly] token metric 批量', {
+                请求: runIds.length,
+                返回: runIds.length - missing.length,
+                缺失: missing,
+            });
+            for (const id of runIds) {
+                const tokens = batch?.runs?.[id];
+                if (tokens) metricTokens += (tokens.inputTokens || 0) + (tokens.outputTokens || 0);
+            }
+        }
+        return { runs: members.length, traceTokens, metricTokens };
     })().catch((e) => {
         windowCache.delete(key);
         throw e;

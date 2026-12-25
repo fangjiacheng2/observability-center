@@ -679,9 +679,69 @@ class WorkflowRepository:
         except SourceUnavailable:
             return 0
 
+    # RE2 正则元字符（label 匹配用）；run id 字符集是 [a-zA-Z0-9._-]，仅 "." 需要
+    # 转义。不用 re.escape：它会转义 "-" 成 "\-"，引入与裸 PromQL 验证时不同的
+    # 表达式形态。
+    _REGEX_META = ".+*?()[]{}^$|\\"
+
+    def _prom_regex_escape(self, value):
+        return "".join(ch if ch not in self._REGEX_META else "\\" + ch for ch in str(value))
+
+    def get_batch_run_metric_tokens(self, run_ids, baseline_from, anchor):
+        """Token counter totals for a batch of runs, one instant query per
+        metric (A1 of the token-baseline rework).
+
+        The caller (anomaly detection skeleton) has already picked the runs:
+        same workflow type, started inside the window, completed before
+        ``anchor``. Every member's samples therefore fall inside
+        (baseline_from, anchor] and the per-series ``max_over_time`` equals the
+        final counter value; a run whose series are missing is simply absent
+        from the result (the caller records 0 for it).
+
+        ``baseline_from``/``anchor`` are tz-aware datetimes; the lookback range
+        is derived from their span so the query window matches the skeleton's
+        list window exactly.
+        Returns {run_id: {"inputTokens": int, "outputTokens": int}}.
+        """
+        run_ids = [str(run_id) for run_id in run_ids if run_id]
+        if not run_ids or baseline_from is None or anchor is None:
+            return {}
+        ids_rx = "|".join(self._prom_regex_escape(run_id) for run_id in run_ids)
+        lookback = "%ds" % max(1, int((anchor - baseline_from).total_seconds()))
+        results = {}
+        for key in ("inputTokens", "outputTokens"):
+            expression = ('sum by (demo_run_id) (max_over_time(%s{demo_run_id=~"%s"}[%s]))'
+                          % (self.METRICS[key], self._prom_escape(ids_rx), lookback))
+            payload = self._post_form_json(self.prometheus_url + "/api/v1/query",
+                                           {"query": expression, "time": anchor.isoformat()})
+            if payload.get("status") != "success":
+                raise SourceUnavailable("Prometheus query failed: " + str(payload.get("error", "unknown error")))
+            for series in payload.get("data", {}).get("result", []):
+                run_id = (series.get("metric") or {}).get("demo_run_id")
+                if not run_id:
+                    continue
+                try:
+                    value = float(series["value"][1])
+                except (KeyError, IndexError, TypeError, ValueError):
+                    continue
+                results.setdefault(run_id, {})[key] = int(value + 0.5)
+        return results
+
     def _request_json(self, url, body=None):
         data = None if body is None else json.dumps(body).encode("utf-8")
         request = Request(url, data=data, headers={"content-type": "application/json"} if data else {})
+        try:
+            with urlopen(request, timeout=self.timeout) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError, OSError, ValueError) as error:
+            raise SourceUnavailable(str(error)) from error
+
+    def _post_form_json(self, url, form):
+        """POST with a form-encoded body (Prometheus /api/v1/query accepts
+        query and time as form fields; body transport keeps long regexes off
+        the URL line)."""
+        request = Request(url, data=urlencode(form).encode("utf-8"),
+                          headers={"content-type": "application/x-www-form-urlencoded"})
         try:
             with urlopen(request, timeout=self.timeout) as response:
                 return json.loads(response.read().decode("utf-8"))
