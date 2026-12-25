@@ -12,7 +12,7 @@
  *
  * 资源基线（P1，docs/异常识别设计方案.md §4）：judgeTokenBaseline（token 均值 × K）
  * 与 judgeDurationTail（duration 尾部分位）纯函数；两账相加的取数拼装在
- * hooks/useAnomalyBaseline（相加处带撤除条款注释）。
+ * hooks/useAnomalyBaseline（两账口径注释在那里）。
  *
  * 纯函数供单测锚定（tests/anomaly.test.js）。返回三态：
  *   null → 未检测（psop 缺失或 trace 整体不可用，调用方不渲染摘要条）
@@ -45,7 +45,7 @@ export const DURATION_TAIL_SHARE = 0.05;
 
 /**
  * token 均值倍数判定。current/baselineTotal/runs 由调用方完成两账相加后传入
- * （相加处带撤除条款注释，见 useAnomalyBaseline）。
+ * （两账口径见 useAnomalyBaseline）。
  * 返回三态：null = 未检测（runs < MIN_RUNS 或基线无效）；[] = 无异常；
  * [{ type: 'token-usage', total, multiple }] = 异常（multiple = 本次 ÷ 均值）。
  */
@@ -78,4 +78,28 @@ export function judgeDurationTail(buckets, value) {
     const tail = sorted.slice(idx).reduce((a, b) => a + (b.count || 0), 0);
     const share = tail / total;
     return share <= DURATION_TAIL_SHARE ? [{ type: 'duration-tail', ms: value, share }] : [];
+}
+
+/* ---------------- 摘要条合并口径（PR #140 评审 P1：未检测 ≠ 无异常） ---------------- */
+
+/** 资源基线「已检测」：duration/token 至少一路返回数组（[] 也是已检测、无异常）。
+ *  hook 两路均降级时返回 {duration:null, token:null}——对象本身非 null，调用方不能
+ *  用 baseline != null 判「已检测」，否则摘要条会声称检查了实际未评估的基线。 */
+export function baselineEvaluated(baseline) {
+    return Array.isArray(baseline?.duration) || Array.isArray(baseline?.token);
+}
+
+/** 合并结构异常（同步）与基线异常（异步）为摘要条清单（task-detail 的组装口径）。
+ *  null（不渲染）仅当结构未检测且基线两路均未检测/加载中（undefined 同样不算）；
+ *  任一检测器产出已检测结果（数组，含空数组）即渲染。
+ *  加载中（baseline === undefined）时「无异常」结论扣住：结构异常（琥珀，非误导）可以先出，
+ *  防用户先看到 ✓ 再跳琥珀条（三态契约，44f73f0）。 */
+export function mergeAnomalyFindings(structural, baseline) {
+    if (baseline === undefined) {
+        return structural && structural.length ? [...structural] : null;
+    }
+    const items = [...(structural || [])];
+    if (Array.isArray(baseline?.duration)) items.push(...baseline.duration);
+    if (Array.isArray(baseline?.token)) items.push(...baseline.token);
+    return structural === null && !baselineEvaluated(baseline) ? null : items;
 }

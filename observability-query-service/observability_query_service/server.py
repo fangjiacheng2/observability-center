@@ -58,6 +58,11 @@ def create_handler(service):
                     self.send_json(200, service.list_workflows(self.read_json_body()))
                 except (ValueError, TypeError, json.JSONDecodeError) as error:
                     self.send_json(400, {"error": {"code": "INVALID_ARGUMENT", "message": str(error)}})
+            elif segments == ["api", "v1", "observability", "runs", "metric-tokens"]:
+                try:
+                    self.send_json(200, service.get_run_metric_tokens(self.read_json_body()))
+                except (ValueError, TypeError, json.JSONDecodeError) as error:
+                    self.send_json(400, {"error": {"code": "INVALID_ARGUMENT", "message": str(error)}})
             elif self.is_signal_path(segments):
                 identifier, signal = segments[4], segments[5]
                 method = getattr(service, f"get_{signal}")
