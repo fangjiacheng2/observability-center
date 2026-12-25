@@ -11,7 +11,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectAnomalies, judgeTokenBaseline, judgeDurationTail, TOKEN_K, TOKEN_MIN_RUNS, DURATION_TAIL_SHARE } from '../src/services/anomaly.js';
+import { baselineEvaluated, detectAnomalies, judgeTokenBaseline, judgeDurationTail, mergeAnomalyFindings, TOKEN_K, TOKEN_MIN_RUNS, DURATION_TAIL_SHARE } from '../src/services/anomaly.js';
 
 /** 视图模型 task.steps 形态（obs-adapter buildTask 输出，terminal 为新增字段）。 */
 const step = (name, status, terminal = false) => ({
@@ -156,4 +156,38 @@ test('judgeDurationTail：无桶 / value 非正 / 计数全零 → 未检测（n
 
 test('judgeDurationTail：常量锚定（尾部占比阈值 0.05 = p95）', () => {
     assert.equal(DURATION_TAIL_SHARE, 0.05);
+});
+
+/* ---------------- 摘要条合并口径（PR #140 评审 P1：未检测 ≠ 无异常） ---------------- */
+
+test('mergeAnomalyFindings：结构未检测且基线两路均未检测 → null（不渲染，不显示无异常）', () => {
+    assert.equal(mergeAnomalyFindings(null, { duration: null, token: null }), null); // 成员不足/两路均降级
+    assert.equal(mergeAnomalyFindings(null, null), null);       // mock 模式（hook 未启用）
+    assert.equal(mergeAnomalyFindings(null, undefined), null);  // 加载中
+});
+
+test('mergeAnomalyFindings：加载中「无异常」扣住——结构异常先出，否则 null（三态契约，防先绿后琥珀）', () => {
+    const structural = [{ type: 'partial-completion', step: '投诉报结' }];
+    assert.deepEqual(mergeAnomalyFindings(structural, undefined), structural); // 加载中：琥珀先出（非误导）
+    assert.equal(mergeAnomalyFindings([], undefined), null);                  // 加载中：无异常结论等基线 settle
+});
+
+test('mergeAnomalyFindings：基线任一路已检测（[]）→ 空清单（无异常，非未检测）', () => {
+    assert.deepEqual(mergeAnomalyFindings(null, { duration: [], token: null }), []);
+    assert.deepEqual(mergeAnomalyFindings(null, { duration: null, token: [] }), []);
+});
+
+test('mergeAnomalyFindings：合并结构 + 基线异常条目；结构已检测 + 基线未检测只出结构项', () => {
+    const structural = [{ type: 'partial-completion', step: '投诉报结' }];
+    const duration = [{ type: 'duration-tail', ms: 2000, share: 0 }];
+    const token = [{ type: 'token-usage', total: 9, multiple: 3.1 }];
+    assert.deepEqual(mergeAnomalyFindings(structural, { duration, token }), [...structural, ...duration, ...token]);
+    assert.deepEqual(mergeAnomalyFindings(structural, { duration: null, token: null }), structural);
+});
+
+test('baselineEvaluated：至少一路返回数组才算已检测（hasBaseline 口径）', () => {
+    assert.equal(baselineEvaluated({ duration: [], token: null }), true);    // [] = 已检测无异常
+    assert.equal(baselineEvaluated({ duration: null, token: null }), false); // 两路均未检测
+    assert.equal(baselineEvaluated(null), false);
+    assert.equal(baselineEvaluated(undefined), false);                       // 加载中
 });

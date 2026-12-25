@@ -29,23 +29,21 @@ async function judgeDuration(client, task) {
     return withMs;
 }
 
-/** token 路：本次值与基线各自两账相加 → 均值倍数判定。基线 run 锚定（本次执行前
- *  24h）且排除本次 run 自身（被评估点不参与自己的基线，业界口径）。 */
+/** token 路：本次值与基线各自两账相加 → 均值倍数判定。基线骨架 = 窗口内同类型
+ *  已完成 run（见 fetchTokenBaseline 的口径注释）。两账口径（当前埋点现状）：
+ *  trace 账 = 消息 + Task-T 推理（span 属性估算），metric 账 = diagnose 推理
+ *  （counter）——两账无重叠，相加即总量。 */
 async function judgeToken(client, task) {
     const [runTokens, baseline] = await Promise.all([
         fetchRunTokenTotal(client, task.runId),
         fetchTokenBaseline(client, { type: task.workflow.type, anchor: task.startedAt, excludeRunId: task.runId }),
     ]);
-    if (!baseline) return null; // 交叉自检不等 / run tokens 缺失 / 窗口组无效 → 未检测
+    if (!baseline) return null; // 成员 tokens 非数字等数据缺口 → 未检测
     const traceTotal = (Array.isArray(task.tokens) ? task.tokens : [])
         .reduce((a, tk) => a + (tk.tokens || 0), 0);
-    // ⚠ 撤除条款（撤除点 1/2，docs/异常识别设计方案.md §4 口径决策 4）：
-    // 本次值 = trace 协议账（task.tokens）+ metric 内部账（快照两卡）两账相加——
-    // 这是埋点缺口的过渡补偿：SDK 模型客户端埋点补齐（A2A 服务的推理也进 metric）后
-    // metric 即真总量，此处的 trace 账加法必须同步撤掉，否则同一笔消耗加两遍；
-    // 基线侧（judgeTokenBaseline 入参的组装处，撤除点 2/2）同步撤除。
+    // 埋点口径变化（如推理全量进 metric）时需重审两账相加是否重叠。
     const current = traceTotal + runTokens;
-    const baselineTotal = baseline.traceTokens + baseline.metricTokens; // ⚠ 撤除点 2/2
+    const baselineTotal = baseline.traceTokens + baseline.metricTokens;
     const judged = judgeTokenBaseline(current, baselineTotal, baseline.runs);
     // eslint-disable-next-line no-console -- 检测诊断输出（F12 验证用）
     console.info('[anomaly] token 判定', {
