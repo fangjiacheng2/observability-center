@@ -401,8 +401,9 @@ public final class RoleMain {
 
     private static void validateCase(String caseName) {
         if (!caseName.equals("success") && !caseName.equals("authorization-denied") && !caseName.equals("diagnosis-failed")
-                && !caseName.equals("token-spike") && !caseName.equals("duration-slow")) {
-            throw new IllegalArgumentException("demo.case must be success, authorization-denied, diagnosis-failed, token-spike or duration-slow");
+                && !caseName.equals("token-spike") && !caseName.equals("duration-slow")
+                && !caseName.equals("negotiation-retry")) {
+            throw new IllegalArgumentException("demo.case must be success, authorization-denied, diagnosis-failed, token-spike, duration-slow or negotiation-retry");
         }
     }
 
