@@ -179,6 +179,14 @@ class WorkflowRepository:
                 return task
         return None
 
+    def trace_available(self):
+        """Whether the trace storage answers; a sync cycle is skipped when it does not."""
+        return self._check(self.jaeger_url + "/api/v3/services") == "ready"
+
+    def psop_for(self, workflow_id):
+        """The PSOP of a workflow definition, also for a run whose report is no longer on disk."""
+        return self._find_psop(workflow_id)
+
     def enrich_workflow_summary(self, task):
         """Derive execution-level observations from this run's trace only."""
         task.update(automated=None, stepCount=None, totalStepCount=None, tokens=None,

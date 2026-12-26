@@ -17,85 +17,43 @@
 
 """Application service for workflow observability queries."""
 
-import re
-from datetime import datetime, timedelta, timezone
-
 from .repository import SourceUnavailable
+from .storage import (InvalidQuery, StorageUnavailable, SUMMARY_KEYS, parse_time_range, parse_timestamp, to_iso)
 from .window_metrics import query_window
 
-
-class InvalidQuery(ValueError):
-    """A list request carries a value the service cannot interpret."""
-
-
-def parse_timestamp(value):
-    """ISO 8601 timestamp to an aware datetime; a timestamp without a zone is taken as UTC."""
-    text = str(value).strip()
-    if text.endswith(("Z", "z")):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError as error:
-        raise InvalidQuery("invalid timestamp: {!r}".format(value)) from error
-    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
-
-
-def parse_time_range(query):
-    """The requested window: ``from`` is inclusive and ``to`` is exclusive.
-
-    Adjacent windows therefore never share a run. A bound may be a calendar date (``2026-12-14``)
-    instead of a timestamp: it is midnight of that day in the zone named by ``timeZoneOffset``
-    (``+08:00``; UTC when the request does not name one).
-    """
-    zone = parse_zone_offset(query.get("timeZoneOffset"))
-    start = parse_time_bound(query["from"], zone) if query.get("from") else None
-    end = parse_time_bound(query["to"], zone) if query.get("to") else None
-    if start and end and start > end:
-        raise InvalidQuery("'from' must not be later than 'to'")
-    return start, end
-
-
-def parse_zone_offset(value):
-    """The zone of a calendar date: ``+08:00``, ``-0500`` or ``Z``; absent or empty means UTC."""
-    text = str(value or "").strip()
-    if not text:
-        return timezone.utc
-    if not re.fullmatch(r"(?:Z|[+-]\d{2}:?\d{2})", text):
-        raise InvalidQuery("'timeZoneOffset' must look like +08:00")
-    if text == "Z":
-        return timezone.utc
-    digits = text[1:].replace(":", "")
-    hours, minutes = int(digits[:2]), int(digits[2:])
-    if hours > 23 or minutes > 59:
-        raise InvalidQuery("'timeZoneOffset' must look like +08:00")
-    return timezone((-1 if text[0] == "-" else 1) * timedelta(hours=hours, minutes=minutes))
-
-
-def parse_time_bound(value, zone):
-    """A bound of the window: an ISO 8601 timestamp, or a calendar date that starts at midnight in ``zone``."""
-    text = str(value).strip()
-    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
-        try:
-            return datetime.strptime(text, "%Y-%m-%d").replace(tzinfo=zone)
-        except ValueError as error:
-            raise InvalidQuery("invalid date: {!r}".format(value)) from error
-    return parse_timestamp(value)
-
-
-def to_iso(moment):
-    """A moment on the wire: UTC with microsecond precision and a ``Z`` suffix."""
-    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+LIVE_META = {"dataset": "demo-runtime-reports", "source": "demo-runtime", "generatedAt": None}
+STORED_META = {"dataset": "observability_workflow_run", "source": None, "generatedAt": None}
 
 
 class WorkflowQueryService:
-    def __init__(self, repository):
+    def __init__(self, repository, storage=None):
         self.repository = repository
+        self.storage = storage
+
     def health(self):
-        statuses = self.repository.health()
-        return {"status": "ready" if all(value == "ready" for value in statuses.values()) else "degraded",
-                "sources": self.source_status(statuses)}
+        sources = self.source_status(self.repository.health())
+        if self.storage is not None:
+            sources["storage"] = {"status": self.storage.health()}
+        ready = all(source["status"] == "ready" for source in sources.values())
+        return {"status": "ready" if ready else "degraded", "sources": sources}
 
     def list_workflows(self, query):
+        if self.storage is not None:
+            try:
+                synced_at = self.storage.last_synced_at()
+                if synced_at is not None:
+                    return self.list_stored_workflows(query, synced_at)
+                store_status = "empty"
+            except StorageUnavailable:
+                store_status = "unavailable"
+            page = self.list_live_workflows(query)
+            page["partial"] = True
+            page["sourceStatus"]["storage"] = {"status": store_status}
+            return page
+        return self.list_live_workflows(query)
+
+    def list_live_workflows(self, query):
+        """The list as it is right now: the run reports, each enriched from its own trace."""
         start, end = parse_time_range(query)
         tasks = [task for task in self.repository.tasks() if self.started_within(task, start, end)]
         if query.get("status") and query["status"] != "all":
@@ -109,39 +67,29 @@ class WorkflowQueryService:
                 for task in tasks
                 if keyword in str(task).lower()
             ]
-
         tasks = self.sort_workflows(tasks, query)
         for task in tasks:
             self.repository.enrich_workflow_summary(task)
-        limit = min(max(int(query.get("limit", 20)), 1), 100)
-        aggregates = self.aggregates(tasks)
-        summaries_partial = any(task.get("summaryStatus") != "ready" for task in tasks)
-        facets = self.workflow_type_facets(tasks)
-        cursor = query.get("cursor")
-        if cursor:
-            position = next((index for index, task in enumerate(tasks) if task["runId"] == cursor), None)
-            tasks = tasks[position + 1:] if position is not None else []
-        page = tasks[:limit]
+        result, summaries_partial = self.page_of(tasks, query)
         statuses = self.repository.health()
-        return {
-            "items": [self.summary(task) for task in page],
-            "nextCursor": None if len(tasks) <= limit else page[-1]["runId"],
-            "aggregates": aggregates,
-            "facets": {"workflowTypes": facets},
-            "meta": {
-                "dataset": "demo-runtime-reports",
-                "source": "demo-runtime",
-                "generatedAt": None,
-                "window": self.window_of(start, end),
-            },
-            "partial": any(status != "ready" for status in statuses.values()) or summaries_partial,
-            "sourceStatus": self.source_status(statuses),
-        }
+        result["meta"] = {**LIVE_META, "window": self.window_of(start, end)}
+        result["partial"] = any(status != "ready" for status in statuses.values()) or summaries_partial
+        result["sourceStatus"] = self.source_status(statuses)
+        return result
 
-    @staticmethod
-    def started_within(task, start, end):
-        started = parse_timestamp(task["startedAt"])
-        return (start is None or started >= start) and (end is None or started < end)
+    def list_stored_workflows(self, query, synced_at):
+        """The list from the workflow store, by time window and by the other filters.
+
+        Only a store that has been synced at least once serves the list; until then the live
+        list is read, so that the list is never empty just because the sync has not run yet.
+        """
+        start, end = parse_time_range(query)
+        result, partial = self.page_of(self.storage.list_runs(query), query)
+        result["meta"] = {**STORED_META, "source": self.storage.profile, "syncedAt": synced_at,
+                          "window": self.window_of(start, end)}
+        result["partial"] = partial
+        result["sourceStatus"] = {"storage": {"status": "ready"}}
+        return result
 
     @staticmethod
     def window_of(start, end):
@@ -151,6 +99,48 @@ class WorkflowQueryService:
         """
         return {"from": to_iso(start) if start else None, "to": to_iso(end) if end else None}
 
+    def page_of(self, tasks, query):
+        """Aggregates and facets over every matching run, then the requested page of them.
+
+        Without a ``limit`` every matching run is returned and there is no next page. The second
+        value says whether any matching run has no complete summary.
+        """
+        limit = self.page_limit(query)
+        remaining = self.after_cursor(tasks, query.get("cursor"))
+        page = remaining if limit is None else remaining[:limit]
+        result = {
+            "items": [self.summary(task) for task in page],
+            "nextCursor": None if limit is None or len(remaining) <= limit else page[-1]["runId"],
+            "aggregates": self.aggregates(tasks),
+            "facets": {"workflowTypes": self.workflow_type_facets(tasks)},
+        }
+        return result, any(task.get("summaryStatus") != "ready" for task in tasks)
+
+    @staticmethod
+    def started_within(task, start, end):
+        started = parse_timestamp(task["startedAt"])
+        return (start is None or started >= start) and (end is None or started < end)
+
+    @staticmethod
+    def page_limit(query):
+        """The page size that was asked for, or None for every matching run; the size has no upper bound."""
+        if query.get("limit") is None:
+            return None
+        try:
+            limit = int(query["limit"])
+        except (TypeError, ValueError) as error:
+            raise InvalidQuery("'limit' must be an integer") from error
+        if limit < 1:
+            raise InvalidQuery("'limit' must be at least 1")
+        return limit
+
+    @staticmethod
+    def after_cursor(tasks, cursor):
+        if not cursor:
+            return tasks
+        position = next((index for index, task in enumerate(tasks) if task["runId"] == cursor), None)
+        return tasks[position + 1:] if position is not None else []
+
     def sort_workflows(self, tasks, query):
         sort = query.get("sort", "startedAt")
         reverse = query.get("order", "desc") == "desc"
@@ -159,13 +149,39 @@ class WorkflowQueryService:
         return sorted(tasks, key=lambda task: task["startedAt"], reverse=reverse)
 
     def get_workflow(self, identifier):
+        stored = self.stored_run(identifier)
         task = self.repository.find(identifier)
         if task is None:
-            return None
+            if stored is None:
+                return None
+            return self.detail(stored, self.repository.psop_for(stored["workflowId"]),
+                               {"storage": {"status": "ready"}}, signals_missing=True)
         self.repository.enrich_workflow_summary(task)
+        if stored and stored["runId"] == task["runId"] and stored.get("summaryStatus") == "ready" \
+                and task.get("summaryStatus") != "ready":
+            for key in SUMMARY_KEYS:
+                task[key] = stored[key]
         statuses = self.repository.health()
-        return {**self.summary(task), "psop": self.psop(task), "partial": not task.get("psop") or any(status != "ready" for status in statuses.values()),
-                "sourceStatus": self.source_status(statuses)}
+        return self.detail(task, self.psop(task), self.source_status(statuses))
+
+    def stored_run(self, identifier):
+        if self.storage is None:
+            return None
+        try:
+            return self.storage.get_run(identifier)
+        except StorageUnavailable:
+            return None
+
+    @staticmethod
+    def detail(task, psop, source_status, signals_missing=False):
+        """The detail of one run; signals_missing marks a run whose trace, logs and metrics can no longer be read."""
+        return {
+            **WorkflowQueryService.summary(task),
+            "psop": psop,
+            "partial": signals_missing or not psop
+            or any(source["status"] != "ready" for source in source_status.values()),
+            "sourceStatus": source_status,
+        }
 
     def get_trace(self, identifier, query):
         return self.signal(identifier, query, self.repository.trace, "trace")

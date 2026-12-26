@@ -1,0 +1,8 @@
+{
+  "host": "127.0.0.1",
+  "port": 3306,
+  "database": "observability",
+  "user": "<YOUR_DB_USERNAME>",
+  "password_env": "OBS_MYSQL_PASSWORD",
+  "connect_timeout": 5
+}

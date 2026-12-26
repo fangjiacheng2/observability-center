@@ -119,6 +119,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TraceResponse' }
+        '400': { description: Invalid request }
         '404': { description: Workflow not found }
   /api/v1/observability/workflows/{id}/logs:
     post:
@@ -140,6 +141,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/LogPage' }
+        '400': { description: Invalid request }
         '404': { description: Workflow not found }
   /api/v1/observability/workflows/{id}/metrics:
     post:
@@ -161,6 +163,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MetricResponse' }
+        '400': { description: Invalid request }
         '404': { description: Workflow not found }
 components:
   schemas:
@@ -180,14 +183,14 @@ components:
       type: object
       properties:
         from: { type: string, description: "Only runs that started at or after this time: an ISO 8601 timestamp, or a calendar date such as 2026-12-14 that is midnight of that day in the zone of timeZoneOffset." }
-        to: { type: string, description: "Only runs that started before this time; the end is exclusive, so adjacent windows never share a run. Takes the same forms as from." }
+        to: { type: string, description: "Only runs that started before this time; the end is exclusive, so adjacent periods never share a run. Takes the same forms as from." }
         timeZoneOffset: { type: string, example: "+08:00", description: "The zone of a calendar date in from or to, as +08:00, -05:00 or Z. Defaults to UTC. A timestamp that carries its own zone is not affected." }
         status: { type: string, enum: [all, success, error], default: all }
         workflowType: { type: string }
         keyword: { type: string, description: Fuzzy search over runId, workflowId, workflowType, and name }
         sort: { type: string, enum: [startedAt, durationMs], default: startedAt }
         order: { type: string, enum: [asc, desc], default: desc }
-        limit: { type: integer, minimum: 1, maximum: 100, default: 20 }
+        limit: { type: integer, minimum: 1, nullable: true, description: "Page size. Absent or null returns every matching run and nextCursor is null; there is no upper bound." }
         cursor: { type: string }
     TokenSide:
       type: object
@@ -258,9 +261,10 @@ components:
         meta:
           type: object
           properties:
-            dataset: { type: string }
-            source: { type: string }
+            dataset: { type: string, description: "demo-runtime-reports when the list is read live, observability_workflow_run when it is read from the workflow store." }
+            source: { type: string, description: "demo-runtime, postgresql or mysql." }
             generatedAt: { type: string, format: date-time }
+            syncedAt: { type: string, format: date-time, nullable: true, description: "When the last sync wrote to the workflow store; absent when the list is read live." }
             window:
               type: object
               description: "The window the list was read for; aggregates and facets cover this whole window. from is inclusive, to is exclusive, both in UTC; a bound that was not requested is null."
@@ -269,7 +273,10 @@ components:
                 from: { type: string, format: date-time, nullable: true }
                 to: { type: string, format: date-time, nullable: true }
         partial: { type: boolean }
-        sourceStatus: { $ref: '#/components/schemas/SourceStatus' }
+        sourceStatus:
+          allOf:
+            - $ref: '#/components/schemas/SourceStatus'
+            - description: "With a workflow store the list reports the storage source only; it reports storage as unavailable when it had to fall back to the live list."
     PsopStep:
       type: object
       required: [name, type, subtasks, next]

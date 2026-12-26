@@ -36,6 +36,21 @@ PYTHON_BIN="$(command -v python3 || true)"
 CURL_BIN="$(command -v curl || true)"
 KUBECTL=(k3s kubectl)
 OPENSEARCH_INDEX="${OBS_OPENSEARCH_INDEX:-a2at-logs-v2}"
+# Optional workflow store: QUERY_PG_DSN is a PostgreSQL connection string, QUERY_MYSQL_DSN a mysql:// URL.
+# Leave both empty to deploy without a store; the deployment is then unchanged.
+QUERY_PG_DSN="${QUERY_PG_DSN:-}"
+QUERY_MYSQL_DSN="${QUERY_MYSQL_DSN:-}"
+QUERY_PG_SECRET="${QUERY_PG_SECRET:-observability-query-service-db}"
+[[ -z "$QUERY_PG_DSN" || -z "$QUERY_MYSQL_DSN" ]] || die "Set only one of QUERY_PG_DSN and QUERY_MYSQL_DSN."
+QUERY_DSN="${QUERY_MYSQL_DSN:-$QUERY_PG_DSN}"
+QUERY_DSN_ENV="OBS_PG_DSN"
+QUERY_DRIVER="psycopg2"
+QUERY_DRIVER_PACKAGE="psycopg2-binary"
+if [[ "$QUERY_DSN" == mysql* ]]; then
+  QUERY_DSN_ENV="OBS_MYSQL_DSN"
+  QUERY_DRIVER="pymysql"
+  QUERY_DRIVER_PACKAGE="PyMySQL"
+fi
 
 [[ -n "$SERVICE_USER" ]] || die "Set SERVICE_USER or invoke through sudo from the intended service account."
 id "$SERVICE_USER" >/dev/null 2>&1 || die "Service account does not exist: $SERVICE_USER"
@@ -76,14 +91,40 @@ for url in \
   "$CURL_BIN" --fail --silent --show-error --max-time 8 "$url" >/dev/null || die "Storage preflight failed: $url"
 done
 
+if [[ -n "$QUERY_DSN" ]]; then
+  "$PYTHON_BIN" -c "import $QUERY_DRIVER" 2>/dev/null || die "A workflow store DSN is set but $QUERY_DRIVER is not installed for $PYTHON_BIN. Install it with: pip install $QUERY_DRIVER_PACKAGE"
+  QUERY_DSN="$QUERY_DSN" "$PYTHON_BIN" - "$SERVICE_DIR" <<'PY' || die "A workflow store DSN is set but the store is not usable. The account of the connection string needs permission to create tables in its database and, when that database does not exist, the right to create it (CREATEDB on PostgreSQL, CREATE on the database on MySQL)."
+import os
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from observability_query_service.storage import DatabaseMissing, StorageUnavailable, WorkflowStorage
+
+storage = WorkflowStorage(os.environ["QUERY_DSN"])
+try:
+    storage.ensure_database()
+    storage.ensure_schema()
+except DatabaseMissing as error:
+    raise SystemExit(str(error) + ". Create the database yourself or give the account the right to create databases, then restart the service.")
+except StorageUnavailable as error:
+    raise SystemExit(str(error))
+PY
+  "${KUBECTL[@]}" -n "$K8S_NAMESPACE" exec "deployment/$K8S_DEPLOYMENT" -- python3 -c "import $QUERY_DRIVER" >/dev/null 2>&1 \
+    || die "A workflow store DSN is set but the image of $K8S_DEPLOYMENT has no $QUERY_DRIVER. Rebuild that image with $QUERY_DRIVER_PACKAGE first."
+  "${KUBECTL[@]}" -n "$K8S_NAMESPACE" create secret generic "$QUERY_PG_SECRET" --from-literal=dsn="$QUERY_DSN" \
+    --dry-run=client -o yaml | "${KUBECTL[@]}" -n "$K8S_NAMESPACE" apply -f - >/dev/null
+  info "Workflow store configured: secret $K8S_NAMESPACE/$QUERY_PG_SECRET, synced by the host process only."
+fi
+
 DEPLOYED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 PATCH_JSON="$("$PYTHON_BIN" - \
   "$CENTER_ROOT" "$POD_PROMETHEUS_URL" "$POD_JAEGER_URL" "$POD_OPENSEARCH_URL" \
-  "$OPENSEARCH_INDEX" "$DEPLOYED_AT" "$CONTAINER_NAME" "$K8S_SERVICE_PORT" <<'PY'
+  "$OPENSEARCH_INDEX" "$DEPLOYED_AT" "$CONTAINER_NAME" "$K8S_SERVICE_PORT" \
+  "$([[ -n "$QUERY_DSN" ]] && echo "$QUERY_PG_SECRET" || echo "")" "$QUERY_DSN_ENV" <<'PY'
 import json
 import sys
 
-root, prometheus_url, jaeger_url, opensearch_url, opensearch_index, deployed_at, container_name, service_port = sys.argv[1:]
+root, prometheus_url, jaeger_url, opensearch_url, opensearch_index, deployed_at, container_name, service_port, db_secret, dsn_env = sys.argv[1:]
 service_dir = f"{root}/observability-query-service"
 artifact_dir = f"{root}/complaint-observability-demo/artifacts"
 
@@ -97,6 +138,10 @@ env = [
     {"name": "OBS_OPENSEARCH_URL", "value": opensearch_url},
     {"name": "OBS_OPENSEARCH_INDEX", "value": opensearch_index},
 ]
+if db_secret:
+    env.append({"name": dsn_env, "valueFrom": {"secretKeyRef": {"name": db_secret, "key": "dsn"}}})
+# The host process syncs the store; the pod only reads it, whichever way the store is configured.
+env.append({"name": "OBS_SYNC_INTERVAL_SECONDS", "value": "0"})
 patch = {
     "spec": {
         "template": {
@@ -155,8 +200,15 @@ OBS_JAEGER_URL=$HOST_JAEGER_URL
 OBS_OPENSEARCH_URL=$HOST_OPENSEARCH_URL
 OBS_OPENSEARCH_INDEX=$OPENSEARCH_INDEX
 EOF
-chmod 0644 "$ENV_TMP"
-install -m 0644 "$ENV_TMP" "$ENV_FILE"
+# The connection string carries a password: only root, which reads the file for systemd, may see it.
+if [[ -n "$QUERY_DSN" ]]; then
+  printf '%s=%s\n' "$QUERY_DSN_ENV" "$QUERY_DSN" >> "$ENV_TMP"
+  ENV_MODE=0600
+else
+  ENV_MODE=0644
+fi
+chmod "$ENV_MODE" "$ENV_TMP"
+install -m "$ENV_MODE" "$ENV_TMP" "$ENV_FILE"
 
 cat > "$UNIT_TMP" <<EOF
 [Unit]
