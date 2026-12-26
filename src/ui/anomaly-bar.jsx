@@ -4,10 +4,11 @@ import { fmtMs } from '../lib/format';
 
 const fmtInt = (n) => Math.round(n).toLocaleString('zh-CN');
 
-/** 症状名：结构完整性（psop diff）与资源基线（24h 分位/均值）两类，见效果图定稿。 */
-const symKeyOf = (a) => (a.type === 'partial-completion' ? 'rs.anomaly.symStructure' : 'rs.anomaly.symResource');
+/** 检测项名（buildChecks 的 id → i18n）。 */
+const CHECK_NAME = { structure: 'rs.anomaly.symStructure', duration: 'rs.anomaly.symDuration', token: 'rs.anomaly.symToken' };
 
-/** 事实句（三段式第二段，带数字可追问到字段）。 */
+/** 事实句（带数字可追问到字段）。正常/异常共用同一模板（token 倍数 / 耗时分位，
+ *  仅数值不同）；结构完整性正常态无 facts，用 allPass 固定句。 */
 function factOf(a) {
     if (a.type === 'partial-completion') return t('rs.anomaly.partial', { step: a.step });
     if (a.type === 'token-usage') return t('rs.anomaly.token', { total: fmtInt(a.total), x: a.multiple.toFixed(1) });
@@ -16,44 +17,83 @@ function factOf(a) {
 
 const locateTitleKeyOf = (a) => (a.type === 'partial-completion' ? 'rs.anomaly.locateTitle' : 'rs.anomaly.locateMetricTitle');
 
-/**
- * 异常识别摘要条（详情页头部之下）。三态：
- *   anomalies === null → 不渲染（未检测：psop 缺失 / trace 整体不可用，与「无异常」严格区分）
- *   []                 → 中性一行（检测项清单悬停可见，自证检测已运行）
- *   [{…}]              → 琥珀条（症状名 + 事实句 + 定位链接）
- * anomalies = 结构异常（同步）+ 资源基线异常（异步）合并清单，由 task-detail 组装；
- * onLocate(anomaly) 按症状分派（结构 → 业务观测 / 资源 → Metric 页签）；
- * hasBaseline = 基线已完成（无异常态检测项清单追加「资源基线」；加载中/未检测不追加）。
- * 检测器 = services/anomaly.js（纯函数，单测锚定）；UI 形态 = docs/异常摘要条-场景1-效果图.html。
- */
-export function AnomalySummaryBar({ anomalies, onLocate, hasBaseline = false }) {
-    if (!Array.isArray(anomalies)) return null;
-    if (!anomalies.length) {
-        const items = [t('rs.anomaly.symStructure')];
-        if (hasBaseline) items.push(t('rs.anomaly.symResource'));
-        const coverage = t('rs.anomaly.coverage', { items: items.join(' / ') });
+/** 逐项行：状态图标 + 项名 + 事实句（skipped 显示问号，悬停给未检测原因）+ 定位（仅 abnormal）。 */
+function checkRow(check, onLocate) {
+    const { result } = check;
+    const name = t(CHECK_NAME[check.id]);
+    if (result?.status === 'pending') {
         return (
-            <div className="obs-anomaly-none">
-                <span>✓ {t('rs.anomaly.none')}</span>
-                <span data-coverage title={coverage}>({coverage})</span>
+            <div key={check.id} className="obs-anomaly-item obs-anomaly-item-pending">
+                <span className="obs-anomaly-flag">⋯</span>
+                <span className="obs-anomaly-sym">{name}</span>
+                <span>{t('rs.anomaly.checking')}</span>
+            </div>
+        );
+    }
+    if (result?.status === 'skipped') {
+        const reason = result.reason ? t(`rs.anomaly.reason.${result.reason}`) : '';
+        return (
+            <div key={check.id} className="obs-anomaly-item obs-anomaly-item-skipped">
+                <span className="obs-anomaly-flag">—</span>
+                <span className="obs-anomaly-sym">{name}</span>
+                <span>{t('rs.anomaly.skipped')}</span>
+                {reason && <span className="obs-anomaly-q" title={reason} aria-label={reason}>(?)</span>}
+            </div>
+        );
+    }
+    const abnormal = result?.status === 'abnormal';
+    const facts = result?.facts || [];
+    const line = facts.length ? factOf(facts[0]) : t('rs.anomaly.allPass'); // 结构正常 facts 为空
+    return (
+        <div key={check.id} className={`obs-anomaly-item${abnormal ? ' obs-anomaly-item-bad' : ' obs-anomaly-item-ok'}`}>
+            <span className="obs-anomaly-flag">{abnormal ? '⚠' : '✓'}</span>
+            <span className="obs-anomaly-sym">{name}</span>
+            <span>{line}</span>
+            {abnormal && facts[0] && onLocate && (
+                <button type="button" className="obs-anomaly-jump"
+                    onClick={() => onLocate(facts[0])} title={t(locateTitleKeyOf(facts[0]))}>
+                    → {t('rs.anomaly.locate')}
+                </button>
+            )}
+        </div>
+    );
+}
+
+/**
+ * 异常识别摘要条（详情页头部之下），逐项结果展示（非仅异常项）：
+ *   checks === null → 不渲染（psop 缺失，无场景匹配——详情页连步骤都没有）
+ *   摘要行规则：有 pending →「正在检测…」（「无异常」结论被扣住，防先绿后琥珀）；
+ *              无 pending 且异常 n 项 →「检测到 n 项异常」（琥珀条）；
+ *              无 pending 且全过 →「✓ 未检测到异常」（中性）。
+ * 每项行四态：pending（⋯）/ skipped（— + (?) 悬停未检测原因）/ normal（✓ + 带数值
+ * 事实句）/ abnormal（⚠ + 事实句 + 定位按钮）。
+ * checks 由 task-detail 经 buildChecks 纯函数组装（services/anomaly.js）；
+ * onLocate(anomaly) 按症状分派（结构 → 业务观测 / 资源 → Metric 页签）。
+ */
+export function AnomalySummaryBar({ checks, onLocate }) {
+    if (!Array.isArray(checks)) return null;
+    const hasPending = checks.some((c) => c.result?.status === 'pending');
+    const abnormalCount = checks.filter((c) => c.result?.status === 'abnormal').length;
+    if (hasPending) {
+        return (
+            <div className="obs-anomaly-bar obs-anomaly-bar-pending">
+                <div className="obs-anomaly-head">⋯ {t('rs.anomaly.checking')}</div>
+                {checks.map((c) => checkRow(c, onLocate))}
+            </div>
+        );
+    }
+    if (abnormalCount) {
+        return (
+            <div className="obs-anomaly-bar" role="alert">
+                <div className="obs-anomaly-head">⚠ {t('rs.anomaly.title', { n: abnormalCount })}</div>
+                {checks.map((c) => checkRow(c, onLocate))}
             </div>
         );
     }
     return (
-        <div className="obs-anomaly-bar" role="alert">
-            <div className="obs-anomaly-head">⚠ {t('rs.anomaly.title', { n: anomalies.length })}</div>
-            {anomalies.map((a, i) => (
-                <div key={`${a.type}:${a.step ?? a.total ?? a.ms ?? i}`} className="obs-anomaly-item">
-                    <span className="obs-anomaly-sym">{t(symKeyOf(a))}</span>
-                    <span>{factOf(a)}</span>
-                    {onLocate && (
-                        <button type="button" className="obs-anomaly-jump"
-                            onClick={() => onLocate(a)} title={t(locateTitleKeyOf(a))}>
-                            → {t('rs.anomaly.locate')}
-                        </button>
-                    )}
-                </div>
-            ))}
+        <div className="obs-anomaly-bar obs-anomaly-bar-clean">
+            <div className="obs-anomaly-head">✓ {t('rs.anomaly.none')}</div>
+            {checks.map((c) => checkRow(c, onLocate))}
         </div>
     );
 }

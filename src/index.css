@@ -1379,8 +1379,9 @@ html.dark .obs-rank-no { background: rgba(127, 127, 127, 0.18); }
 
 .obs-task-meta { font-size: 12px; opacity: 0.6; }
 
-/* ── 异常识别摘要条（详情页头部之下；三态见 AnomalySummaryBar，样式与效果图 docs/异常摘要条-场景1-效果图.html 一致） ──
- * 异常用琥珀（warn）：红保留给查询失败等系统错误，异常是业务层面的发现 */
+/* ── 异常识别摘要条（详情页头部之下；逐项四态见 AnomalySummaryBar） ──
+ * 异常行用琥珀（warn）：红保留给查询失败等系统错误，异常是业务层面的发现；
+ * 正常行中性灰（✓ 但不抢视觉），未检测行更弱 + (?) 悬停原因，检测中行弱化等待。 */
 .obs-anomaly-bar {
     border: 1px solid rgba(245, 158, 11, 0.4);
     border-left: 3px solid #d97706;
@@ -1390,6 +1391,22 @@ html.dark .obs-rank-no { background: rgba(127, 127, 127, 0.18); }
     margin-bottom: 16px;
 }
 
+.obs-anomaly-bar-clean {
+    border-color: rgba(100, 116, 139, 0.25);
+    border-left-color: #64748b;
+    background: rgba(100, 116, 139, 0.04);
+}
+
+.obs-anomaly-bar-clean .obs-anomaly-head { color: #64748b; }
+
+.obs-anomaly-bar-pending {
+    border-color: rgba(100, 116, 139, 0.25);
+    border-left-color: #64748b;
+    background: rgba(100, 116, 139, 0.04);
+}
+
+.obs-anomaly-bar-pending .obs-anomaly-head { color: #64748b; }
+
 .obs-anomaly-head {
     display: flex;
     align-items: center;
@@ -1397,13 +1414,15 @@ html.dark .obs-rank-no { background: rgba(127, 127, 127, 0.18); }
     font-size: 13px;
     font-weight: 700;
     color: #d97706;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(100, 116, 139, 0.15); /* 总结论与逐项明细之间的分区线 */
 }
 
 .obs-anomaly-item {
     display: flex;
     align-items: baseline;
     gap: 8px;
-    font-size: 13px;
+    font-size: 12px; /* 明细行 12px < 摘要行 13px/700——总结论与逐项的层级差一档字号（原无异常态单行即 12px） */
     line-height: 1.5;
     flex-wrap: wrap;
     margin-top: 7px;
@@ -1411,7 +1430,28 @@ html.dark .obs-rank-no { background: rgba(127, 127, 127, 0.18); }
 
 .obs-anomaly-item + .obs-anomaly-item { margin-top: 7px; }
 
+/* 逐项状态：正常行事实句降一档（弱化视觉噪音），未检测/检测中整行更弱 */
+.obs-anomaly-item-ok > span:nth-child(3) { color: #64748b; }
+
+.obs-anomaly-item-skipped, .obs-anomaly-item-pending { color: #94a3b8; }
+
+.obs-anomaly-item-skipped .obs-anomaly-sym, .obs-anomaly-item-pending .obs-anomaly-sym {
+    color: inherit;
+    font-weight: 600;
+}
+
+/* 未检测问号：悬停出原因（title），视觉上是行内的轻量提示 */
+.obs-anomaly-q {
+    cursor: help;
+    color: #94a3b8;
+    font-size: 12px;
+    white-space: nowrap;
+    border-bottom: 1px dotted rgba(148, 163, 184, 0.6);
+}
+
 .obs-anomaly-sym { font-weight: 700; white-space: nowrap; }
+
+.obs-anomaly-flag { white-space: nowrap; }
 
 .obs-anomaly-jump {
     margin-left: 4px; /* 紧跟事实句（容器 gap 8px + 4px = 12px，弱化"按钮是句子一部分"的观感）；不右对齐——整页宽下自动边距会让按钮离文字过远 */
@@ -1427,7 +1467,7 @@ html.dark .obs-rank-no { background: rgba(127, 127, 127, 0.18); }
 
 .obs-anomaly-jump:hover { text-decoration: underline; }
 
-/* 无异常态：中性一行（与「未检测」（不渲染）严格区分；检测项清单悬停可见） */
+/* 无异常态兜底（AnomalySummaryBar 逐项化后不再使用，保留兼容旧构建产物） */
 .obs-anomaly-none {
     display: flex;
     align-items: center;
@@ -1436,8 +1476,6 @@ html.dark .obs-rank-no { background: rgba(127, 127, 127, 0.18); }
     color: #64748b;
     margin-bottom: 16px;
 }
-
-.obs-anomaly-none [data-coverage] { cursor: help; border-bottom: 1px dotted rgba(100, 116, 139, 0.5); }
 
 /* 业务观测页头：第一行「返回列表」+ 工作流 ID / 开始时间；第二行另起一行放工作流名称和类型 / 状态 / 自动化 */
 .obs-biz-head-tags { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

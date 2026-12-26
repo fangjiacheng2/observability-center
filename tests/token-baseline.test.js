@@ -1,6 +1,6 @@
 /**
  * fetchTokenBaseline（B 档口径）单测：骨架筛（同类型/已完成/running/自身）、
- * 两账同骨架、metric 缺失记 0、成员 tokens 非数字降级、空成员不调批量端点。
+ * 两账同骨架、metric 缺失记 0、缺 trace 成员剔除（不再整体降级）、空成员不调批量端点。
  * mock client 注入（listWorkflows / getRunMetricTokens），anchor 逐用例错开绕 60s TTL 缓存。
  */
 import test from 'node:test';
@@ -71,12 +71,20 @@ test('批量端点缺失的成员 metric 记 0，分母不减', async () => {
     assert.equal(r.metricTokens, 883 + 121); // run-2 的 metric 记 0
 });
 
-test('任一成员 tokens 非数字 → 整体降级 null；非成员的缺口不拖垮', async () => {
+test('tokens 非数字的成员剔除（缺 trace 观测失败）——有效成员继续判定，非成员的缺口不拖垮', async () => {
     const bad = run(2, { tokens: {} });
     const other = run(3, { workflowType: 'wf-other', tokens: {} }); // 非成员缺口 → 无影响
     const client = makeClient({ items: [run(1), bad, other], batch: {} });
     const r = await fetchTokenBaseline(client, { type: TYPE, anchor: '2026-12-21T12:00:07.000Z' });
-    assert.equal(r, null);
+    assert.equal(r.runs, 1);           // 坏成员剔除，分母 = 有效成员数
+    assert.equal(r.traceTokens, 110); // 只有 run-1 的 trace 账
+});
+
+test('剔除坏成员后有效数不足 → runs 为有效数（判定层 insufficient-samples 拦截）', async () => {
+    const client = makeClient({ items: [run(1), run(2, { tokens: {} })], batch: {} }); // 2 个骨架成员，1 个缺 trace
+    const r = await fetchTokenBaseline(client, { type: TYPE, anchor: '2026-12-21T12:01:00.000Z' });
+    assert.equal(r.runs, 1);           // < MIN_RUNS=3，由 judgeTokenBaseline 判 insufficient-samples
+    assert.equal(r.traceTokens, 110);
 });
 
 test('成员为空时不调批量端点（端点对空数组 400）', async () => {

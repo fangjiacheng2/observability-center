@@ -568,14 +568,16 @@ async function fetchWindowRuns(client, from, to) {
  *    startedAt + durationMs <= anchor（已完成，与 duration 路的样本时间戳口径
  *    对齐：成员全部 counter 样本落在窗口内，max_over_time 取终值无截断）且
  *    status !== 'running'（running 的 durationMs 是移动靶，时间过滤会被穿透）
- *  - 两账同骨架：trace 账 Σ 成员 items[].tokens；metric 账走批量端点
+ *  - 两账同骨架：trace 账 Σ 有效成员 items[].tokens；metric 账走批量端点
  *    getRunMetricTokens（label 正则锁成员 runIds，评估时刻 anchor），端点结果
  *    缺失的成员记 0（failed run 的 counter 出生即死亡、metric 侧结构性盲区），
  *    分母不减——两账骨架必须一致
- *  - 任一成员 tokens 非数字 → null（降级未检测，不产出假均值；只看成员，
- *    非成员的缺口不拖垮基线）
+ *  - tokens 非数字的成员（trace 观测失败，如快速连跑丢遥测的 run）剔除：
+ *    观测失败的成员留在分母会把均值拉向 0（假均值）；剔除后分母 = 有效成员数，
+ *    仍不足 MIN_RUNS 由调用方 judgeTokenBaseline 拦截（runs < 3 → skipped）——
+ *    个别观测失败剔掉继续，系统性失败（Jaeger 全挂剔光）自然降级
  *  - runs < MIN_RUNS（判定层常量）由调用方 judgeTokenBaseline 拦截，此处原样返回
- *  - 成员为空时不调批量端点（端点对空数组 400）
+ *  - 有效成员为空时不调批量端点（端点对空数组 400）
  * 返回 { runs, traceTokens, metricTokens }（两账相加在调用方；两账口径见 useAnomalyBaseline）
  * 或 null（未检测）。60s TTL 缓存，key 独立于展示层窗口缓存。
  */
@@ -590,7 +592,7 @@ export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 
         const items = await fetchWindowRuns(client, from.toISOString(), to.toISOString());
         const anchorMs = to.getTime();
         const fromMs = from.getTime();
-        const excluded = { 他类型: 0, running: 0, 未完成: 0, 自身: 0, 无效时间: 0 };
+        const excluded = { 他类型: 0, running: 0, 未完成: 0, 自身: 0, 无效时间: 0, 缺trace: 0 };
         const members = items.filter((it) => {
             if (it.workflowType !== type) { excluded.他类型++; return false; }
             if (excludeRunId && it.runId === excludeRunId) { excluded.自身++; return false; }
@@ -601,30 +603,28 @@ export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 
             if (startedMs + (Number(it.durationMs) || 0) > anchorMs) { excluded.未完成++; return false; }
             return true;
         });
+        // tokens 非数字的成员剔除（trace 不可得：观测失败或超 Jaeger 查询窗）：剔掉继续，
+        // 有效数不足由判定层拦截。
+        const valid = [];
+        for (const it of members) {
+            const tokens = itemTokenTotal(it.tokens);
+            if (tokens == null) { excluded.缺trace++; continue; }
+            valid.push({ runId: it.runId, tokens });
+        }
         // eslint-disable-next-line no-console -- 基线骨架诊断（F12 验证用）：窗口口径 B 档
         // 的成员筛选结果，排查"基线为什么是 N 个/均值为什么是这个"看这里。
         console.info('[anomaly] token 基线骨架', {
             窗口: `${from.toISOString()} ~ ${to.toISOString()}`,
             列表总数: items.length,
-            成员: members.length,
+            骨架成员: members.length,
+            有效成员: valid.length,
             筛掉: excluded,
-            成员示例: members.slice(0, 8).map((it) => it.runId),
+            成员示例: valid.slice(0, 8).map((v) => v.runId),
         });
-        let traceTokens = 0;
-        for (const it of members) {
-            const tokens = itemTokenTotal(it.tokens);
-            if (tokens == null) {
-                // eslint-disable-next-line no-console -- 降级原因诊断（F12 验证用）
-                console.info('[anomaly] token 基线降级：run tokens 非数字', {
-                    runId: it.runId, type: it.workflowType, tokens: it.tokens,
-                });
-                return null;
-            }
-            traceTokens += tokens;
-        }
+        const traceTokens = valid.reduce((a, v) => a + v.tokens, 0);
         let metricTokens = 0;
-        if (members.length) {
-            const runIds = members.map((it) => it.runId);
+        if (valid.length) {
+            const runIds = valid.map((v) => v.runId);
             const batch = await client.getRunMetricTokens(runIds, from.toISOString(), to.toISOString());
             if (batch?.error) throw new Error(batch.error?.message || t('rs.query.unavailable')); // 软错误（Prometheus 不可用）降级为未检测，不把 metric 账记 0 拉低基线
             const missing = runIds.filter((id) => !batch?.runs?.[id]);
@@ -640,7 +640,7 @@ export async function fetchTokenBaseline(client, { type, windowMs = 24 * 3600 * 
                 if (tokens) metricTokens += (tokens.inputTokens || 0) + (tokens.outputTokens || 0);
             }
         }
-        return { runs: members.length, traceTokens, metricTokens };
+        return { runs: valid.length, traceTokens, metricTokens };
     })().catch((e) => {
         windowCache.delete(key);
         throw e;
