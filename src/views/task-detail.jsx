@@ -4,7 +4,7 @@ import { fmtAgo, fmtMs, fmtTime } from '../lib/format';
 import { explainNetworkError } from '../lib/net-error';
 import { signalTabs, t, useLocale, workflowTitle } from '../i18n';
 import { useAnomalyBaseline } from '../hooks/useAnomalyBaseline';
-import { baselineEvaluated, detectAnomalies, mergeAnomalyFindings } from '../services/anomaly';
+import { buildChecks, detectAnomalies } from '../services/anomaly';
 import { AnomalySummaryBar } from '../ui/anomaly-bar';
 import { DimensionBlock, StatusPill } from '../ui/common';
 import { DictContent } from '../ui/dict';
@@ -23,13 +23,12 @@ export function TaskDetailView({ task, dataset, onBack, onOpenBusiness, loading 
     const ready = task && !task._summary;
     // 异常识别：结构完整性（同步，视图模型层纯函数，API/mock 双模式同构）
     const structural = useMemo(() => (ready ? detectAnomalies(task) : null), [ready, task]);
-    // 资源基线（异步，仅 API 模式；undefined = 加载中，null = 未检测，见 hook 注释）
+    // 资源基线（异步，仅 API 模式；undefined = 加载中，null = 未启用，见 hook 注释）
     const baseline = useAnomalyBaseline({ task: ready ? task : null, enabled: apiMode && ready });
-    // 合并：结构异常（同步）+ 基线异常（异步），口径在纯函数注释（services/anomaly.js）。
-    // 三态契约：null（不渲染）= 结构未检测 且 基线未就绪（加载中 / 两路皆未检测）；
-    // 加载中「无异常」结论被纯函数扣住（防先绿后琥珀跳变，44f73f0），两路皆降级
-    // 不算「已检测」（8dea85f / PR #140 P1）。
-    const anomalies = useMemo(() => mergeAnomalyFindings(structural, baseline), [structural, baseline]);
+    // 逐项结果（buildChecks 纯函数，口径注释在 services/anomaly.js）：结构（同步）+
+    // duration/token（异步，加载中注入 pending——「无异常」结论被 pending 天然扣住，
+    // 防先绿后琥珀跳变；未启用转 skipped/mock-mode）。
+    const checks = useMemo(() => buildChecks(structural, baseline), [structural, baseline]);
     // 定位按症状分派：结构 → 业务观测步骤时间线；资源 → Metric 页签（24h 基线区块）
     const locateAnomaly = (a) => (a.type === 'partial-completion' ? onOpenBusiness() : setSignal('metric'));
     // trace/log 页签锁定整页高度、左右双栏各自独立滚动；loading/error/未就绪时不锁（错误提示可能超一屏）
@@ -76,7 +75,7 @@ export function TaskDetailView({ task, dataset, onBack, onOpenBusiness, loading 
             )}
 
             {!loading && !error && ready && (
-                <AnomalySummaryBar anomalies={anomalies} onLocate={locateAnomaly} hasBaseline={baselineEvaluated(baseline)} />
+                <AnomalySummaryBar checks={checks} onLocate={locateAnomaly} />
             )}
             {!loading && !error && ready && (
             <div className={`obs-detail-layout ${topoOpen ? '' : 'obs-detail-layout-collapsed'}`}>
