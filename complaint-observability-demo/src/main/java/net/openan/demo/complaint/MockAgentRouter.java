@@ -358,6 +358,14 @@ final class MockAgentRouter {
             long started,
             MessageContent content) {
     if ("Information Negotiation".equals(skill) && "Transport Complaint Agent".equals(agentName)) {
+      // negotiation-retry case: fail the negotiation task itself so the failure lands on
+      // the message-pair span (SERVER error + response.task_state=failed) — the anchor the
+      // P2 retry detector reads. A "completed but incomplete text" result would leave the
+      // pair span successful and the detector would miss the retry pattern.
+      if ("negotiation-retry".equals(caseName)) {
+        return failure(agentName, step, skill, runId, started,
+            "negotiation.missing_info", "Transport could not provide cvlan/subinterface information");
+      }
       return success(agentName, Case2BusinessScenario.responseFor(agentName, step, skill), step, skill, runId, started);
     }
     if (regionalClient != null && "West-GD NETSpirit".equals(agentName)
@@ -484,79 +492,93 @@ final class MockAgentRouter {
                 .replaceAll("(^-+|-+$)", "");
     }
 
+    /** negotiation-retry case: failed attempts before giving up (demo.retry.times, default 3). */
+    private static final int NEGOTIATION_RETRY_TIMES = Integer.getInteger("demo.retry.times", 3);
+    private static final long NEGOTIATION_RETRY_BACKOFF_MS = 500;
+
     private SendMessageResult requestMissingInformation(String runId, ObservationSpan parent) {
         String requestText = "A端接入端口名称不唯一，该端口下存在多个业务接入口，请提供具体的子接口ID或VLAN ID以确认唯一的业务。";
-        Map<String, Object> payload = taskT.startInformationNegotiation(
-                requestText, Map.of("site", "A", "issue", "missing-cvlan",
-                        "work_order_id", Case2BusinessScenario.WORK_ORDER_ID,
-                        "circuit_id", Case2BusinessScenario.CIRCUIT_ID));
-        Map<String, Object> context = NegotiationPayloadMapper.extractContextMap(payload);
-        String negotiationId = String.valueOf(context.get("negotiationId"));
-        String taskId = UUID.randomUUID().toString();
-        Map<String, Object> metadata = new LinkedHashMap<>();
-        // Carry the actual negotiation SDK payload on the wire, in addition to
-        // the demo's internal correlation fields.
-        metadata.putAll(payload);
-        metadata.put("demo.run_id", runId);
-        metadata.put("demo.task_id", taskId);
-        metadata.put("demo.step", "双侧根因定位");
-        metadata.put("demo.skill", "Information Negotiation");
-        metadata.put("demo.extension.name", "negotiation-t");
-        metadata.put("demo.negotiation.id", negotiationId);
-        metadata.put("demo.negotiation.round", 1);
-        metadata.put("demo.negotiation.performative", "propose");
-        metadata.put("demo.negotiation.result", "in-progress");
-        metadata.put("demo.negotiation.max_rounds", 3);
-        metadata.put("demo.negotiation.payload", payload);
-        Case2BusinessScenario.businessAttributes(
-                        "West-GD NETSpirit", "双侧根因定位", "Information Negotiation")
-                .forEach((key, value) -> metadata.put("demo." + key, value));
-        if (traceParents != null) traceParents.register(taskId, parent);
-        Map<String, Object> proposal = new LinkedHashMap<>();
-        A2AObservationAttributes.addNegotiation(proposal, metadata);
+        int attempts = "negotiation-retry".equals(caseName) ? NEGOTIATION_RETRY_TIMES : 1;
+        SendMessageResult result = null;
+        for (int attempt = 1; attempt <= attempts; attempt++) {
+            // Each attempt is a fresh negotiation: new negotiationId, new task id, same
+            // request text — the P2 detector groups the pairs by content fingerprint, so the
+            // retry must resend the body verbatim.
+            Map<String, Object> payload = taskT.startInformationNegotiation(
+                    requestText, Map.of("site", "A", "issue", "missing-cvlan",
+                            "work_order_id", Case2BusinessScenario.WORK_ORDER_ID,
+                            "circuit_id", Case2BusinessScenario.CIRCUIT_ID));
+            Map<String, Object> context = NegotiationPayloadMapper.extractContextMap(payload);
+            String negotiationId = String.valueOf(context.get("negotiationId"));
+            String taskId = UUID.randomUUID().toString();
+            Map<String, Object> metadata = new LinkedHashMap<>();
+            // Carry the actual negotiation SDK payload on the wire, in addition to
+            // the demo's internal correlation fields.
+            metadata.putAll(payload);
+            metadata.put("demo.run_id", runId);
+            metadata.put("demo.task_id", taskId);
+            metadata.put("demo.step", "双侧根因定位");
+            metadata.put("demo.skill", "Information Negotiation");
+            metadata.put("demo.extension.name", "negotiation-t");
+            metadata.put("demo.negotiation.id", negotiationId);
+            metadata.put("demo.negotiation.round", attempt);
+            metadata.put("demo.negotiation.performative", "propose");
+            metadata.put("demo.negotiation.result", "in-progress");
+            metadata.put("demo.negotiation.max_rounds", 3);
+            metadata.put("demo.negotiation.payload", payload);
+            Case2BusinessScenario.businessAttributes(
+                            "West-GD NETSpirit", "双侧根因定位", "Information Negotiation")
+                    .forEach((key, value) -> metadata.put("demo." + key, value));
+            if (traceParents != null) traceParents.register(taskId, parent);
+            Map<String, Object> proposal = new LinkedHashMap<>();
+            A2AObservationAttributes.addNegotiation(proposal, metadata);
             observe.log("message", LogSeverity.INFO, requestText, proposal, parent);
-        SendMessageResult result;
-        try (var scope = parent.makeCurrent()) {
-            result = regionalClient.sendTask("Transport Complaint Agent", new MessageContent(
-                    List.of(new TextPart(requestText)), metadata,
-                    Set.of("https://projects.tmforum.org/a2aproject/telecommunication/extensions/Negotiation-T/NL/v1"))).join();
-        } catch (CompletionException error) {
-            recordNegotiationResult(parent, proposal, "failed");
-            return SendMessageResult.builder().taskState("TASK_STATE_FAILED").failureCode("negotiation.transport").failureMessage(error.toString()).build();
-        }
-        if (result != null && result.getFailureCode() == null && "TASK_STATE_COMPLETED".equals(result.getTaskState())
-                && result.getText() != null && result.getText().contains("cvlan=") && result.getText().contains("subinterface=")) {
-            Map<String, Object> accepted = new LinkedHashMap<>(proposal);
-            accepted.put("negotiation.round", 1L);
-            accepted.put("negotiation.total_rounds", 1L);
-            accepted.put("negotiation.max_rounds", 3L);
-            accepted.put("negotiation.performative", "accept");
-            accepted.put("negotiation.result", "accepted");
-            recordNegotiationResult(parent, accepted, "accepted");
-            observe.log("message", LogSeverity.INFO, "West received diagnosis details: " + result.getText(), accepted, parent);
-            observe.metric("negotiation.rounds", 1, Map.of("negotiation.id", negotiationId, "negotiation.result", "accepted"));
-            observe.metric("negotiation.count", 1, Map.of("negotiation.result", "accepted"));
-        } else {
+            try (var scope = parent.makeCurrent()) {
+                result = regionalClient.sendTask("Transport Complaint Agent", new MessageContent(
+                        List.of(new TextPart(requestText)), metadata,
+                        Set.of("https://projects.tmforum.org/a2aproject/telecommunication/extensions/Negotiation-T/NL/v1"))).join();
+            } catch (CompletionException error) {
+                recordNegotiationResult(parent, proposal, "failed");
+                return SendMessageResult.builder().taskState("TASK_STATE_FAILED").failureCode("negotiation.transport").failureMessage(error.toString()).build();
+            }
+            if (result != null && result.getFailureCode() == null && "TASK_STATE_COMPLETED".equals(result.getTaskState())
+                    && result.getText() != null && result.getText().contains("cvlan=") && result.getText().contains("subinterface=")) {
+                Map<String, Object> accepted = new LinkedHashMap<>(proposal);
+                accepted.put("negotiation.round", (long) attempt);
+                accepted.put("negotiation.total_rounds", (long) attempt);
+                accepted.put("negotiation.max_rounds", 3L);
+                accepted.put("negotiation.performative", "accept");
+                accepted.put("negotiation.result", "accepted");
+                recordNegotiationResult(parent, accepted, "accepted");
+                observe.log("message", LogSeverity.INFO, "West received diagnosis details: " + result.getText(), accepted, parent);
+                observe.metric("negotiation.rounds", attempt, Map.of("negotiation.id", negotiationId, "negotiation.result", "accepted"));
+                observe.metric("negotiation.count", 1, Map.of("negotiation.result", "accepted"));
+                return result;
+            }
             Map<String, Object> rejected = new LinkedHashMap<>(proposal);
-            rejected.put("negotiation.total_rounds", 1L);
+            rejected.put("negotiation.round", (long) attempt);
+            rejected.put("negotiation.total_rounds", (long) attempt);
             rejected.put("negotiation.max_rounds", 3L);
             rejected.put("negotiation.performative", "reject");
             rejected.put("negotiation.result", "rejected");
             recordNegotiationResult(parent, rejected, "rejected");
             observe.log("message", LogSeverity.WARN, "West rejected incomplete diagnosis details", rejected, parent);
-            observe.metric("negotiation.rounds", 1, Map.of("negotiation.id", negotiationId, "negotiation.result", "rejected"));
+            observe.metric("negotiation.rounds", attempt, Map.of("negotiation.id", negotiationId, "negotiation.result", "rejected"));
             observe.metric("negotiation.count", 1, Map.of("negotiation.result", "rejected"));
+            if (attempt < attempts) sleep(NEGOTIATION_RETRY_BACKOFF_MS);
         }
         return result == null ? SendMessageResult.builder().taskState("TASK_STATE_FAILED").failureCode("negotiation.empty").failureMessage("Transport returned no negotiation response").build() : result;
     }
 
     private void recordNegotiationResult(ObservationSpan parent, Map<String, Object> attributes, String result) {
+        Object totalRounds = attributes.get("negotiation.total_rounds");
         try (var scope = parent.makeCurrent()) {
             var span = io.opentelemetry.api.trace.Span.current();
             span.setAttribute("gen_ai.agent.a2at.extension.name", "negotiation-t");
             span.setAttribute("gen_ai.agent.a2at.negotiation.id", String.valueOf(attributes.get("negotiation.id")));
             span.setAttribute("gen_ai.agent.a2at.negotiation.result", result);
-            span.setAttribute("gen_ai.agent.a2at.negotiation.total_rounds", 1L);
+            span.setAttribute("gen_ai.agent.a2at.negotiation.total_rounds",
+                    totalRounds instanceof Number number ? number.longValue() : 1L);
         }
     }
 

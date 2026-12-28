@@ -43,7 +43,7 @@ const files = [
     'views/task-list.jsx', 'views/business-view.jsx', 'views/task-detail.jsx', 'index.jsx',
     'ui/common.jsx', 'ui/dict.jsx', 'ui/metric.jsx', 'ui/inspector.jsx', 'ui/log-tab.jsx', 'ui/logs.jsx',
     'ui/span-tree.jsx', 'ui/trace.jsx', 'ui/topology.jsx', 'ui/charts.jsx', 'ui/finalized-metric-cards.jsx',
-    'ui/metric-views.jsx',
+    'ui/metric-views.jsx', 'ui/anomaly-bar.jsx',
     'lib/format.js', 'lib/net-error.js', 'services/prom-query.js', 'services/obs-api.js', 'services/obs-adapter.js',
     'i18n/index.js',
 ];
@@ -60,7 +60,8 @@ check('every key referenced in source is defined in both dictionaries', undefine
 
 // no message key stays unused (catches keys left behind after a rename).
 // taskType.*, agent.*, metricGroup.* and metricDesc.* are looked up with keys built at runtime, so they are not scanned as literals.
-const dynamicPrefixes = ['taskType.', 'agent.', 'metricGroup.', 'metricDesc.'];
+// rs.anomaly.reason.* is built from the CheckResult reason code in anomaly-bar.jsx.
+const dynamicPrefixes = ['taskType.', 'agent.', 'metricGroup.', 'metricDesc.', 'rs.anomaly.reason.'];
 const unused = zhKeys.filter((k) => !used.has(k) && !dynamicPrefixes.some((p) => k.startsWith(p)));
 check('no unused message keys', unused.length === 0, unused.join(', '));
 

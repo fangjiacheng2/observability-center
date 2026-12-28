@@ -26,8 +26,9 @@ param(
     [string]$Action = '',
     [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a', 'all')]
     [string]$Scenario = 'complaint',
-    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed', 'token-spike', 'duration-slow')]
+    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed', 'token-spike', 'duration-slow', 'negotiation-retry')]
     [string]$Case = 'success',
+    [int]$RetryTimes = 3,
     [string]$RunId = '',
     [switch]$Simulated,
     [switch]$EnableTelemetry,
@@ -224,6 +225,7 @@ function Start-DemoRoles([string]$TargetScenario, [string]$TargetCase, [string]$
                     '-cp', $classPath,
                     "-Ddemo.role=$($role.role)",
                     "-Ddemo.case=$TargetCase",
+                    "-Ddemo.retry.times=$RetryTimes",
                     "-Ddemo.scenario=$TargetScenario",
                     "-Ddemo.run.id=$TargetRunId",
                     "-Ddemo.metrics.isolated=$TelemetryEnabled",
@@ -344,7 +346,12 @@ function Test-MultiprocessReport([string]$TargetScenario, [string]$TargetCase, [
     $westRecords = @($roleReports | Where-Object { $_.role -eq 'west' } | ForEach-Object { $_.agentRecords })
     $eastRecords = @($roleReports | Where-Object { $_.role -eq 'east' } | ForEach-Object { $_.agentRecords })
     $waimoRecords = @($roleReports | Where-Object { $_.role -eq 'waimo' } | ForEach-Object { $_.agentRecords })
-    if ($TargetScenario -eq 'complaint' -and (@($transportRecords | Where-Object { $_.skill -eq 'Information Negotiation' -and $_.status -eq 'completed' }).Count -ne 1 -or $transportRecords.Count -ne 1)) {
+    if ($TargetScenario -eq 'complaint' -and $TargetCase -eq 'negotiation-retry') {
+        $negotiationRecords = @($transportRecords | Where-Object { $_.skill -eq 'Information Negotiation' })
+        if ($negotiationRecords.Count -ne $RetryTimes -or @($negotiationRecords | Where-Object { $_.status -eq 'failed' -and $_.errorCode -eq 'negotiation.missing_info' }).Count -ne $RetryTimes) {
+            $failures.Add("expected $RetryTimes failed information negotiation requests, got $($negotiationRecords.Count)")
+        }
+    } elseif ($TargetScenario -eq 'complaint' -and (@($transportRecords | Where-Object { $_.skill -eq 'Information Negotiation' -and $_.status -eq 'completed' }).Count -ne 1 -or $transportRecords.Count -ne 1)) {
         $failures.Add('Transport did not receive exactly one information negotiation request')
     }
 
@@ -388,6 +395,13 @@ function Test-MultiprocessReport([string]$TargetScenario, [string]$TargetCase, [
         if (-not ($history.step -contains '投诉诊断处置')) { $failures.Add('failed dispatch step is missing') }
         if ($history.step -contains '投诉报结' -or $history.step -contains '人工修复') { $failures.Add('downstream steps ran after authorization denial') }
         if (@($westRecords | Where-Object { $_.step -eq '动网操作授权' -and $_.status -eq 'failed' -and $_.errorCode -eq 'authorization.denied' }).Count -ne 1) { $failures.Add('Selected OMC authorization denial record is missing') }
+    } elseif ($TargetCase -eq 'negotiation-retry') {
+        if ($report.success) { $failures.Add('negotiation-retry case unexpectedly succeeded') }
+        if ($history.Count -ne 5) { $failures.Add("expected 5 history entries, got $($history.Count)") }
+        if (-not ($history.step -contains '投诉诊断处置')) { $failures.Add('failed dispatch step is missing') }
+        if ($history.step -contains '投诉报结' -or $history.step -contains '人工修复') { $failures.Add('downstream steps ran after negotiation retries failed') }
+        if (@($westRecords | Where-Object { $_.step -eq '双侧根因定位' -and $_.status -eq 'failed' -and $_.errorCode -eq 'negotiation.failed' }).Count -ne 1) { $failures.Add('West negotiation failure record is missing') }
+        if (@($westRecords | Where-Object { $_.step -eq '授权校验' -or $_.step -eq '抢通执行' }).Count -gt 0) { $failures.Add('Authorization or repair ran after negotiation failed') }
     } else {
         if ($report.success -or $history.Count -ne 5 -or $history.step -contains '投诉报结') { $failures.Add('diagnosis-failed workflow state invalid') }
         if (@($westRecords | Where-Object { $_.step -eq '双侧根因定位' -and $_.status -eq 'failed' -and $_.errorCode -eq 'diagnosis.unavailable' }).Count -ne 1) { $failures.Add('West diagnosis failure record missing') }

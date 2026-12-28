@@ -5,17 +5,29 @@ import { fmtMs } from '../lib/format';
 const fmtInt = (n) => Math.round(n).toLocaleString('zh-CN');
 
 /** 检测项名（buildChecks 的 id → i18n）。 */
-const CHECK_NAME = { structure: 'rs.anomaly.symStructure', duration: 'rs.anomaly.symDuration', token: 'rs.anomaly.symToken' };
+const CHECK_NAME = {
+    structure: 'rs.anomaly.symStructure',
+    sequence: 'rs.anomaly.symSequence',
+    duration: 'rs.anomaly.symDuration',
+    token: 'rs.anomaly.symToken',
+};
 
 /** 事实句（带数字可追问到字段）。正常/异常共用同一模板（token 倍数 / 耗时分位，
  *  仅数值不同）；结构完整性正常态无 facts，用 allPass 固定句。 */
 function factOf(a) {
     if (a.type === 'partial-completion') return t('rs.anomaly.partial', { step: a.step });
+    if (a.type === 'message-sequence') return t('rs.anomaly.sequenceNormal', { pairs: a.pairs });
+    if (a.type === 'ineffective-retry') {
+        const params = { requester: a.requester, responder: a.responder, count: a.count, code: a.failureCode };
+        return t(!a.sameBody ? 'rs.anomaly.retryTask'
+            : (a.failureCode ? 'rs.anomaly.retrySame' : 'rs.anomaly.retryVaried'), params);
+    }
     if (a.type === 'token-usage') return t('rs.anomaly.token', { total: fmtInt(a.total), x: a.multiple.toFixed(1) });
     return t('rs.anomaly.duration', { ms: fmtMs(a.ms), pct: Math.round((1 - a.share) * 100) });
 }
 
-const locateTitleKeyOf = (a) => (a.type === 'partial-completion' ? 'rs.anomaly.locateTitle' : 'rs.anomaly.locateMetricTitle');
+const locateTitleKeyOf = (a) => (a.type === 'partial-completion' ? 'rs.anomaly.locateTitle'
+    : (a.type === 'ineffective-retry' ? 'rs.anomaly.locateTraceTitle' : 'rs.anomaly.locateMetricTitle'));
 
 /** 逐项行：状态图标 + 项名 + 事实句（skipped 显示问号，悬停给未检测原因）+ 定位（仅 abnormal）。 */
 function checkRow(check, onLocate) {
