@@ -17,15 +17,15 @@ SPDX-License-Identifier: Apache-2.0
    under the License.
 -->
 
-# Observation Center Development Guide
+# Observability Center Development Guide
 
 ## 1. Feature Introduction
 
-This guide targets engineers working on the Observation Center plugin. It
+This guide targets engineers working on the Observability Center plugin. It
 covers the code layering, data flow, extension points (runtime configuration,
 metric cards, mock data), and testing. For the plugin's purpose and interface
-contract see the [User Guide](./Observation%20Center%20User%20Guide.md) and
-[API Reference](./Observation%20Center%20API%20Reference.md).
+contract see the [User Guide](./Observability%20Center%20User%20Guide.md) and
+[API Reference](./Observability%20Center%20API%20Reference.md).
 
 The three structural facts that most affect development:
 
@@ -176,7 +176,7 @@ To add a configuration item (say `retry`):
    `runtime-config.json` flows into normalize).
 
 The merge order (later wins) is the priority table in
-[User Guide](./Observation%20Center%20User%20Guide.md) 2.3; an empty-string
+[User Guide](./Observability%20Center%20User%20Guide.md) 2.3; an empty-string
 `baseUrl` means "same origin" only for sources with `allowEmptyBaseUrl` (query
 parameters / global variables / the config file) — whitespace-only is invalid.
 The full semantics are documented in `normalize()`'s comments.
@@ -250,7 +250,7 @@ real interface — the source of truth for adapter unit tests and the API
 documentation. When the query-service response shape changes, update the
 snapshot first, then the adapter and tests (and sync the measured conventions
 into Appendix B of the
-[API Reference](./Observation%20Center%20API%20Reference.md)).
+[API Reference](./Observability%20Center%20API%20Reference.md)).
 
 ## 5. FAQ
 

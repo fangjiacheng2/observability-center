@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
    under the License.
 -->
 
-# Observation Center Build and Deployment
+# Observability Center Build and Deployment
 
 ## 1. Scope and Artifacts
 
@@ -79,7 +79,7 @@ plugin file needs changing.
 
 | Check | Expected |
 |---|---|
-| Menu | The portal header shows the "Observation Center" parent menu (order 7) with "Observation Center" and "Third-party Observability" children |
+| Menu | The portal header shows the "Observability Center" parent menu (order 7) with "Observability Center" and "Third-party Observability" children |
 | Data-source badge | Configured → "查询服务 · 实时" (query service · live); not configured → "模拟数据 · SDK 存储形态" (mock data · SDK storage shape) |
 | List page | Task list and summary cards render |
 | Third-party observability | Three cards (Langfuse / Grafana / Prometheus), all "ready" |
@@ -108,15 +108,15 @@ artifacts change**:
 
 Ad-hoc overrides need no file change: URL parameters (`?obsApi=<host>`) or a
 portal-injected global (`window.__OPENAN_OBS_API__`) take higher priority —
-see [User Guide](./Observation%20Center%20User%20Guide.md) 2.3.
+see [User Guide](./Observability%20Center%20User%20Guide.md) 2.3.
 
 ## 4. Troubleshooting
 
 | Symptom | Investigation |
 |---|---|
-| No "Observation Center" menu in the portal | Were the artifacts copied to `plugins/observation-center/`? Does the portal's `bundled-plugins.json` contain the registration? Any plugin loading errors in the browser console (404 / UMD execution error)? |
+| No "Observability Center" menu in the portal | Were the artifacts copied to `plugins/observation-center/`? Does the portal's `bundled-plugins.json` contain the registration? Any plugin loading errors in the browser console (404 / UMD execution error)? |
 | Badge shows mock data but integration is expected | Is `runtime-config.json` next to `index.js`? Is `obsApi.baseUrl` omitted / whitespace? Is the file valid JSON (parse failures count as not integrated)? |
 | Badge shows "查询服务 · 连接失败" (connection failed) | Hover the badge for the reason; invalid certificates (`ERR_CERT_DATE_INVALID` etc.) can only be fixed by renewing server-side; CORS blocks require the query service to allow the portal origin; unreachable network means checking the service and firewalls |
 | List has data but metric cards say expired | Prometheus metrics are retained for 48 h; expiry is the expected degraded state (Trace / Log remain queryable); run a task again to refresh metrics |
 | List has data but the detail opens empty | That run has no traceId (storage-transient); no fallback by design |
-| Third-party cards won't open / wrong address | Default addresses are listed in [User Guide](./Observation%20Center%20User%20Guide.md) 2.3; verify an override with the matching `window.__OPENAN_OBSERVATION_*_URL__` global |
+| Third-party cards won't open / wrong address | Default addresses are listed in [User Guide](./Observability%20Center%20User%20Guide.md) 2.3; verify an override with the matching `window.__OPENAN_OBSERVATION_*_URL__` global |

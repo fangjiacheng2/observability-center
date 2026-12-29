@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
    under the License.
 -->
 
-# OpenAN Portal Plugin: Observation Center
+# OpenAN Portal Plugin: Observability Center
 
 <p align="center">
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/react-18-blue.svg" alt="React"></a>
@@ -37,7 +37,7 @@ SPDX-License-Identifier: Apache-2.0
 
 ## Overview
 
-The Observation Center is the OpenAN Portal's observability plugin. It observes
+The Observability Center is the OpenAN Portal's observability plugin. It observes
 multi-agent collaboration through **collaboration task traces**:
 
 - **Task traces**: collaboration task list (summary cards / search / status
@@ -58,11 +58,11 @@ config file, **neither code nor build artifacts change**.
 
 | Menu | Route | Content |
 |---|---|---|
-| Observation Center (order 7) | `/observation` | Collaboration task trace list (default view) → task detail |
+| Observability Center (order 7) | `/observation` | Collaboration task trace list (default view) → task detail |
 | Third-party Observability (order 8) | `/observation/third-party` | Three component cards: Langfuse / Grafana / Prometheus |
 
 The two menu items collapse into one parent menu in the portal header via
-`group: "Observation Center"`; the plugin bundle registers both Chinese and
+`group: "Observability Center"`; the plugin bundle registers both Chinese and
 English labels into the portal i18n at load time.
 
 ## Features
@@ -114,7 +114,7 @@ portal host and are not bundled.
 
 | Check | Expected |
 |---|---|
-| Plugin loading | The "Observation Center" parent menu appears in the portal header |
+| Plugin loading | The "Observability Center" parent menu appears in the portal header |
 | Data source | With no query service configured, the toolbar badge reads "模拟数据 · SDK 存储形态" (mock data · SDK storage shape) |
 | Detail page | Opening any task renders the topology plus the four tabs |
 
@@ -167,7 +167,7 @@ reverse proxy); a non-empty value means a direct connection. A direct browser
 connection requires a **valid server certificate** and **CORS allowing the
 portal origin** — certificate problems can only be fixed server-side; the
 frontend cannot bypass them. See the
-[User Guide](docs/en/Observation%20Center%20User%20Guide.md) for details.
+[User Guide](docs/en/Observability%20Center%20User%20Guide.md) for details.
 
 ### Third-party component addresses
 
@@ -185,10 +185,10 @@ Clicking a card opens the corresponding self-hosted site in a new tab; the
 | Document | Description |
 |---|---|
 | [Overall Design (Chinese)](docs/DESIGN.md) | Architecture, data flow, and key design decisions |
-| [User Guide](docs/en/Observation%20Center%20User%20Guide.md) | Features, startup, runtime configuration, operating steps, FAQ |
-| [API Reference](docs/en/Observation%20Center%20API%20Reference.md) | Query-service interface contract, response formats, dictionary appendix of 17 Metric signals |
-| [Development Guide](docs/en/Observation%20Center%20Development%20Guide.md) | Code layering, measured adapter conventions, mock data, tests |
-| [Build and Deployment](docs/en/Observation%20Center%20Build%20and%20Deployment.md) | Build artifacts, portal integration, environment switching, troubleshooting |
+| [User Guide](docs/en/Observability%20Center%20User%20Guide.md) | Features, startup, runtime configuration, operating steps, FAQ |
+| [API Reference](docs/en/Observability%20Center%20API%20Reference.md) | Query-service interface contract, response formats, dictionary appendix of 17 Metric signals |
+| [Development Guide](docs/en/Observability%20Center%20Development%20Guide.md) | Code layering, measured adapter conventions, mock data, tests |
+| [Build and Deployment](docs/en/Observability%20Center%20Build%20and%20Deployment.md) | Build artifacts, portal integration, environment switching, troubleshooting |
 | [MAINTAINERS.md](MAINTAINERS.md) | Maintainer list |
 
 > Chinese documentation: [README_zh.md](README_zh.md) and [docs/zh/](docs/zh/).

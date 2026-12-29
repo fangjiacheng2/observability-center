@@ -17,13 +17,13 @@ SPDX-License-Identifier: Apache-2.0
    under the License.
 -->
 
-# Observation Center User Guide
+# Observability Center User Guide
 
 ## 1. Feature Introduction
 
 ### 1.1 Application Scenarios
 
-The Observation Center targets **runtime observation of multi-agent
+The Observability Center targets **runtime observation of multi-agent
 collaboration systems** and answers four kinds of questions:
 
 - **What happened in this collaboration task**: which agents participated, which
@@ -42,7 +42,7 @@ intervention).
 
 ### 1.2 Capability Scope
 
-The Observation Center is **observation only (read-only)**:
+The Observability Center is **observation only (read-only)**:
 
 - It displays Trace / Log / Metric data returned by the query service plus
   derived statistics;
@@ -124,8 +124,8 @@ testing, the openan-portal project's
 `portal/public/plugins/observation-center/`), start the portal dev server, and
 open the portal address in a browser.
 
-Verification: the "Observation Center" parent menu appears in the top
-navigation, with "Observation Center" and "Third-party Observability" as child
+Verification: the "Observability Center" parent menu appears in the top
+navigation, with "Observability Center" and "Third-party Observability" as child
 entries.
 
 ### 2.3 Runtime Configuration
@@ -218,7 +218,7 @@ Log tabs:
 17 Metric signals in total; the definition of each signal (OTel name,
 Prometheus series base name, type, unit, meaning, attribute details) is
 available in the detail page's Signal Dictionary tab or in
-[Appendix A of the API Reference](./Observation%20Center%20API%20Reference.md).
+[Appendix A of the API Reference](./Observability%20Center%20API%20Reference.md).
 
 ### 3.3 Usage Limitations
 
@@ -241,9 +241,9 @@ available in the detail page's Signal Dictionary tab or in
 
 ### 3.4 Operating Steps
 
-#### Step 1: Enter the Observation Center
+#### Step 1: Enter the Observability Center
 
-Top navigation → "Observation Center" parent menu → "Observation Center" child
+Top navigation → "Observability Center" parent menu → "Observability Center" child
 menu (route `/observation`), landing on the collaboration task trace list.
 
 #### Step 2: Collaboration task list (period dashboard + execution list)
@@ -339,7 +339,7 @@ rendered font size is also ≥ 12px).
 
 #### Step 4: Third-party observability
 
-"Observation Center" parent menu → "Third-party Observability" child menu
+"Observability Center" parent menu → "Third-party Observability" child menu
 (route `/observation/third-party`). Three component cards (Langfuse / Grafana
 / Prometheus, all "ready"): clicking a card opens the corresponding
 self-hosted site **in a new tab** (default addresses and overrides in 2.3);
@@ -365,7 +365,7 @@ specific hints. Common causes:
 - **Network unreachable / service down**: check the query-service process and
   security groups / firewalls.
 
-### 4.3 The "Observation Center" menu is missing in the portal?
+### 4.3 The "Observability Center" menu is missing in the portal?
 
 Check in order: plugin artifacts copied to the portal's
 `plugins/observation-center/`; the portal's `bundled-plugins.json` contains the

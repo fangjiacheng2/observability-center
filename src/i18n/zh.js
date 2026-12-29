@@ -48,7 +48,7 @@ export const zh = {
 
     /* ── 顶部工具栏 ── */
     'toolbar.title': '观测中心',
-    'toolbar.subtitle': 'Collaboration Task Traces · Observation Center',
+    'toolbar.subtitle': 'Collaboration Task Traces · Observability Center',
     'toolbar.refresh': '刷新数据',
     'toolbar.refreshTitle': '重新拉取协作任务数据',
     'toolbar.source.connecting': '正在连接数据源…',

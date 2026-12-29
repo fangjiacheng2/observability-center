@@ -2,11 +2,11 @@
 
 export const MENU_LABELS = {
     en: {
-        'Observation Center': 'Observation Center',
+        'Observability Center': 'Observability Center',
         'Third-party Observability': 'Third-party Observability',
     },
     zh: {
-        'Observation Center': '可观测中心',
+        'Observability Center': '可观测中心',
         'Third-party Observability': '三方可观测',
     },
 };

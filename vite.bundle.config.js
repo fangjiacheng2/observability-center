@@ -1,5 +1,5 @@
 /**
- * OpenAN Portal plugin bundle build for the Observation Center (观测中心).
+ * OpenAN Portal plugin bundle build for the Observability Center (观测中心).
  *
  * Output (dist-plugin/):
  *   index.js              ← UMD, sets window.__OPENAN_PLUGIN__observation_center

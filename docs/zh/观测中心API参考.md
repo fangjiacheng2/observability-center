@@ -610,8 +610,8 @@ Metric 页签挂载后改用快照请求（整页 1 个请求取代每卡 1 个�
 
 | 路由 | menuId | 菜单（labelKey） | order | 说明 |
 |---|---|---|---|---|
-| `/observation` | `metrics-observation` | `Observation Center`（可观测中心） | 7 | 列表 + 详情 |
+| `/observation` | `metrics-observation` | `Observability Center`（可观测中心） | 7 | 列表 + 详情 |
 | `/observation/third-party` | `third-party-observability` | `Third-party Observability`（三方可观测） | 8 | 三方组件卡片（`componentExport: ThirdPartyObservability`） |
 
-两个菜单项通过 `group: "Observation Center"` 折叠为门户 Header 的一个父菜单；
+两个菜单项通过 `group: "Observability Center"` 折叠为门户 Header 的一个父菜单；
 bundle 加载时把中英文文案注册进门户 i18n。
