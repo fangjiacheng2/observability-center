@@ -14,8 +14,10 @@
  * 与 judgeDurationTail（duration 尾部分位）纯函数；两账相加的取数拼装在
  * hooks/useAnomalyBaseline（两账口径注释在那里）。
  *
- * A2A 消息序列判读（P2，docs/异常轨迹.md §4.4）：judgeMessageSequence 同步纯函数，
- * 读 task.trace.spans 的 A2A 消息 span，本期只判无效重试（同键消息对全部失败且 ≥ 2 次）。
+ * A2A 消息序列判读（P2，docs/异常轨迹.md §4.4）：两个同步纯函数读 task.trace.spans 的
+ * A2A 消息 span，共用同一套消息配对。judgeMessageSequence 判无效重试（同一请求全部失败
+ * 且 ≥ 2 次）；judgeRepeatLoop 判重复循环（同一父节点下的调用路径重复 ≥ 3 次，且各次
+ * 出现的业务目标与应答都相同）。两者是摘要条上各自独立的检测项，可同时报出。
  *
  * 判定函数返回 CheckResult（逐项展示口径，正常项也带数值）：
  *   null                        → 不参与该项（仅 detectAnomalies 的 psop 缺失，摘要条整体门槛）
@@ -97,16 +99,24 @@ export function judgeDurationTail(buckets, value) {
 
 /** 判无效重试所需的最少失败次数。 */
 export const RETRY_FAIL_MIN = 2;
+/** 重复路径至少出现几次才报重复循环；正常 run 里同一父节点下对同一对象的调用最多 2 次。 */
+export const REPEAT_LOOP_MIN = 3;
 
 const A2A = {
     messageId: 'gen_ai.agent.a2a.message_id',
     operation: 'gen_ai.agent.a2a.operation.name',
     extension: 'gen_ai.agent.a2at.extension.name',
+    authorizationStage: 'gen_ai.agent.a2at.authorization.stage',
     agent: 'gen_ai.agent.name',
     request: 'gen_ai.agent.a2a.request',
     response: 'gen_ai.agent.a2a.response',
     taskId: 'gen_ai.agent.a2a.task_id',
     errorType: 'error.type',
+    stepName: 'gen_ai.agent.a2at.workflow.step.name',
+    taskType: 'gen_ai.agent.a2at.task.type',
+    taskObject: 'gen_ai.agent.a2at.task.object',
+    inputTokens: 'gen_ai.usage.input_tokens',
+    outputTokens: 'gen_ai.usage.output_tokens',
 };
 
 /** 流式消息的子 span（*-event / *-end）与父 span 共享 message_id，不是独立的一次调用。 */
@@ -149,8 +159,27 @@ function fingerprintOf(span) {
     const list = Array.isArray(parts) ? parts : [];
     const normalized = list.map(normalizePart);
     if (!list.length || normalized.some((p) => p === null)) return { comparable: false, value: '' };
-    const stage = span.tags?.['authorization.stage'];
+    const stage = span.tags?.[A2A.authorizationStage];
     return { comparable: true, value: `${stage ? `[${stage}]` : ''}${normalized.join('|')}` };
+}
+
+/**
+ * 应答指纹：任务状态 + 失败码 + 应答正文各 Part 规范化后拼接。应答里的 task.id、contextId、
+ * 时间戳、messageId 每次都不同，不参与比较。返回 null 表示无法比较（应答不是合法 JSON，
+ * 或正文含不可比较的 Part），这类调用不按「应答相同」处理。
+ */
+function responseFingerprintOf(lead) {
+    let status;
+    try {
+        status = JSON.parse(lead.tags?.[A2A.response])?.task?.status;
+    } catch {
+        status = undefined;
+    }
+    if (!status || typeof status !== 'object') return null;
+    const list = Array.isArray(status.message?.parts) ? status.message.parts : [];
+    const normalized = list.map(normalizePart);
+    if (normalized.some((p) => p === null)) return null;
+    return `${status.state || ''}#${lead.tags?.[A2A.errorType] || ''}#${normalized.join('|')}`;
 }
 
 /** 消息对：同一 message_id 的 CLIENT 与 SERVER span，代表一次调用。 */
@@ -183,57 +212,197 @@ function failedState(span) {
     return { failed: state === 'TASK_STATE_FAILED', failureCode: '' };
 }
 
+/** 组内请求全部可比较且指纹一致（才能说「原样」）。 */
+const sameBodyOf = (g) => g.every((p) => p.fingerprint.comparable)
+    && new Set(g.map((p) => p.fingerprint.value)).size === 1;
+
 /**
- * A2A 消息序列判读（本期只判无效重试）。
- * 聚组：公共前提（请求方 + 响应方 + 操作 + 扩展一致）之下，SERVER task_id 相同，
- * 或请求正文可比较且指纹相同。
- * 判定：一组消息对全部失败且不少于 RETRY_FAIL_MIN 次 → 无效重试。先失败后成功的不报
- * （详情页只看结局），重复循环本期不判。
- * CheckResult：skipped = trace 里没有 A2A 消息 span；normal = 无命中（facts 带消息对数）；
- * abnormal = fact { type: 'ineffective-retry', requester, responder, count, failureCode,
- * sameBody }，failureCode 为空表示失败码各异，sameBody=false 表示按 task_id 聚组。
+ * 是否同一个业务目标的同一种调用：请求方、响应方、操作、扩展一致，任务类型与任务对象一致。
+ * task.type / task.object 只有任务类消息携带：两边都没有视为相同，一边有一边没有视为不同。
  */
-export function judgeMessageSequence(task) {
+const sameGoal = (p, q) => p.goalKey === q.goalKey;
+
+/** 路径的一次出现的签名：各位置调用的业务目标 + 应答指纹。任一调用的应答无法比较时返回 null。 */
+const signatureOf = (occurrence) => (occurrence.some((c) => c.responseFingerprint === null)
+    ? null : occurrence.map((c) => `${c.goalKey}#${c.responseFingerprint}`).join(' ; '));
+
+/**
+ * 重复循环（docs/异常轨迹.md §4.4）：先找重复路径，再判断业务目标与状态。
+ *  1. 按请求方父节点（CLIENT span 的 parentSpanId）把调用归到各个步骤下，步骤内按时间排序；
+ *     父子关系缺失的调用不参与。
+ *  2. 找重复路径，只看结构：长度 1 的路径（同一个调用）或长度 2 的路径（相邻两个不同调用
+ *     组成的片段）出现 REPEAT_LOOP_MIN 次及以上。
+ *  3. 后续判断：把路径的各次出现对齐比较，相同位置上的调用业务目标相同且应答指纹相同的
+ *     出现达到 REPEAT_LOOP_MIN 次及以上才报。
+ *  4. 向前后扩展路径（extendPath）。
+ * 多处满足时取重复次数最多的；次数相同时取路径更长的；仍相同时取在时间上最先出现的。
+ * 返回 { path, occurrences, step }：path 是路径里的调用（取时间上最先的一次出现），
+ * occurrences 是各次出现（每次出现是一个调用数组），step 是所属步骤名；未命中返回 null。
+ */
+function findRepeatLoop(pairs) {
+    const byParent = new Map();
+    for (const p of pairs) {
+        if (!p.clientParentId) continue;
+        const bucket = byParent.get(p.clientParentId);
+        if (bucket) bucket.push(p);
+        else byParent.set(p.clientParentId, [p]);
+    }
+
+    const structureOf = (c) => JSON.stringify([c.requester, c.responder, c.operation, c.extension]);
+    let best = null;
+    const better = (a) => !best || a.repeats > best.repeats
+        || (a.repeats === best.repeats && a.path.length > best.path.length)
+        || (a.repeats === best.repeats && a.path.length === best.path.length && a.start < best.start);
+
+    for (const bucket of byParent.values()) {
+        const seq = [...bucket].sort((a, b) => a.startNs - b.startNs);
+        for (const length of [1, 2]) {
+            const byPath = new Map();
+            for (let i = 0; i + length <= seq.length; i++) {
+                const occurrence = seq.slice(i, i + length);
+                if (new Set(occurrence.map(structureOf)).size < length) continue; // 片段内的调用必须各不相同
+                const key = occurrence.map(structureOf).join(' => ');
+                const starts = byPath.get(key);
+                if (starts) starts.push(i);
+                else byPath.set(key, [i]);
+            }
+            for (const starts of byPath.values()) {
+                if (starts.length < REPEAT_LOOP_MIN) continue;
+                const bySignature = new Map();
+                for (const s of starts) {
+                    const signature = signatureOf(seq.slice(s, s + length));
+                    if (signature === null) continue;
+                    const group = bySignature.get(signature);
+                    if (group) group.push(s);
+                    else bySignature.set(signature, [s]);
+                }
+                for (const same of bySignature.values()) {
+                    if (same.length < REPEAT_LOOP_MIN) continue;
+                    const { front, back } = extendPath(seq, same, length);
+                    const candidate = {
+                        repeats: same.length,
+                        start: same[0] - front,
+                        path: seq.slice(same[0] - front, same[0] + length + back),
+                    };
+                    if (better(candidate)) best = { ...candidate, seq, starts: same, length, front, back };
+                }
+            }
+        }
+    }
+    if (!best) return null;
+    const size = (s) => best.seq.slice(s - best.front, s + best.length + best.back);
+    return { path: best.path, occurrences: best.starts.map(size), step: best.path[0].step };
+}
+
+/**
+ * 向前后扩展重复路径：每次出现的前一个 / 后一个调用存在，各次出现对齐位置上的业务目标与
+ * 应答都相同，并且扩展后各次出现互不重叠。返回 { front, back } = 向前、向后各扩展了几位。
+ */
+function extendPath(seq, starts, length) {
+    let front = 0;
+    let back = 0;
+    // 相邻两次出现的起点间距的最小值减去路径长度 = 两端一共还能扩展的位数
+    const room = Math.min(...starts.slice(1).map((s, i) => s - starts[i])) - length;
+    const sameAt = (offset) => {
+        const lead = seq[starts[0] + offset];
+        if (!lead || signatureOf([lead]) === null) return false;
+        return starts.every((s) => {
+            const c = seq[s + offset];
+            return c && signatureOf([c]) === signatureOf([lead]);
+        });
+    };
+    while (front + back < room && sameAt(-front - 1)) front += 1;
+    while (front + back < room && sameAt(length + back)) back += 1;
+    return { front, back };
+}
+
+/** 请求方消息 span 所在的步骤名：沿 parentSpanId 上溯到第一个步骤 span。 */
+function enclosingStepName(span, byId) {
+    for (let cur = span; cur; cur = byId.get(cur.parentSpanId)) {
+        if (/^(?:a2at\.)?step\./.test(cur.operationName || '')) {
+            return cur.tags?.[A2A.stepName] || cur.operationName;
+        }
+    }
+    return '';
+}
+
+/**
+ * 消息序列的前半部分，无效重试与重复循环共用：消息配对 → 提炼特征 → 聚组。
+ * 聚组：同一个业务目标的同一种调用（见 sameGoal）之下，SERVER task_id 相同，
+ * 或请求正文可比较且指纹相同。
+ * 返回 { pairs, groups }；trace 里没有 A2A 消息 span 时返回 null。
+ */
+function sequenceGroups(task) {
     const spans = Array.isArray(task?.trace?.spans) ? task.trace.spans : [];
+    const byId = new Map(spans.map((s) => [s.spanID, s]));
     const pairs = messagePairs(spans).map((pair) => {
         const lead = pair.server || pair.client;
         const sender = pair.client || pair.server;
         const state = failedState(pair.server || pair.client);
+        const attr = (key) => lead.tags?.[key] || sender.tags?.[key] || '';
+        const requester = sender.tags?.[A2A.agent] || sender.service || '';
+        const responder = pair.server?.tags?.[A2A.agent] || pair.server?.service || '';
+        const operation = sender.tags?.[A2A.operation] || sender.operationName || '';
+        const extension = lead.tags?.[A2A.extension] || '';
         return {
-            requester: sender.tags?.[A2A.agent] || sender.service || '',
-            responder: pair.server?.tags?.[A2A.agent] || pair.server?.service || '',
-            operation: sender.tags?.[A2A.operation] || sender.operationName || '',
-            extension: lead.tags?.[A2A.extension] || '',
+            requester,
+            responder,
+            operation,
+            extension,
+            // 业务目标 = 结构 + 任务类型 + 任务对象；两次调用是否同一个业务目标直接比较它
+            goalKey: JSON.stringify([requester, responder, operation, extension, attr(A2A.taskType), attr(A2A.taskObject)]),
             taskId: lead.tags?.[A2A.taskId] || '',
             fingerprint: fingerprintOf(lead),
+            responseFingerprint: responseFingerprintOf(lead),
+            clientParentId: pair.client?.parentSpanId || '',
+            step: pair.client ? enclosingStepName(pair.client, byId) : '',
+            startNs: sender.startNs || 0,
+            tokens: [pair.client, pair.server].reduce((sum, s) => sum
+                + (Number(s?.tags?.[A2A.inputTokens]) || 0) + (Number(s?.tags?.[A2A.outputTokens]) || 0), 0),
+            durationMs: pair.client?.durationMs || 0,
             ...state,
         };
     });
-    if (!pairs.length) return { status: 'skipped', reason: 'no-a2a-message', facts: [] };
+    if (!pairs.length) return null;
 
     // 强锚任一命中即入组：SERVER task_id 相同，或请求正文可比较且指纹相同。
     // 失败重试每次是新 task，只靠正文锚聚到一起；多轮会话正文各不相同，只靠 task 锚。
     const groups = [];
     for (const p of pairs) {
-        const samePeer = (q) => q.requester === p.requester && q.responder === p.responder
-            && q.operation === p.operation && q.extension === p.extension;
         const sameTask = (q) => !!p.taskId && q.taskId === p.taskId;
         const sameBody = (q) => p.fingerprint.comparable && q.fingerprint.comparable
             && q.fingerprint.value === p.fingerprint.value;
-        const group = groups.find((g) => g.some((q) => samePeer(q) && (sameTask(q) || sameBody(q))));
+        const group = groups.find((g) => g.some((q) => sameGoal(p, q) && (sameTask(q) || sameBody(q))));
         if (group) group.push(p);
         else groups.push([p]);
     }
 
-    const hit = groups
+    return { pairs, groups };
+}
+
+/** trace 里没有 A2A 消息 span 时，两个判定共用的未检测结果。 */
+const noA2aMessage = () => ({ status: 'skipped', reason: 'no-a2a-message', facts: [] });
+
+/**
+ * 无效重试：一组消息对全部失败且不少于 RETRY_FAIL_MIN 次（同一请求：业务目标相同，
+ * 见 sameGoal，且 task_id 相同或请求正文相同）。先失败后成功的不报（详情页只看结局）。
+ * CheckResult：skipped = trace 里没有 A2A 消息 span；normal = 无命中（facts 带消息对数）；
+ * abnormal = fact { type: 'ineffective-retry', requester, responder, count, failureCode,
+ * sameBody }，failureCode 为空表示失败码各异，sameBody=false 表示按 task_id 聚组。
+ */
+export function judgeMessageSequence(task) {
+    const seq = sequenceGroups(task);
+    if (!seq) return noA2aMessage();
+
+    // 多组都满足时取次数最多的一组
+    const hit = seq.groups
         .filter((g) => g.length >= RETRY_FAIL_MIN && g.every((p) => p.failed))
         .sort((a, b) => b.length - a.length)[0];
-    if (!hit) return { status: 'normal', facts: [{ type: 'message-sequence', pairs: pairs.length }] };
+    if (!hit) return { status: 'normal', facts: [{ type: 'message-sequence', pairs: seq.pairs.length }] };
 
     const codes = new Set(hit.map((p) => p.failureCode));
-    const bodies = new Set(hit.map((p) => p.fingerprint.value));
     // 组内请求全部可比较且指纹一致，才能说「原样重试」
-    const sameBody = hit.every((p) => p.fingerprint.comparable) && bodies.size === 1;
+    const sameBody = sameBodyOf(hit);
     return {
         status: 'abnormal',
         facts: [{
@@ -248,6 +417,34 @@ export function judgeMessageSequence(task) {
     };
 }
 
+/**
+ * 重复循环（见 findRepeatLoop）。与无效重试是各自独立的检测项，可以同时报出。
+ * CheckResult：skipped = trace 里没有 A2A 消息 span；normal = 未命中（facts 为空，界面显示固定句）；
+ * abnormal = fact { type: 'repeated-loop', step, repeats, path: [{ requester, responder }],
+ * tokens, durationMs }：path 是重复的调用路径，repeats 是重复次数，tokens / durationMs 是
+ * 各次出现的调用合计，只用于事实句。
+ */
+export function judgeRepeatLoop(task) {
+    const seq = sequenceGroups(task);
+    if (!seq) return noA2aMessage();
+
+    const loop = findRepeatLoop(seq.pairs);
+    if (!loop) return { status: 'normal', facts: [] };
+
+    const calls = loop.occurrences.flat();
+    return {
+        status: 'abnormal',
+        facts: [{
+            type: 'repeated-loop',
+            step: loop.step,
+            repeats: loop.occurrences.length,
+            path: loop.path.map((c) => ({ requester: c.requester, responder: c.responder })),
+            tokens: calls.reduce((a, c) => a + c.tokens, 0),
+            durationMs: calls.reduce((a, c) => a + c.durationMs, 0),
+        }],
+    };
+}
+
 /* ---------------- 摘要条逐项组装（PR #140 系合并口径的逐项化重构） ---------------- */
 
 /** 组装逐项检测结果（task-detail 的组装口径，纯函数供单测锚定）。
@@ -256,10 +453,12 @@ export function judgeMessageSequence(task) {
  *                结论被 pending 天然扣住，三态契约防先绿后琥珀跳变）
  *    null      = 未启用（mock 模式，两项 skipped/mock-mode）
  *    { duration, token } = 两路各自 CheckResult（hook 内已把降级转 skipped）
- *  sequence = judgeMessageSequence 输出（同步，与结构项一样不经过 pending）。
+ *  sequence = judgeMessageSequence 输出；loop = judgeRepeatLoop 输出（均为同步，
+ *  与结构项一样不经过 pending）。
  *  返回 null（不渲染摘要条）仅当 structural === null（psop 缺失，无场景匹配）；
- *  其余返回 [{ id, result }]，id ∈ structure | sequence | duration | token（项名由 UI 层 i18n）。 */
-export function buildChecks(structural, baseline, sequence) {
+ *  其余返回 [{ id, result }]，id ∈ structure | sequence | loop | duration | token
+ *  （项名由 UI 层 i18n）。 */
+export function buildChecks(structural, baseline, sequence, loop) {
     if (structural === null) return null;
     const asyncResult = (r) => {
         if (baseline === undefined) return { status: 'pending', facts: [] };
@@ -269,6 +468,7 @@ export function buildChecks(structural, baseline, sequence) {
     return [
         { id: 'structure', result: structural },
         { id: 'sequence', result: sequence },
+        { id: 'loop', result: loop },
         { id: 'duration', result: asyncResult(baseline?.duration) },
         { id: 'token', result: asyncResult(baseline?.token) },
     ];

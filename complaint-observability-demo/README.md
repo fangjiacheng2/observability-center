@@ -174,7 +174,7 @@ bash scripts/linux/demo.sh run --scenario all --run-id demo-batch-001 --telemetr
 
 ### 构造失败记录
 
-原企业专线投诉场景支持三条预设结果；其他 benchmark 场景目前只支持 `success`。
+原企业专线投诉场景支持 8 种预设结果：`success`、`authorization-denied`、`diagnosis-failed`、`token-spike`、`duration-slow`、`negotiation-retry`、`negotiation-loop`、`negotiation-path`；其他 benchmark 场景目前只支持 `success`。
 
 ```powershell
 .\scripts\demo.ps1 run -Scenario complaint -Case authorization-denied -RunId 'demo-denied-001' -EnableTelemetry `
@@ -182,6 +182,14 @@ bash scripts/linux/demo.sh run --scenario all --run-id demo-batch-001 --telemetr
   -ObservabilityVersion '1.0.0' `
   -ObservabilityIntegrationVersion '1.0.0'
 .\scripts\demo.ps1 run -Scenario complaint -Case diagnosis-failed -RunId 'demo-diagnosis-failed-001' -EnableTelemetry `
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
+.\scripts\demo.ps1 run -Scenario complaint -Case negotiation-retry -RunId 'demo-negotiation-retry-001' -EnableTelemetry `
+  -WorkflowEngineVersion '1.0.0' `
+  -ObservabilityVersion '1.0.0' `
+  -ObservabilityIntegrationVersion '1.0.0'
+.\scripts\demo.ps1 run -Scenario complaint -Case negotiation-loop -RetryTimes 3 -RunId 'demo-negotiation-loop-001' -EnableTelemetry `
   -WorkflowEngineVersion '1.0.0' `
   -ObservabilityVersion '1.0.0' `
   -ObservabilityIntegrationVersion '1.0.0'
@@ -193,6 +201,18 @@ bash scripts/linux/demo.sh run --scenario complaint --case diagnosis-failed --ru
 ```
 
 `authorization-denied` 模拟授权拒绝，`diagnosis-failed` 模拟 West 诊断不可用；执行结果预期为业务失败，脚本会核对对应的失败路径。
+
+三个协商类的 case 模拟协商环节的异常，执行结果同样预期为业务失败；`-RetryTimes` 设置协商的次数，默认 3。
+
+- `negotiation-retry`：向 Transport 发出 N 次内容相同的协商请求，全部失败，对应「无效重试」；
+- `negotiation-loop`：Transport 对协商请求返回成功应答，但应答里没有 West 需要的信息，West 原样重发，共 N 次后放弃，对应「重复循环」中的单个调用重复；
+- `negotiation-path`：每轮协商没有得到所需信息后，West 再向 East 查询一次，「协商 → 查询」共交替 N 遍后放弃，对应「重复循环」中的两个调用组成的片段重复。
+
+「无效重试」的判定下限是 2 次，「重复循环」是 3 次；`-RetryTimes` 低于下限时，对应的检测项不会报出。
+
+`token-spike` 和 `duration-slow` 的执行流程与 `success` 相同，分别使 run 级 token 用量达到同类型基线的数倍、把总耗时拉伸到同类型 24h 基线的尾部之外，对应「token 用量」和「耗时分布」两项；运行时把 `-Case` 换成对应的值即可。
+
+`token-spike`、`duration-slow` 和三个协商类 case 目前只能通过 Windows 的 `demo.ps1` 运行，`scripts/linux/demo.sh` 的 case 白名单尚未包含它们。
 
 ### 场景列表
 
