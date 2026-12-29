@@ -90,7 +90,7 @@ src/
 │  ├─ metric-map.js             Catalog name → series base name mapping
 │  │                            (NAME_TO_BASE) + chart data resolution; no longer
 │  │                            consumed by the UI — serves tests and availability checks
-│  ├─ prom-query.js             Metric tab run-level metric snapshot (60 s TTL / 48 h
+│  ├─ prom-query.js             Metric tab run-level metric snapshot (60 s TTL / 1-year
 │  │                            expiry) + fetch functions (fetchMetricHistograms /
 │  │                            fetchMetricSeries / fetchWorkflowWindowHistogram /
 │  │                            fetchWorkflowWindowCounts + countGrid / cascadePool
@@ -225,7 +225,44 @@ The output is committed to git; its diff is the review. SDK upgrade flow:
 `bootstrap.ps1` updates `.vendor` → rerun `npm run gen:catalog` → commit the
 diff.
 
-### 4.5 Testing
+### 4.5 Metric Card Aggregation Rules
+
+Metric cards are rendered by `src/ui/metric-views.jsx`. The four rules below are not
+obvious from the code alone; read them before making changes. The rationale is in
+[DESIGN.md](../DESIGN.md), decisions 10 and 11.
+
+- **Root workflow detection** (`rootWorkflowSpans` in `src/lib/span.js`): a span carrying
+  the `gen_ai.agent.a2at.workflow.name` or `gen_ai.agent.a2at.workflow.id` attribute is a
+  workflow span. The match is by exact attribute name, never by name prefix, because step
+  spans carry `workflow.step.name` and would be mistaken for workflow spans. Walk up the
+  `parentSpanId` chain; a workflow span with no other workflow span among its ancestors is
+  a root. A run may have several roots, and all of them are shown.
+- **Workflow card value**: candidate series are selected by the root span's
+  `workflow.type`. Duration is `Σsum / Σcount`; count is the sum of the raw values. When no
+  candidate series exists, the root span's duration is used instead and the count is 1.
+  The `workflow.status` on a span is a lifecycle value (for example `running`) and comes
+  from a different source than the terminal status label on a series, so it must not be
+  used to match series.
+- **Histogram bucket merging** (`bucketGridCells` and `displayGrid` in
+  `src/services/prom-query.js`): the cell width of the display grid is the largest
+  `log2(upper / lower)` across all buckets. Each bucket goes into the cell
+  `floor(log2(lower) / width)`, and counts within a cell are summed. Exponential bucket
+  grids are nested, so a fine bucket falls entirely inside exactly one coarse cell and the
+  step loses no data. When there are more than 10 columns, or two adjacent columns share a
+  display label, the width is doubled and the buckets are merged again. Axis labels are
+  rounded for display only; the data is unchanged.
+- **Tabs on histogram and count cards**: one tab per dimension; when there are two or
+  more dimensions, a "filter" tab is added at the end. On a histogram card, the x-axis of a
+  dimension tab is always the value buckets, with one series per dimension value and the
+  remaining dimensions summed together. The filter tab applies cascading filters across all
+  dimensions and groups the filtered slice by the status dimension without further
+  aggregation. On a count card, the x-axis of a dimension tab is that dimension's values
+  and the bar height is the raw-value total with the remaining dimensions merged. The
+  filter tab lets the user switch which dimension is on the x-axis (default: `views.row`
+  from the catalog, otherwise the first dimension); the other dimensions are used as
+  filters.
+
+### 4.6 Testing
 
 No test framework — all tests are Node-runnable assertion scripts (PASS / FAIL
 output; a non-zero exit code means failure):

@@ -227,7 +227,7 @@ available in the detail page's Signal Dictionary tab or in
   by design — no fallback;
 - **The browser cannot bypass certificate validation**: direct connections
   require a valid certificate + CORS (see 2.3);
-- **Metric data is retained for 48 hours**: expired runs show an
+- **Metric data is retained for 1 year**: expired runs show an
   "metrics expired" hint on the Metric cards (Trace / Log are unaffected and
   retained persistently);
 - **No pagination on the list**: only `limit` (1–100) entries are fetched;
@@ -294,16 +294,17 @@ Messages → Agent dimension blocks vertically):
    source), followed by the 17 Metric signal cards (9 message / 4 workflow / 4 agent,
    grouped by dimension block). Each card shows the metric name / type /
    meaning plus a per-category column chart: duration-shaped cards plot the
-   average, count-shaped cards plot grouped totals (failed segments stacked in
-   red at the bar base), and sum / value shapes read the final value directly;
+   average, count-shaped cards plot totals per value (a single
+   series, not split by status), and sum / value shapes read the final value directly;
    hovering a bar shows the non-category label values, status splits, and
    count / sum. With mock data, cards show sampled values plus cumulative le
    buckets.
    client.operation.duration and a2a.streaming.duration are in seconds (s);
    other duration metrics are in milliseconds (ms). Token usage captured at
    streaming-end is included in the corresponding agent's token totals.
-   The two workflow cards (duration / count) each carry a "last 24h" block
-   (a cross-run service-level window statistic, complementing the per-run
+   The two workflow cards (duration / count) each carry an "In period" block
+   (a cross-run service-level window statistic over the period currently selected
+   on the list page, complementing the per-run
    values above): the duration card shows a same-type duration histogram,
    degrading to an "N executions · X ms average" stats line when the interface
    returns no distribution buckets; the count card shows a type × status

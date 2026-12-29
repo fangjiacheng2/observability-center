@@ -110,7 +110,7 @@ Metric 页签的 17 张指标卡不使用详情加载那次 `getMetrics`，另�
   重选同一 run 命中缓存零请求；失败不缓存，重新挂载即重试；
 - `windowMin: 0` 触发服务端按 **run 时间窗**取数（startedAt-15s ~
   startedAt+duration+30s）；
-- 超过 48h（`METRIC_RETENTION_MS`）的 run 直接显示「指标已过期」降级态，
+- 超过保留期（1 年，`METRIC_RETENTION_MS`）的 run 直接显示「指标已过期」降级态，
   不发请求。
 
 ## 4. 数据源设计
@@ -214,12 +214,14 @@ API 的环境闪现 mock 数据。
 | 1 | **地址解耦** | 所有环境信息走运行时配置，代码与构建产物零硬编码；部署期配置文件不打进 bundle、不提交仓库，换环境只替换该文件。这是"换环境零重建"的唯一机制 |
 | 2 | **路由键唯一用 traceId** | 每次执行的 trace 唯一；workflowId 是工作流定义标识不做路由，runId 仅作展示/兼容字段。无 traceId 的运行详情呈空态、**不做兜底**——避免把"查不到"伪装成"正常但没数据" |
 | 3 | **OTLP 适配实测优先** | 查询服务响应的 5 条实测特征（API 参考附录 B）以代码实测为准，适配层据此转换；快照 `obs-api-sample.json` 是事实源，响应形态变化先更新快照再改适配层 |
-| 4 | **指标定稿**（run 窗口取数） | 17 张指标卡走 run 级快照：`windowMin: 0` 触发服务端按 run 时间窗取数；**禁用 `rate` / `increase` / `histogram_quantile`**（采集端每 run 新 JVM，累计值首样本即终值，rate 类结果恒 0 或空，已实测）；快照 60s TTL；指标保留 48h，超期显示降级提示（Trace/Log 持久保留）。取数统一走 `fetchMetricRows` 四种形态（duration = 三件套均值 `Σsum / Σcount`、count = counter 分组、sum / value 直读末值） |
+| 4 | **指标定稿**（run 窗口取数） | 17 张指标卡走 run 级快照：`windowMin: 0` 触发服务端按 run 时间窗取数；**禁用 `rate` / `increase` / `histogram_quantile`**（采集端每 run 新 JVM，累计值首样本即终值，rate 类结果恒 0 或空，已实测）；快照 60s TTL；指标保留 1 年，超期显示降级提示（Trace/Log 持久保留）。取数统一走 `fetchMetricRows` 四种形态（duration = 三件套均值 `Σsum / Σcount`、count = counter 分组、sum / value 直读末值） |
 | 5 | **先标记数据源再请求** | API 模式先置 `source='api'` 再发请求；失败如实显示「连接失败」而非回退误导成 mock。错误提示给出可操作排查建议（`lib/net-error.js`） |
 | 6 | **i18n 抢注** | 见 6.3；不动门户主包 |
 | 7 | **字体 ≥ 12px** | 可观测界面全部文字（含 SVG）≥ 12px，拓扑 SVG 按渲染缩放补偿渲染字号 |
 | 8 | **看板客户端聚合** | 列表页 KPI / 环比 / 类型聚合 / 趋势图全部由前端从列表数据计算，无需服务端聚合接口；统计口径随 `limit` 截断（只覆盖已拉取的执行） |
-| 9 | **指标目录生成** | 指标清单 / 类型 / 单位 / 属性 / 双语含义读自 `complaint-observability-demo/.vendor` 的 SDK yaml（`bootstrap.ps1` 按 `sdk-lock.json` 锁定）；`metric-catalog.overlay.js` 只存 desc 与 card 差异项；`npm run gen:catalog` 生成 `metric-catalog.generated.js`（提交 git，diff 即 review）；生成器对 vendor 缺失 / zh-en 不一致 / overlay 非法引用 / 序列名冲突 fail-loud（exit 1） |
+| 9 | **指标目录生成** | 指标清单 / 类型 / 单位 / 属性 / 双语含义读自 `complaint-observability-demo/.vendor` 的 SDK yaml（`bootstrap.ps1` 按 `sdk-lock.json` 锁定）；`metric-catalog.overlay.js` 只存 desc 与 card 差异项；`npm run gen:catalog` 生成 `metric-catalog.generated.js`（提交 git，diff 即 review）；生成器对 vendor 缺失 / zh-en 不一致 / overlay 非法引用 / 序列名冲突 fail-loud（exit 1）。**理由**：指标清单、序列名、类型、单位、属性表都是 SDK yaml 里已有的机械字段，手工抄写工作量大，且易出错漏，所以改为脚本转写。坐标轴用哪个维度、卡片标题这类展示语义在数据里不存在，无法按数据自动推导，因此由固定规则推导默认值，不合意之处用 overlay 覆盖；overlay 里每个指标只有一行说明和少量差异项，新指标可以不写条目。遇到未知的指标类型、单位或 overlay 字段时，生成器直接报错退出，不会生成错误的卡片；重复生成的产物相同，产物提交 git，diff 即人工核对 |
+| 10 | **指标展示的数据前提** | ① 采集端每次执行启动新 JVM，计数器从 0 起、首个样本即终值，执行结束后进程退出；② 直方图是 native（指数桶）形态，整条直方图是一条序列，count / sum / buckets 都在样本里，`_bucket` / `_sum` / `_count` 只存在于更早的 classic 数据；③ 桶网格按流自适应（同一次执行内 scale 5 与 8 并存），但网格是嵌套的（2^(k/32) = 2^(8k/256)），细桶完整落在唯一一个粗格内；④ exemplar 是采样，值和 span 指针真实、数量不可靠，已退出前端链路。由 ① 得出决策 4（禁用 rate 类函数）；由 ② 得出取数读序列的 `histograms` 字段；由 ③ 得出决策 11 的无损归并 |
+| 11 | **指标卡片聚合规则** | **根工作流**：带 `workflow.name` 或 `workflow.id` 标签的 span 是工作流 span；沿 `parentSpanId` 上溯，父链中没有其他工作流 span 的是根，多个根都展示。工作流卡按根的 `workflow.type` 筛选序列，耗时取 `Σsum / Σcount`，次数取本体值之和，没有候选序列时耗时用根 span 的时长代替；span 上的 `workflow.status` 是生命周期值，与序列上的终态标签不同源，不作匹配键。**桶归并**：格宽取全部桶 `log2(upper / lower)` 的最大值，每个桶按 `floor(log2(lower) / 格宽)` 归格、计数相加，因网格嵌套而不损失数据；列数超过 10 或相邻列显示标签相同时格宽翻倍后重新归并（`prom-query.js` 的 `bucketGridCells` / `displayGrid`）。**直方图卡片**：每个维度一个页签，横轴固定为数值桶，每个维度取值一个系列、其余维度合并求和；维度不少于 2 个时末位加「维度筛选」页签，级联筛选后按状态维度分组、不再聚合。**计数卡片**：页签结构相同；维度页签横轴为维度取值、柱高为其余维度合并后的本体值合计；筛选页签可切换横轴维度（默认取目录的 `views.row`，否则第一个维度）。规则细节见[开发指南](zh/开发指南.md) 4.5 |
 
 **指标卡片链路现状**：目录 `src/metric-catalog.generated.js` 由 SDK yaml +
 overlay 生成（决策 9）；API 模式 17 张卡全部由 `SpecMetricCard`（card spec
