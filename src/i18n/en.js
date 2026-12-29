@@ -47,8 +47,8 @@ export const en = {
     'agent.East-GD NETSpirit': 'East-GD NETSpirit',
 
     /* ── Toolbar ── */
-    'toolbar.title': 'Observation Center',
-    'toolbar.subtitle': 'Collaboration Task Traces · Observation Center',
+    'toolbar.title': 'Observability Center',
+    'toolbar.subtitle': 'Collaboration Task Traces · Observability Center',
     'toolbar.refresh': 'Refresh',
     'toolbar.refreshTitle': 'Reload workflow data',
     'toolbar.source.connecting': 'Connecting to data source…',

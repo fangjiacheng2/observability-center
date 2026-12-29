@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
    under the License.
 -->
 
-# Observation Center API Reference
+# Observability Center API Reference
 
 ## Before You Begin
 
@@ -33,7 +33,7 @@ How it is called: directly from the browser. `baseUrl` contains only the
 scheme and host (no path); the plugin appends the paths below. An empty-string
 `baseUrl` means same origin with the portal (via the portal reverse proxy).
 Configuration methods and priority are covered in
-[User Guide](./Observation%20Center%20User%20Guide.md) 2.3.
+[User Guide](./Observability%20Center%20User%20Guide.md) 2.3.
 
 ### Response Format
 
@@ -672,9 +672,9 @@ the portal's `bundled-plugins.json` holds the preset registration):
 
 | Route | menuId | Menu (labelKey) | order | Description |
 |---|---|---|---|---|
-| `/observation` | `metrics-observation` | `Observation Center` | 7 | List + detail |
+| `/observation` | `metrics-observation` | `Observability Center` | 7 | List + detail |
 | `/observation/third-party` | `third-party-observability` | `Third-party Observability` | 8 | Third-party component cards (`componentExport: ThirdPartyObservability`) |
 
 The two menu items collapse into one parent menu in the portal header via
-`group: "Observation Center"`; the bundle registers both Chinese and English
+`group: "Observability Center"`; the bundle registers both Chinese and English
 labels into the portal i18n at load time.

@@ -17,7 +17,7 @@ SPDX-License-Identifier: Apache-2.0
    under the License.
 -->
 
-# OpenAN Portal 插件：观测中心（Observation Center）
+# OpenAN Portal 插件：观测中心（Observability Center）
 
 <p align="center">
   <a href="https://react.dev/"><img src="https://img.shields.io/badge/react-18-blue.svg" alt="React"></a>
@@ -55,7 +55,7 @@ SPDX-License-Identifier: Apache-2.0
 | 可观测中心（order 7） | `/observation` | 协作任务轨迹列表（默认视图）→ 任务详情 |
 | 三方可观测（order 8） | `/observation/third-party` | Langfuse / Grafana / Prometheus 三张组件卡片 |
 
-两个菜单项通过 `group: "Observation Center"` 折叠为门户 Header 的一个父菜单；插件 bundle
+两个菜单项通过 `group: "Observability Center"` 折叠为门户 Header 的一个父菜单；插件 bundle
 加载时把中英文文案注册进门户 i18n（zh：可观测中心 / 三方可观测）。
 
 ## 特性

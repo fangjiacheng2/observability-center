@@ -1,5 +1,5 @@
 /**
- * Generate the collaboration-task trace dataset for the Observation Center page.
+ * Generate the collaboration-task trace dataset for the Observability Center page.
  *
  * Shape mirrors the observability-sdk-java storage stack (deploy/local-storage):
  *   Trace   → Jaeger v2 (spans named per a2at.yaml: SendMessage / GetTask /
