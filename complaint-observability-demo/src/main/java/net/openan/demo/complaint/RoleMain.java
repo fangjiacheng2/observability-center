@@ -130,8 +130,11 @@ public final class RoleMain {
             } else {
                 if (spec == RoleSpec.WEST) {
                     WorkflowEngineClientConfig config = clientConfig();
+                    // West talks to Transport (information negotiation) and, in the
+                    // negotiation-path case, also queries East between negotiation rounds.
                     ownedClient = DefaultWorkflowEngineClient.owning(
-                            new A2ATransport(List.of(card(RoleSpec.TRANSPORT, "demo.transport.url")),
+                            new A2ATransport(List.of(card(RoleSpec.TRANSPORT, "demo.transport.url"),
+                                    card(RoleSpec.EAST, "demo.east.url")),
                                     new SocketA2AJavaClientRuntime(config.getSendTimeoutSeconds(), observe, null, traceParents, null, spec.agentName()), config),
                             config);
                     client = new HttpWorkflowEngineClient(ownedClient);
@@ -402,8 +405,9 @@ public final class RoleMain {
     private static void validateCase(String caseName) {
         if (!caseName.equals("success") && !caseName.equals("authorization-denied") && !caseName.equals("diagnosis-failed")
                 && !caseName.equals("token-spike") && !caseName.equals("duration-slow")
-                && !caseName.equals("negotiation-retry")) {
-            throw new IllegalArgumentException("demo.case must be success, authorization-denied, diagnosis-failed, token-spike, duration-slow or negotiation-retry");
+                && !caseName.equals("negotiation-retry") && !caseName.equals("negotiation-loop")
+                && !caseName.equals("negotiation-path")) {
+            throw new IllegalArgumentException("demo.case must be success, authorization-denied, diagnosis-failed, token-spike, duration-slow, negotiation-retry, negotiation-loop or negotiation-path");
         }
     }
 

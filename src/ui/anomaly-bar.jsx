@@ -8,12 +8,19 @@ const fmtInt = (n) => Math.round(n).toLocaleString('zh-CN');
 const CHECK_NAME = {
     structure: 'rs.anomaly.symStructure',
     sequence: 'rs.anomaly.symSequence',
+    loop: 'rs.anomaly.symLoop',
     duration: 'rs.anomaly.symDuration',
     token: 'rs.anomaly.symToken',
 };
 
+/** 正常态没有可展示数值的检测项，各用一句固定句。 */
+const CHECK_PASS = {
+    structure: 'rs.anomaly.allPass',
+    loop: 'rs.anomaly.loopNormal',
+};
+
 /** 事实句（带数字可追问到字段）。正常/异常共用同一模板（token 倍数 / 耗时分位，
- *  仅数值不同）；结构完整性正常态无 facts，用 allPass 固定句。 */
+ *  仅数值不同）；结构完整性与重复循环正常态无 facts，用 CHECK_PASS 固定句。 */
 function factOf(a) {
     if (a.type === 'partial-completion') return t('rs.anomaly.partial', { step: a.step });
     if (a.type === 'message-sequence') return t('rs.anomaly.sequenceNormal', { pairs: a.pairs });
@@ -22,12 +29,24 @@ function factOf(a) {
         return t(!a.sameBody ? 'rs.anomaly.retryTask'
             : (a.failureCode ? 'rs.anomaly.retrySame' : 'rs.anomaly.retryVaried'), params);
     }
+    if (a.type === 'repeated-loop') {
+        return t('rs.anomaly.loop', {
+            step: a.step,
+            repeats: a.repeats,
+            path: a.path
+                .map((c) => t('rs.anomaly.loopCall', { requester: c.requester, responder: c.responder }))
+                .join(t('rs.anomaly.loopThen')),
+            tokens: fmtInt(a.tokens),
+            ms: fmtMs(a.durationMs),
+        });
+    }
     if (a.type === 'token-usage') return t('rs.anomaly.token', { total: fmtInt(a.total), x: a.multiple.toFixed(1) });
     return t('rs.anomaly.duration', { ms: fmtMs(a.ms), pct: Math.round((1 - a.share) * 100) });
 }
 
 const locateTitleKeyOf = (a) => (a.type === 'partial-completion' ? 'rs.anomaly.locateTitle'
-    : (a.type === 'ineffective-retry' ? 'rs.anomaly.locateTraceTitle' : 'rs.anomaly.locateMetricTitle'));
+    : (a.type === 'ineffective-retry' || a.type === 'repeated-loop'
+        ? 'rs.anomaly.locateTraceTitle' : 'rs.anomaly.locateMetricTitle'));
 
 /** 逐项行：状态图标 + 项名 + 事实句（skipped 显示问号，悬停给未检测原因）+ 定位（仅 abnormal）。 */
 function checkRow(check, onLocate) {
@@ -55,7 +74,7 @@ function checkRow(check, onLocate) {
     }
     const abnormal = result?.status === 'abnormal';
     const facts = result?.facts || [];
-    const line = facts.length ? factOf(facts[0]) : t('rs.anomaly.allPass'); // 结构正常 facts 为空
+    const line = facts.length ? factOf(facts[0]) : t(CHECK_PASS[check.id]); // 正常态无 facts 的项用固定句
     return (
         <div key={check.id} className={`obs-anomaly-item${abnormal ? ' obs-anomaly-item-bad' : ' obs-anomaly-item-ok'}`}>
             <span className="obs-anomaly-flag">{abnormal ? '⚠' : '✓'}</span>

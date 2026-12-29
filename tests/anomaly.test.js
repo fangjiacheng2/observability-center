@@ -11,8 +11,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { buildChecks, detectAnomalies, judgeTokenBaseline, judgeDurationTail, judgeMessageSequence,
-    TOKEN_K, TOKEN_MIN_RUNS, DURATION_TAIL_SHARE, RETRY_FAIL_MIN } from '../src/services/anomaly.js';
+import { buildChecks, detectAnomalies, judgeTokenBaseline, judgeDurationTail, judgeMessageSequence, judgeRepeatLoop,
+    TOKEN_K, TOKEN_MIN_RUNS, DURATION_TAIL_SHARE, RETRY_FAIL_MIN, REPEAT_LOOP_MIN } from '../src/services/anomaly.js';
 
 /** 视图模型 task.steps 形态（obs-adapter buildTask 输出，terminal 为新增字段）。 */
 const step = (name, status, terminal = false) => ({
@@ -175,6 +175,7 @@ test('judgeDurationTail：常量锚定（尾部占比阈值 0.05 = p95）', () =
 const NORMAL = { status: 'normal', facts: [] };
 const ABNORMAL = { status: 'abnormal', facts: [{ type: 'partial-completion', step: '投诉报结' }] };
 const SEQ_NORMAL = { status: 'normal', facts: [{ type: 'message-sequence', pairs: 4 }] };
+const LOOP_NORMAL = { status: 'normal', facts: [] };
 
 test('buildChecks：psop 缺失（structural null）→ null（摘要条整体不渲染，与各项状态无关）', () => {
     assert.equal(buildChecks(null, { duration: NORMAL, token: NORMAL }, SEQ_NORMAL), null);
@@ -182,37 +183,43 @@ test('buildChecks：psop 缺失（structural null）→ null（摘要条整体�
     assert.equal(buildChecks(null, undefined, SEQ_NORMAL), null);
 });
 
-test('buildChecks：加载中（baseline undefined）→ 异步两项 pending，结构与消息序列先行（三态契约：摘要行显示检测中）', () => {
-    const checks = buildChecks(ABNORMAL, undefined, SEQ_NORMAL);
-    assert.equal(checks.length, 4);
+test('buildChecks：加载中（baseline undefined）→ 异步两项 pending，结构、消息序列两项先行（三态契约：摘要行显示检测中）', () => {
+    const checks = buildChecks(ABNORMAL, undefined, SEQ_NORMAL, LOOP_NORMAL);
+    assert.equal(checks.length, 5);
     assert.deepEqual(checks[0], { id: 'structure', result: ABNORMAL }); // 同步先行
     assert.deepEqual(checks[1], { id: 'sequence', result: SEQ_NORMAL });
-    assert.deepEqual(checks[2], { id: 'duration', result: { status: 'pending', facts: [] } });
-    assert.deepEqual(checks[3], { id: 'token', result: { status: 'pending', facts: [] } });
+    assert.deepEqual(checks[2], { id: 'loop', result: LOOP_NORMAL });
+    assert.deepEqual(checks[3], { id: 'duration', result: { status: 'pending', facts: [] } });
+    assert.deepEqual(checks[4], { id: 'token', result: { status: 'pending', facts: [] } });
 });
 
 test('buildChecks：未启用（baseline null，mock 模式）→ 异步两项 skipped/mock-mode', () => {
-    const checks = buildChecks(NORMAL, null, SEQ_NORMAL);
+    const checks = buildChecks(NORMAL, null, SEQ_NORMAL, LOOP_NORMAL);
     assert.deepEqual(checks[0], { id: 'structure', result: NORMAL });
     assert.deepEqual(checks[1], { id: 'sequence', result: SEQ_NORMAL });
-    assert.deepEqual(checks[2], { id: 'duration', result: { status: 'skipped', reason: 'mock-mode', facts: [] } });
-    assert.deepEqual(checks[3], { id: 'token', result: { status: 'skipped', reason: 'mock-mode', facts: [] } });
+    assert.deepEqual(checks[2], { id: 'loop', result: LOOP_NORMAL });
+    assert.deepEqual(checks[3], { id: 'duration', result: { status: 'skipped', reason: 'mock-mode', facts: [] } });
+    assert.deepEqual(checks[4], { id: 'token', result: { status: 'skipped', reason: 'mock-mode', facts: [] } });
 });
 
 test('buildChecks：两路各自 CheckResult 原样透传（含降级 skipped / 带数值 normal）', () => {
     const duration = { status: 'skipped', reason: 'insufficient-samples', facts: [] };
     const token = { status: 'normal', facts: [{ type: 'token-usage', total: 12000, multiple: 1.4 }] };
-    const checks = buildChecks(NORMAL, { duration, token }, SEQ_NORMAL);
+    const checks = buildChecks(NORMAL, { duration, token }, SEQ_NORMAL, LOOP_NORMAL);
     assert.deepEqual(checks[0], { id: 'structure', result: NORMAL });
     assert.deepEqual(checks[1], { id: 'sequence', result: SEQ_NORMAL });
-    assert.deepEqual(checks[2], { id: 'duration', result: duration });
-    assert.deepEqual(checks[3], { id: 'token', result: token });
+    assert.deepEqual(checks[2], { id: 'loop', result: LOOP_NORMAL });
+    assert.deepEqual(checks[3], { id: 'duration', result: duration });
+    assert.deepEqual(checks[4], { id: 'token', result: token });
 });
 
-test('buildChecks：消息序列结果原样透传，不附带 token 倍数（token 用量由其自身一项展示）', () => {
+test('buildChecks：消息序列两项（无效重试、重复循环）的结果各自原样透传，不附带 token 倍数（token 用量由其自身一项展示）', () => {
     const retry = { status: 'abnormal', facts: [{ type: 'ineffective-retry', count: 3, failureCode: 'x' }] };
+    const loop = { status: 'abnormal', facts: [{ type: 'repeated-loop', count: 3 }] };
     const token = { status: 'normal', facts: [{ type: 'token-usage', total: 12000, multiple: 1.4 }] };
-    assert.deepEqual(buildChecks(NORMAL, { token }, retry)[1].result, retry);
+    const checks = buildChecks(NORMAL, { token }, retry, loop);
+    assert.deepEqual(checks[1].result, retry);
+    assert.deepEqual(checks[2].result, loop);
 });
 
 /* ---------------- P2 A2A 消息序列判读：无效重试 ---------------- */
@@ -237,17 +244,20 @@ function msgSpan(kind, agent, messageId, extra = {}) {
     };
 }
 
-/** 一次调用 = CLIENT + SERVER 共享 message_id。失败时 SERVER 带 error.type 与 FAILED 应答（132 实测形态）。 */
-function call(messageId, { failed = true, code = 'negotiation.missing_info', text = REQUEST_TEXT,
-    stage = '', taskId = '', to = TRANSPORT, from = WEST, operation = 'SendMessage' } = {}) {
+/** 一次调用 = CLIENT + SERVER 共享 message_id。失败时 SERVER 带 error.type 与 FAILED 应答（132 实测形态）。
+ *  reply 是应答正文；taskType / taskObject 是任务类消息携带的业务目标，协商类消息没有这两项。 */
+function call(messageId, { failed = true, code = 'negotiation.missing_info', text = REQUEST_TEXT, reply = '',
+    stage = '', taskId = '', to = TRANSPORT, from = WEST, operation = 'SendMessage', taskType = '', taskObject = '' } = {}) {
     const tags = (agent) => ({
         'gen_ai.agent.a2a.operation.name': operation,
         'gen_ai.agent.a2a.task_id': taskId,
-        ...(stage ? { 'authorization.stage': stage } : {}),
+        ...(stage ? { 'gen_ai.agent.a2at.authorization.stage': stage } : {}),
+        ...(taskType ? { 'gen_ai.agent.a2at.task.type': taskType } : {}),
+        ...(taskObject ? { 'gen_ai.agent.a2at.task.object': taskObject } : {}),
         ...(failed ? { 'error.type': code } : {}),
         'gen_ai.agent.a2a.request': JSON.stringify({ message: { parts: [{ text }] } }),
         'gen_ai.agent.a2a.response': JSON.stringify({
-            task: { status: { state: failed ? 'TASK_STATE_FAILED' : 'TASK_STATE_COMPLETED' } },
+            task: { status: { state: failed ? 'TASK_STATE_FAILED' : 'TASK_STATE_COMPLETED', ...(reply ? { message: { parts: [{ text: reply }] } } : {}) } },
         }),
     });
     return [
@@ -347,4 +357,162 @@ test('judgeMessageSequence：流式子 span（-event / -end）与父 span 共享
 test('judgeMessageSequence：trace 里没有 A2A 消息 span → skipped + 原因', () => {
     assert.deepEqual(sequenceOf(), { status: 'skipped', reason: 'no-a2a-message', facts: [] });
     assert.deepEqual(judgeMessageSequence({}), { status: 'skipped', reason: 'no-a2a-message', facts: [] });
+});
+
+/* ---------------- P2 A2A 消息序列判读：重复循环（与无效重试是各自独立的检测项） ---------------- */
+
+const EAST = 'East-GD NETSpirit';
+const stepSpan = (spanID, name = '双侧根因定位') => ({
+    spanID, parentSpanId: '', operationName: `step.${name}`, kind: 'INTERNAL', service: TRANSPORT, startNs: 0,
+    tags: { 'gen_ai.agent.a2at.workflow.step.name': name },
+});
+
+/** 把 call() 的一次调用归到请求方的父步骤下（重复循环按同一父步骤计数），并标注这次调用的 token 与请求方耗时。 */
+function inStep(callSpans, parentSpanId, { tokens = 0, durationMs = 0 } = {}) {
+    const [client, server] = callSpans;
+    client.parentSpanId = parentSpanId;
+    client.durationMs = durationMs;
+    server.tags['gen_ai.usage.input_tokens'] = tokens;
+    return callSpans;
+}
+
+let callSeq = 0;
+/** 在同一个父步骤下依次发起多次调用，传入的顺序就是时间顺序；每个参数是一次调用的 call() 选项。 */
+const callsUnder = (stepId, ...options) => options
+    .flatMap((options_) => inStep(call(`c${++callSeq}`, options_), stepId));
+
+const loopOf = (...spans) => judgeRepeatLoop({ trace: { spans } });
+const WEST_TO = (responder) => ({ requester: WEST, responder });
+/** 片段用例里的两种调用：A 向 East 查询，B 向 Transport 协商。 */
+const CALL_A = { failed: false, to: EAST, reply: '查询结果' };
+const CALL_B = { failed: false, reply: '请提供 VLAN ID' };
+
+test('judgeRepeatLoop：同一个调用在同一父步骤下成功 3 次且应答相同 → 报，带路径、重复次数与开销合计', () => {
+    const r = loopOf(stepSpan('st-1'),
+        ...inStep(call('m1', { failed: false, reply: '已收到' }), 'st-1', { tokens: 100, durationMs: 500 }),
+        ...inStep(call('m2', { failed: false, reply: '已收到' }), 'st-1', { tokens: 100, durationMs: 500 }),
+        ...inStep(call('m3', { failed: false, reply: '已收到' }), 'st-1', { tokens: 100, durationMs: 500 }));
+    assert.deepEqual(r, {
+        status: 'abnormal',
+        facts: [{ type: 'repeated-loop', step: '双侧根因定位', repeats: 3, path: [WEST_TO(TRANSPORT)],
+            tokens: 300, durationMs: 1500 }],
+    });
+    assert.equal(REPEAT_LOOP_MIN, 3);
+});
+
+test('judgeRepeatLoop：最后成功也报（A,A,A,B，最后一次应答不同）→ 报，重复 3 次', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1',
+        { failed: false, reply: '处理中' }, { failed: false, reply: '处理中' }, { failed: false, reply: '处理中' },
+        { failed: false, reply: '完成' }));
+    assert.equal(r.status, 'abnormal');
+    assert.equal(r.facts[0].repeats, 3);
+});
+
+test('judgeRepeatLoop：请求内容各不相同但应答相同 → 报，请求内容不参与判断', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1',
+        { failed: false, text: '第一次的请求' }, { failed: false, text: '第二次的请求' }, { failed: false, text: '第三次的请求' }));
+    assert.equal(r.status, 'abnormal');
+});
+
+test('judgeRepeatLoop：结构相同的 3 次调用，任务对象各不相同 → 业务目标不同，不报', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1',
+        { failed: false, taskType: '投诉诊断', taskObject: '工单 1' },
+        { failed: false, taskType: '投诉诊断', taskObject: '工单 2' },
+        { failed: false, taskType: '投诉诊断', taskObject: '工单 3' }));
+    assert.equal(r.status, 'normal');
+});
+
+test('judgeRepeatLoop：一次调用带任务对象、另外两次不带 → 业务目标不同，不报', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1',
+        { failed: false }, { failed: false }, { failed: false, taskObject: '工单 1' }));
+    assert.equal(r.status, 'normal');
+});
+
+test('judgeRepeatLoop：同一父步骤下不足 3 次 → 不报，正常 run 同一步骤下最多 2 次', () => {
+    assert.equal(loopOf(stepSpan('st-1'), ...callsUnder('st-1', { failed: false }, { failed: false })).status, 'normal');
+});
+
+test('judgeRepeatLoop：相同的调用分布在不同的父步骤下（2 + 1）→ 不报，各步骤各自发起', () => {
+    const r = loopOf(stepSpan('st-1'), stepSpan('st-2', '抢通执行'),
+        ...callsUnder('st-1', { failed: false }, { failed: false }), ...callsUnder('st-2', { failed: false }));
+    assert.equal(r.status, 'normal');
+});
+
+test('judgeRepeatLoop：拿不到父子关系（parentSpanId 为空）→ 无法确认是否同一父步骤，不报', () => {
+    const r = loopOf(...call('m1', { failed: false }), ...call('m2', { failed: false }), ...call('m3', { failed: false }));
+    assert.equal(r.status, 'normal');
+});
+
+test('judgeRepeatLoop：应答正文含无法比较的内容（文件字节）→ 不报', () => {
+    const spans = callsUnder('st-1', { failed: false }, { failed: false }, { failed: false });
+    for (const s of spans) {
+        if (s.kind === 'SERVER') {
+            s.tags['gen_ai.agent.a2a.response'] = JSON.stringify({
+                task: { status: { state: 'TASK_STATE_COMPLETED', message: { parts: [{ file: { bytes: 'AAA=', name: 'f', mimeType: 'text/plain' } }] } } },
+            });
+        }
+    }
+    assert.equal(loopOf(stepSpan('st-1'), ...spans).status, 'normal');
+});
+
+test('judgeRepeatLoop：相邻两个调用组成的片段只重复 2 次（A,B,A,B）→ 不报', () => {
+    assert.equal(loopOf(stepSpan('st-1'), ...callsUnder('st-1', CALL_A, CALL_B, CALL_A, CALL_B)).status, 'normal');
+});
+
+test('judgeRepeatLoop：片段重复 3 次且各次应答相同（A,B,A,B,A,B）→ 报路径 A,B；单个调用也各出现 3 次，取更长的片段', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1', CALL_A, CALL_B, CALL_A, CALL_B, CALL_A, CALL_B));
+    assert.deepEqual(r.facts, [{ type: 'repeated-loop', step: '双侧根因定位', repeats: 3,
+        path: [WEST_TO(EAST), WEST_TO(TRANSPORT)], tokens: 0, durationMs: 0 }]);
+});
+
+test('judgeRepeatLoop：片段重复 3 次但其中一遍两个调用的应答都变了 → 各条路径应答相同的都只有 2 次，不报', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1',
+        CALL_A, CALL_B, { ...CALL_A, reply: '变了' }, { ...CALL_B, reply: '也变了' }, CALL_A, CALL_B));
+    assert.equal(r.status, 'normal');
+});
+
+test('judgeRepeatLoop：片段重复 3 次但其中一遍只有 B 的应答变了 → 片段不满足，调用 A 仍按单个调用报', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1',
+        CALL_A, CALL_B, CALL_A, { ...CALL_B, reply: '另一种答复' }, CALL_A, CALL_B));
+    assert.deepEqual(r.facts[0].path, [WEST_TO(EAST)]);
+    assert.equal(r.facts[0].repeats, 3);
+});
+
+test('judgeRepeatLoop：A,B,A,B,A（A 出现 3 次且应答相同）→ 片段只重复 2 次，按单个调用 A 报', () => {
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1', CALL_A, CALL_B, CALL_A, CALL_B, CALL_A));
+    assert.deepEqual(r.facts[0].path, [WEST_TO(EAST)]);
+    assert.equal(r.facts[0].repeats, 3);
+});
+
+test('judgeRepeatLoop：三种调用连在一起重复 3 次（X,A,B 各 3 遍）→ 向前后扩展，报完整路径 X,A,B', () => {
+    const CALL_X = { failed: false, to: EAST, operation: 'Query', reply: '就绪' };
+    const r = loopOf(stepSpan('st-1'), ...callsUnder('st-1',
+        CALL_X, CALL_A, CALL_B, CALL_X, CALL_A, CALL_B, CALL_X, CALL_A, CALL_B));
+    assert.deepEqual(r.facts, [{ type: 'repeated-loop', step: '双侧根因定位', repeats: 3,
+        path: [WEST_TO(EAST), WEST_TO(EAST), WEST_TO(TRANSPORT)], tokens: 0, durationMs: 0 }]);
+});
+
+test('judgeRepeatLoop：trace 里没有 A2A 消息 span → skipped + 原因', () => {
+    assert.deepEqual(judgeRepeatLoop({}), { status: 'skipped', reason: 'no-a2a-message', facts: [] });
+});
+
+test('无效重试与重复循环是独立的检测项：同一个调用 3 次全部失败且应答相同，两项各自报出', () => {
+    const spans = [stepSpan('st-1'), ...callsUnder('st-1', {}, {}, {})];
+    const retry = judgeMessageSequence({ trace: { spans } });
+    const loop = judgeRepeatLoop({ trace: { spans } });
+    assert.equal(retry.facts[0].type, 'ineffective-retry');
+    assert.equal(loop.facts[0].type, 'repeated-loop');
+    assert.equal(loop.facts[0].repeats, 3);
+});
+
+test('judgeMessageSequence 只判无效重试：同一个调用成功 3 次且应答相同，在无效重试一项里不报', () => {
+    const spans = [stepSpan('st-1'), ...callsUnder('st-1', { failed: false }, { failed: false }, { failed: false })];
+    assert.equal(judgeMessageSequence({ trace: { spans } }).status, 'normal');
+    assert.equal(judgeRepeatLoop({ trace: { spans } }).status, 'abnormal');
+});
+
+test('judgeMessageSequence：3 次失败的调用任务对象各不相同 → 不是同一个请求，不报无效重试', () => {
+    const r = sequenceOf(stepSpan('st-1'), ...callsUnder('st-1',
+        { taskObject: '工单 1' }, { taskObject: '工单 2' }, { taskObject: '工单 3' }));
+    assert.equal(r.status, 'normal');
 });

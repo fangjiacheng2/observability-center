@@ -26,7 +26,7 @@ param(
     [string]$Action = '',
     [ValidateSet('complaint', 'mobile-fault', 'broadband-assurance', 'ig1501', 'ig1501b', 'ig1501c', 'ig1502a', 'ig1503a', 'ig1503d', 'ig1504a', 'ig1504b', 'ig1505g', 'ig1521c', 'ig1523a', 'ig1523b', 'ig1523d', 'ig1523e', 'ig1524b', 'ig1525e', 'ig1526a', 'all')]
     [string]$Scenario = 'complaint',
-    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed', 'token-spike', 'duration-slow', 'negotiation-retry')]
+    [ValidateSet('success', 'authorization-denied', 'diagnosis-failed', 'token-spike', 'duration-slow', 'negotiation-retry', 'negotiation-loop', 'negotiation-path')]
     [string]$Case = 'success',
     [int]$RetryTimes = 3,
     [string]$RunId = '',
@@ -351,6 +351,17 @@ function Test-MultiprocessReport([string]$TargetScenario, [string]$TargetCase, [
         if ($negotiationRecords.Count -ne $RetryTimes -or @($negotiationRecords | Where-Object { $_.status -eq 'failed' -and $_.errorCode -eq 'negotiation.missing_info' }).Count -ne $RetryTimes) {
             $failures.Add("expected $RetryTimes failed information negotiation requests, got $($negotiationRecords.Count)")
         }
+    } elseif ($TargetScenario -eq 'complaint' -and $TargetCase -in @('negotiation-loop', 'negotiation-path')) {
+        # negotiation-loop / negotiation-path: every attempt completes, but without the cvlan/subinterface fields West needs.
+        $negotiationRecords = @($transportRecords | Where-Object { $_.skill -eq 'Information Negotiation' })
+        if ($negotiationRecords.Count -ne $RetryTimes -or @($negotiationRecords | Where-Object { $_.status -eq 'completed' }).Count -ne $RetryTimes) {
+            $failures.Add("expected $RetryTimes completed information negotiation requests, got $($negotiationRecords.Count)")
+        }
+        if ($TargetCase -eq 'negotiation-path') {
+            # negotiation-path: West also queries East once after every rejected round (repeated path A,B x N).
+            $eastQueries = @($eastRecords | Where-Object { $_.skill -eq 'Port Information Query' -and $_.status -eq 'completed' })
+            if ($eastQueries.Count -ne $RetryTimes) { $failures.Add("expected $RetryTimes East port information queries, got $($eastQueries.Count)") }
+        }
     } elseif ($TargetScenario -eq 'complaint' -and (@($transportRecords | Where-Object { $_.skill -eq 'Information Negotiation' -and $_.status -eq 'completed' }).Count -ne 1 -or $transportRecords.Count -ne 1)) {
         $failures.Add('Transport did not receive exactly one information negotiation request')
     }
@@ -395,8 +406,8 @@ function Test-MultiprocessReport([string]$TargetScenario, [string]$TargetCase, [
         if (-not ($history.step -contains '投诉诊断处置')) { $failures.Add('failed dispatch step is missing') }
         if ($history.step -contains '投诉报结' -or $history.step -contains '人工修复') { $failures.Add('downstream steps ran after authorization denial') }
         if (@($westRecords | Where-Object { $_.step -eq '动网操作授权' -and $_.status -eq 'failed' -and $_.errorCode -eq 'authorization.denied' }).Count -ne 1) { $failures.Add('Selected OMC authorization denial record is missing') }
-    } elseif ($TargetCase -eq 'negotiation-retry') {
-        if ($report.success) { $failures.Add('negotiation-retry case unexpectedly succeeded') }
+    } elseif ($TargetCase -in @('negotiation-retry', 'negotiation-loop', 'negotiation-path')) {
+        if ($report.success) { $failures.Add("$TargetCase case unexpectedly succeeded") }
         if ($history.Count -ne 5) { $failures.Add("expected 5 history entries, got $($history.Count)") }
         if (-not ($history.step -contains '投诉诊断处置')) { $failures.Add('failed dispatch step is missing') }
         if ($history.step -contains '投诉报结' -or $history.step -contains '人工修复') { $failures.Add('downstream steps ran after negotiation retries failed') }

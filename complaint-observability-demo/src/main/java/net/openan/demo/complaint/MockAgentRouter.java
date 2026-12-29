@@ -366,6 +366,14 @@ final class MockAgentRouter {
         return failure(agentName, step, skill, runId, started,
             "negotiation.missing_info", "Transport could not provide cvlan/subinterface information");
       }
+      // negotiation-loop / negotiation-path cases: answer "completed but incomplete" so the pair span
+      // stays successful while West keeps resending the same request — the shape the P2 repeated-loop
+      // detector reads. The text must not contain "cvlan=" or "subinterface=", otherwise West accepts
+      // it and stops after one round.
+      if ("negotiation-loop".equals(caseName) || "negotiation-path".equals(caseName)) {
+        return success(agentName, "Transport acknowledged the negotiation request; port details are still being checked.",
+            step, skill, runId, started);
+      }
       return success(agentName, Case2BusinessScenario.responseFor(agentName, step, skill), step, skill, runId, started);
     }
     if (regionalClient != null && "West-GD NETSpirit".equals(agentName)
@@ -379,6 +387,12 @@ final class MockAgentRouter {
         return failure(agentName, step, skill, runId, started, "diagnosis.unavailable", "Simulated West network diagnostics unavailable after information exchange");
       }
       return success(agentName, AgentModel.diagnose(observe, parent, agentName, prompt, Case2BusinessScenario.westDiagnosis()), step, skill, runId, started);
+    }
+    // negotiation-path case: West queries East between negotiation rounds. Answer with a fixed
+    // "not found" text so every round gets the same response (no progress) for the detector.
+    if ("East-GD NETSpirit".equals(agentName) && "Port Information Query".equals(skill)) {
+      return success(agentName, "East could not find sub-interface details for the access port; more information is needed.",
+          step, skill, runId, started);
     }
     if ("East-GD NETSpirit".equals(agentName) && "双侧根因定位".equals(step)) {
       return success(agentName, AgentModel.diagnose(observe, parent, agentName, prompt, Case2BusinessScenario.responseFor(agentName, step, skill)), step, skill, runId, started);
@@ -492,13 +506,15 @@ final class MockAgentRouter {
                 .replaceAll("(^-+|-+$)", "");
     }
 
-    /** negotiation-retry case: failed attempts before giving up (demo.retry.times, default 3). */
+    /** negotiation-retry / negotiation-loop / negotiation-path cases: attempts before giving up (demo.retry.times, default 3). */
     private static final int NEGOTIATION_RETRY_TIMES = Integer.getInteger("demo.retry.times", 3);
     private static final long NEGOTIATION_RETRY_BACKOFF_MS = 500;
 
     private SendMessageResult requestMissingInformation(String runId, ObservationSpan parent) {
         String requestText = "A端接入端口名称不唯一，该端口下存在多个业务接入口，请提供具体的子接口ID或VLAN ID以确认唯一的业务。";
-        int attempts = "negotiation-retry".equals(caseName) ? NEGOTIATION_RETRY_TIMES : 1;
+        int attempts = "negotiation-retry".equals(caseName) || "negotiation-loop".equals(caseName)
+                || "negotiation-path".equals(caseName)
+                ? NEGOTIATION_RETRY_TIMES : 1;
         SendMessageResult result = null;
         for (int attempt = 1; attempt <= attempts; attempt++) {
             // Each attempt is a fresh negotiation: new negotiationId, new task id, same
@@ -565,6 +581,12 @@ final class MockAgentRouter {
             observe.log("message", LogSeverity.WARN, "West rejected incomplete diagnosis details", rejected, parent);
             observe.metric("negotiation.rounds", attempt, Map.of("negotiation.id", negotiationId, "negotiation.result", "rejected"));
             observe.metric("negotiation.count", 1, Map.of("negotiation.result", "rejected"));
+            // negotiation-path case: after every rejected round, also query East, so the same West
+            // substep holds the repeated path "negotiate with Transport -> query East" (A,B x N)
+            // for the repeated-loop detector. The query result is not used; failures are ignored.
+            if ("negotiation-path".equals(caseName)) {
+                remoteRegional("East-GD NETSpirit", "双侧根因定位", "Port Information Query", "query-east", runId, parent);
+            }
             if (attempt < attempts) sleep(NEGOTIATION_RETRY_BACKOFF_MS);
         }
         return result == null ? SendMessageResult.builder().taskState("TASK_STATE_FAILED").failureCode("negotiation.empty").failureMessage("Transport returned no negotiation response").build() : result;
