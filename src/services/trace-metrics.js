@@ -177,7 +177,7 @@ const warned = new Set();
 function warnOnce(message) {
     if (warned.has(message)) return;
     warned.add(message);
-    if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn(`[observation-center] ${message}`);
+    if (typeof console !== 'undefined' && typeof console.warn === 'function') console.warn(`[observability-center] ${message}`);
 }
 
 /** 属性值转非负数；缺失、布尔或非数值按 0 计。 */

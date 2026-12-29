@@ -1,5 +1,5 @@
 {
-  "name": "openan-plugin-observation-center",
+  "name": "openan-plugin-observability-center",
   "private": true,
   "version": "1.22.3",
   "type": "module",

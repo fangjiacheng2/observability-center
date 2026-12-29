@@ -22,7 +22,7 @@ const COLUMNS = [
     { key: 'actions', labelKey: 'ov.col.actions', percent: 18 },
 ];
 const COLUMN_PERCENTS = Object.fromEntries(COLUMNS.map((column) => [column.key, column.percent]));
-const COLUMN_STORAGE_KEY = 'openan.observation-center.task-list.columnPercents';
+const COLUMN_STORAGE_KEY = 'openan.observability-center.task-list.columnPercents';
 // 与 index.css 中 .obs-task-list 的 column-gap 保持一致
 const COLUMN_GAP = '8px';
 /** 执行列表每页可以显示的条数；第二项是默认值。 */
