@@ -51,7 +51,7 @@ URL 拼接规则、请求参数、响应形态、错误语义，以及插件适�
 | 列表条数 | `limit` 上限 100（默认 50），超出按 100 截断 |
 | 日志条数 | `limit` 默认 100，插件实际请求 200 |
 | 无分页遍历 | 响应含 `nextCursor`，插件当前未使用游标翻页 |
-| 指标保留期 | Prometheus 指标保留 48h；超期后 Metric 卡片显示「指标已过期」降级提示（不算查询失败），Trace / Log 仍可查询 |
+| 指标保留期 | Prometheus 指标保留 1 年；超期后 Metric 卡片显示「指标已过期」降级提示（不算查询失败），Trace / Log 仍可查询 |
 | 请求超时 | 默认 20000ms（`timeoutMs` 可配置） |
 | 详情聚合 | 一次详情加载并行调用 4 个接口（见「典型调用流程」），任一失败则整体失败 |
 
@@ -233,10 +233,14 @@ span 字段（实测）：`traceId` / `spanId` / `flags` / `name` / `kind` /
 `POST <baseUrl>/api/v1/observability/metrics/window`
 
 服务级窗口统计（跨 run：Counter / native Histogram 的窗口增量），窗口边界
-`(from, to]`、最长 24h，服务端向前最多回看约 1h 基线。插件在详情页 workflow 卡
-的「本次执行前 24h」区块消费（`obs-api.js` 的 `getMetricWindow` 方法）：窗口
-run 锚定（`to` = 本次 run 的 `startedAt`）、60s TTL 缓存、失败清键重试、同一
-(service, type, 锚点) 的根卡共享请求。
+`(from, to]`。单次窗口不超过 24h 时直接查询；更长时服务端按天切片后合并（最多
+366 片即一年）。服务端向前最多回看约 1h 作为基线。插件在两处消费（`obs-api.js` 的
+`getMetricWindow` 方法）：① 详情页工作流卡的「周期内」区块（耗时卡的耗时分布
+直方图、次数卡的类型 × 状态热力图），窗口取列表页当前选中的周期（日 / 周 / 月等，
+默认日；已过去的周期取完整周期，当前周期截到当下），缓存键带周期键，同一
+(service, type, 周期) 的根卡共享请求；② 异常识别的耗时基线，窗口按本次执行锚定
+（`[startedAt-24h, startedAt)`，本次执行不进自己的基线），缓存键带锚点时刻。
+两处均为 60s TTL 缓存、失败清键重试。
 
 **请求体**（JSON）：
 
@@ -245,7 +249,7 @@ run 锚定（`to` = 本次 run 的 `startedAt`）、60s TTL 缓存、失败清�
 | `service` | string | 否 | 选填：服务名，精确匹配 Prometheus `service_name` 标签（≤200 字符）；**缺省 = 跨全部服务查询**（`dimensions` 会含 `service_name`） |
 | `metric` | string | 是 | 内置别名（插件用 `workflowDuration` / `workflowCount`）或 Prom 实际指标名 |
 | `type` | string | 按情况 | 用实际指标名时必填：`counter` / `histogram` / `gauge` |
-| `from` / `to` | string | 是 | 带时区 ISO 8601；插件传本次 run 的 `startedAt` 往前 24h（run 锚定，本次执行前 24h） |
+| `from` / `to` | string | 是 | 带时区 ISO 8601；周期区块传选中周期的起止时间，耗时基线传本次 run 的 `startedAt` 往前 24h（run 锚定） |
 
 **响应**（histogram 形态，2026-12-10 实测）：
 
@@ -547,7 +551,7 @@ Agent 子步骤终态次数，按 Agent 和执行状态统计。属性同上
 6. **禁用 PromQL `rate` / `increase` / `histogram_quantile`**：采集端每个 run 启动
    新 JVM，累计值首样本即终值，rate 类函数结果恒为 0 或空（已实测）；跨 run
    隔离依靠服务端按 run 推导的查询窗口，而非 `run_id` 标签；
-7. **指标保留 48 小时**：超期卡片显示「指标已过期」降级提示（不算查询失败），
+7. **指标保留 1 年**：超期卡片显示「指标已过期」降级提示（不算查询失败），
    Trace / Log 持久保留；
 8. **任务 / 步骤的自动化标记不在列表与详情接口中**：任务级取自 Trace 各
    workflow span 的 `gen_ai.agent.a2at.workflow.automated`（合并全部上报值，
@@ -587,21 +591,22 @@ Token 总数 = Trace span 上 `gen_ai.usage.*` 属性之和 + Metric 信号中 `
 Metric 页签挂载后改用快照请求（整页 1 个请求取代每卡 1 个，页签切换 / 重选
 同一 run 命中缓存零请求；失败不缓存，重新挂载即重试）。
 
-**详情页 workflow 卡的「本次执行前 24h」区块另走服务级窗口查询**（跨 run 统计，
-窗口 run 锚定）：
+**详情页 workflow 卡的「周期内」区块另走服务级窗口查询**（跨 run 统计，
+窗口为列表页选中的周期）：
 
 ```text
 详情页 workflow 卡挂载
   ├─ POST /api/v1/observability/metrics/window
-  │        { service, metric: "workflowDuration", from: startedAt-24h, to: startedAt }
+  │        { service, metric: "workflowDuration", from: 周期起点, to: 周期终点 }
   │        → duration 卡：同类型直方图（buckets）或次数/均值统计行（降级）
   └─ POST /api/v1/observability/metrics/window
-           { metric: "workflowCount", from: startedAt-24h, to: startedAt }
+           { metric: "workflowCount", from: 周期起点, to: 周期终点 }
            → count 卡：类型 × 状态热力图
 ```
 
 两类窗口查询各自 60s TTL 缓存（run 窗口快照之外的第二条取数链路）；
-失败显示错误行，不静默清零。
+失败显示错误行，不静默清零。异常识别的耗时基线也走该接口，窗口按本次执行锚定、
+不带 service：`{ metric: "workflowDuration", from: startedAt-24h, to: startedAt }`。
 
 ## 前端内部路由清单
 

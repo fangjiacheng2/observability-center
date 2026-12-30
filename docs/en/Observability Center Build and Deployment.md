@@ -117,6 +117,6 @@ see [User Guide](./Observability%20Center%20User%20Guide.md) 2.3.
 | No "Observability Center" menu in the portal | Were the artifacts copied to `plugins/observation-center/`? Does the portal's `bundled-plugins.json` contain the registration? Any plugin loading errors in the browser console (404 / UMD execution error)? |
 | Badge shows mock data but integration is expected | Is `runtime-config.json` next to `index.js`? Is `obsApi.baseUrl` omitted / whitespace? Is the file valid JSON (parse failures count as not integrated)? |
 | Badge shows "查询服务 · 连接失败" (connection failed) | Hover the badge for the reason; invalid certificates (`ERR_CERT_DATE_INVALID` etc.) can only be fixed by renewing server-side; CORS blocks require the query service to allow the portal origin; unreachable network means checking the service and firewalls |
-| List has data but metric cards say expired | Prometheus metrics are retained for 48 h; expiry is the expected degraded state (Trace / Log remain queryable); run a task again to refresh metrics |
+| List has data but metric cards say expired | Prometheus metrics are retained for 1 year; expiry is the expected degraded state (Trace / Log remain queryable); run a task again to refresh metrics |
 | List has data but the detail opens empty | That run has no traceId (storage-transient); no fallback by design |
 | Third-party cards won't open / wrong address | Default addresses are listed in [User Guide](./Observability%20Center%20User%20Guide.md) 2.3; verify an override with the matching `window.__OPENAN_OBSERVATION_*_URL__` global |

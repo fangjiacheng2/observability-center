@@ -60,7 +60,7 @@ Configuration methods and priority are covered in
 | No pagination traversal | Responses include `nextCursor`; the plugin currently does not use the cursor |
 | Request timeout | 20000 ms by default (configurable via `timeoutMs`) |
 | Detail aggregation | One detail load calls 4 interfaces in parallel (see "Typical Calling Flow"); any failure fails the whole load |
-| Metric retention | Prometheus metrics are retained for 48 h; past that the Metric cards show an "metrics expired" degraded hint (not counted as a query failure) — Trace / Log remain queryable |
+| Metric retention | Prometheus metrics are retained for 1 year; past that the Metric cards show an "metrics expired" degraded hint (not counted as a query failure) — Trace / Log remain queryable |
 
 ### Authentication
 
@@ -251,12 +251,18 @@ output, historical data without an event name) goes to native logs
 `POST <baseUrl>/api/v1/observability/metrics/window`
 
 Service-level window statistics (cross-run: window deltas for Counter / native
-Histogram), window bounds `(from, to]`, at most 24h wide, with a server-side
-baseline look-back of up to about 1h. The plugin consumes it in the workflow
-cards' "24h before this run" block on the detail page (the `getMetricWindow`
-method of `obs-api.js`): the window is run-anchored (`to` = the current run's
-`startedAt`), with a 60s TTL cache, failed lookups evicted (retry on remount),
-and per-root cards sharing the request for the same (service, type, anchor).
+Histogram), window bounds `(from, to]`. A window of up to 24h is queried
+directly; longer windows are split into daily slices server-side and merged (at
+most 366 slices). The server looks back up to about 1h as a baseline. The plugin
+consumes it in two places (the `getMetricWindow` method of `obs-api.js`):
+(1) the "In period" block on the detail-page workflow cards (duration histogram
+on the duration card, type × status heat map on the count card), whose window is
+the period currently selected on the list page (day / week / month, default day;
+a past period is taken in full, the current one up to now), keyed by period so
+that per-root cards share the request for the same (service, type, period);
+(2) the duration baseline of anomaly detection, anchored to the current run
+(`[startedAt-24h, startedAt)`, the run itself excluded), keyed by the anchor.
+Both use a 60s TTL cache and evict failed lookups (retry on remount).
 
 **Request body** (JSON):
 
@@ -265,7 +271,7 @@ and per-root cards sharing the request for the same (service, type, anchor).
 | `service` | string | no | Optional: service name, exact match against the Prometheus `service_name` label (≤200 chars); **omitted = query across all services** (`dimensions` then carries `service_name`) |
 | `metric` | string | yes | Built-in alias (the plugin uses `workflowDuration` / `workflowCount`) or a raw Prometheus metric name |
 | `type` | string | conditional | Required with a raw metric name: `counter` / `histogram` / `gauge` |
-| `from` / `to` | string | yes | Timezone-qualified ISO 8601; the plugin sends the current run's `startedAt` minus 24h (run-anchored, 24h before this run) |
+| `from` / `to` | string | yes | Timezone-qualified ISO 8601; the period block sends the bounds of the selected period; the duration baseline sends the current run's `startedAt` minus 24h (run-anchored) |
 
 **Response** (histogram shape, measured 2026-12-10):
 
@@ -601,7 +607,7 @@ interface documentation does not state them); the adapter layer
    value at the first sample, and rate-family functions always return 0 or
    empty (measured); cross-run isolation relies on the server-side per-run
    query window, not a `run_id` label;
-7. **Metrics are retained for 48 hours**: expired runs show an "metrics
+7. **Metrics are retained for 1 year**: expired runs show an "metrics
    expired" degraded hint (not a query failure); Trace / Log are retained
    persistently;
 8. **Task / step automation flags are not in the list or detail interfaces**:
@@ -649,21 +655,23 @@ snapshot request instead (one request for the whole page instead of one per
 card; tab switches / re-selecting the same run hit the cache with zero
 requests; failures are not cached — remounting retries).
 
-**The "24h before this run" block on the workflow cards uses the service-level
-window query** (cross-run statistics, run-anchored window):
+**The "In period" block on the workflow cards uses the service-level
+window query** (cross-run statistics, window = the period selected on the list page):
 
 ```text
 workflow card mounts on the detail page
   ├─ POST /api/v1/observability/metrics/window
-  │        { service, metric: "workflowDuration", from: startedAt-24h, to: startedAt }
+  │        { service, metric: "workflowDuration", from: period start, to: period end }
   │        → duration card: same-type histogram (buckets) or stats line (fallback)
   └─ POST /api/v1/observability/metrics/window
-           { metric: "workflowCount", from: startedAt-24h, to: startedAt }
+           { metric: "workflowCount", from: period start, to: period end }
            → count card: type × status heat map
 ```
 
 Both window queries use a 60s TTL cache each (a second fetch path alongside
-the run-window snapshot); failures show an error row, never a silent zero.
+the run-window snapshot); failures show an error row, never a silent zero. The
+duration baseline of anomaly detection uses the same endpoint, run-anchored and
+without `service`: `{ metric: "workflowDuration", from: startedAt-24h, to: startedAt }`.
 
 ## Frontend Internal Route Inventory
 
